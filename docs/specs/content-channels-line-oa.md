@@ -122,3 +122,14 @@ never read and is redone by the next run.
 3. LINE OA in v1 is insights only; messages wait for their own spec.
 4. One Meta app for Instagram and Threads (same one as no other use; meta-capture is a Telegram bot, not a Meta app).
 5. Build order after approval: YouTube first (existing Google client, no app review), then LINE OA insights, then Threads / Instagram, TikTok last (app review can take days).
+
+## Open review items (settle before the build of that channel)
+
+Codex review round 3 (2026-11-28), not blocking for a proposed spec; each is resolved in this spec before the
+code for that channel starts:
+
+- YouTube retention: delete every layer (Bronze parts, dbt models, any export), count the 30 days from the last
+  successful authorization check, and read `status.privacyStatus` / `uploadStatus` in the re-check.
+- YouTube Analytics daily views are keyed by the report date, separate from the snapshot date.
+- Instagram and Threads post discovery: which list endpoint (`/{ig-user-id}/media`, `/me/threads`) and paging.
+- LINE: close a report date only when both insight endpoints answer `ready`.
