@@ -151,3 +151,13 @@ Collector review (Codex, 2026-11-29), decided:
 - Not changed: landing keeps the trimmed rows, not the raw API body (same as `github-activity`; YouTube policy
   limits what may be stored, and OAuth answers must never land). Same-day A→B→A is not modelled: the run is
   daily and a same-day rerun is a retry. YouTube Analytics daily views wait for the YouTube retention step.
+
+Go-live checklist (all before `CONTENT_CHANNELS` is set; until then the workflow is a no-op):
+
+1. heartbeat `content-channels` registered in platform-uptime-worker (26 h);
+2. job `content-channels` added to the platform-jobs-worker queue (cron `20 23 * * *` UTC);
+3. repository secrets `CONTENT_LAKE_URI`, `CONTENT_R2_*`, `CONTENT_S3_ENDPOINT` and the channel tokens set.
+
+Codex round 2 (2026-11-29), not changed: the API is still asked for closed LINE dates, but their batch bytes are
+the same so nothing is written (a date LINE revises later lands as a new batch; dbt keeps the newest); a date
+that leaves the window while runs are missed is covered by the 26 h heartbeat on the missed runs themselves.
