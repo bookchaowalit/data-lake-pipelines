@@ -9,7 +9,14 @@ related: [meta-intake.md, email-intake.md, github-activity.md, open-feeds.md]
 # SPEC — Content channel stats and LINE OA into Bronze
 
 Status: PROPOSED 2026-11-28. The owner asked to start capture ("เริ่มเก็บ content-channels กับ LINE OA เลย").
-Nothing is built. The registry rows (`content-channels` and `line-messages` in bookchaowalit-empire
+Owner answer 2026-11-29 ("มีทั้งหมดแหละ"): all five accounts exist (Q1, handles not needed: each OAuth
+token names its own account); Q2 is checked by the API on first call; Q3: v1 is insights only, so customer use
+does not change v1; Q4 assumed personal identity until the owner says otherwise.
+Built 2026-11-29 (first slice): `infra/scripts/data_lake/content_channels.py` (YouTube + LINE OA insights),
+tests `infra/tests/data_lake/content_channels_test.py`, workflow `.github/workflows/content-channels.yml`
+(GitHub-hosted, like `github-activity`, instead of the Railway cron named in Flow). Not yet built: TikTok,
+Instagram, Threads, the dbt models and the YouTube 30-day re-check of older videos (due within 30 days of
+the first YouTube run, or YouTube is taken out of `CONTENT_CHANNELS`). The registry rows (`content-channels` and `line-messages` in bookchaowalit-empire
 `repository-catalog/registries/data-sources.yaml`) stay `not-captured` until a phase is live.
 Standard: ADR-0004 (spec, then failing test, then code). Platform rules: ADR-0013 (one R2 lake, Parquet +
 DuckDB + dbt, no warehouse, no always-on server).
