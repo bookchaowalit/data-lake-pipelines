@@ -17,9 +17,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "infra" / "scripts"))
 
+import data_lake.content_channels as cc  # noqa: E402
 from data_lake.content_channels import (  # noqa: E402
     GOOGLE_TOKEN_URL,
     ChannelError,
+    Incomplete,
     capture,
     collect_line,
     collect_youtube,
@@ -53,6 +55,7 @@ PLAYLIST_P2 = {"items": [
 VIDEOS = {"items": [
     {"id": "v3", "statistics": {"viewCount": "10", "likeCount": "2"}, "status": {"privacyStatus": "public"}},
     {"id": "v2", "statistics": {"viewCount": "30", "likeCount": "4", "commentCount": "1"}, "status": {"privacyStatus": "public"}},
+    {"id": "v9", "statistics": {"viewCount": "5"}, "status": {"privacyStatus": "private"}},
 ]}
 
 
@@ -81,11 +84,30 @@ class FakeHttp:
         if "/insight/message/delivery?" in url:
             date = url.rsplit("=", 1)[1]
             status = self.line_status.get(("delivery", date), "ready")
-            return {"status": status, "broadcast": 10, "chat": 3}
+            return {"status": status, "broadcast": 10, "chat": 3, "apiBroadcast": 7}
         raise AssertionError(f"unexpected call {url}")
 
 
 class YouTubeTest(unittest.TestCase):
+    def test_non_public_videos_are_not_stored(self):
+        out = collect_youtube(FakeHttp(), "atok", TODAY)
+        self.assertNotIn("v9", [p["post_id"] for p in out["post_daily"]])
+
+    def test_page_cap_before_cutoff_is_incomplete(self):
+        class Endless(FakeHttp):
+            def __call__(self, url, headers, form=None):
+                if "/playlistItems?" in url:
+                    return {"items": [{"contentDetails": {"videoId": "vx", "videoPublishedAt": "2026-11-28T00:00:00Z"}}],
+                            "nextPageToken": "more"}
+                return super().__call__(url, headers, form)
+        with self.assertRaises(Incomplete):
+            collect_youtube(Endless(), "atok", TODAY)
+
+    def test_youtube_is_refused_until_retention_is_built(self):
+        with tempfile.TemporaryDirectory() as lake:
+            report = capture(FakeHttp(), ["youtube"], ENV, lake, TODAY)
+        self.assertEqual(report["channels"]["youtube"], {"error": "YouTubeRetentionNotBuilt"})
+
     def test_channel_and_recent_posts_only(self):
         http = FakeHttp()
         out = collect_youtube(http, "atok", TODAY)
@@ -139,9 +161,27 @@ class LineTest(unittest.TestCase):
     def test_missing_delivery_metric_is_none(self):
         row = collect_line(FakeHttp(), "ltok", TODAY)["line_oa_daily"][0]
         self.assertEqual(row["delivered_chat"], 3)
+        self.assertEqual(row["delivered_api_broadcast"], 7)
         self.assertIsNone(row["delivered_targeting"])
+        self.assertIsNone(row["delivered_api_multicast"])
+
+    def test_overlapping_window_next_day_writes_only_the_new_date(self):
+        with tempfile.TemporaryDirectory() as lake:
+            capture(FakeHttp(), ["line_oa"], ENV, lake, TODAY)
+            nxt = capture(FakeHttp(), ["line_oa"], ENV, lake, TODAY + dt.timedelta(days=1))
+            keys = nxt["channels"]["line_oa"]["line_oa_daily"]["manifest_keys"]
+        self.assertEqual(len(keys), 7)
+        self.assertTrue(nxt["channels"]["line_oa"]["line_oa_daily"]["new"])
+
+    def test_date_never_ready_fails_the_run_once(self):
+        oldest = (TODAY - dt.timedelta(days=7)).strftime("%Y%m%d")
+        with tempfile.TemporaryDirectory() as lake:
+            report = capture(FakeHttp(line_status={("delivery", oldest): "unready"}), ["line_oa"], ENV, lake, TODAY)
+        self.assertEqual(report["status"], "partial")
+        self.assertEqual(report["channels"]["line_oa"]["error"], "ReportDateNeverReady")
 
 
+@mock.patch.object(cc, "YOUTUBE_RETENTION_BUILT", True)
 class CaptureTest(unittest.TestCase):
     def test_rerun_same_day_writes_nothing_new(self):
         with tempfile.TemporaryDirectory() as lake:

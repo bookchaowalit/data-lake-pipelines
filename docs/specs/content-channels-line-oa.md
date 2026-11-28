@@ -140,3 +140,14 @@ code for that channel starts:
 - YouTube Analytics daily views are keyed by the report date, separate from the snapshot date.
 - Instagram and Threads post discovery: which list endpoint (`/{ig-user-id}/media`, `/me/threads`) and paging.
 - LINE: close a report date only when both insight endpoints answer `ready`.
+
+Collector review (Codex, 2026-11-29), decided:
+
+- Fixed: YouTube refused in code until the re-check + deletion step exists (`YOUTUBE_RETENTION_BUILT`);
+  non-public videos never stored; uploads page cap before the cutoff fails the run; LINE window in UTC+9,
+  one batch per report date (a closed date is never rewritten), `apiBroadcast` / `apiMulticast` /
+  `apiNarrowcast` kept, a date still unready on its last day fails the run once (heartbeat alert); the
+  workflow writes to its own private bucket (`CONTENT_LAKE_URI`, `CONTENT_R2_*`), not the job-data lake.
+- Not changed: landing keeps the trimmed rows, not the raw API body (same as `github-activity`; YouTube policy
+  limits what may be stored, and OAuth answers must never land). Same-day A→B→A is not modelled: the run is
+  daily and a same-day rerun is a retry. YouTube Analytics daily views wait for the YouTube retention step.

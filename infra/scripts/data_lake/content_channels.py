@@ -55,6 +55,19 @@ class ChannelError(RuntimeError):
     """A platform API answered with an error or an unexpected shape."""
 
 
+class YouTubeRetentionNotBuilt(RuntimeError):
+    """YouTube API Services policy: stored statistics need the 30-day re-check and deletion first."""
+
+
+class Incomplete(RuntimeError):
+    """The run stopped before the window the spec promises (page cap, or a report date never ready)."""
+
+
+# Flip only in the change that adds the YouTube re-check + deletion step (spec "Data and privacy").
+YOUTUBE_RETENTION_BUILT = False
+JST = dt.timezone(dt.timedelta(hours=9))  # LINE insight dates are UTC+9
+
+
 def http_client() -> Http:
     def call(url: str, headers: dict[str, str], form: dict[str, str] | None = None) -> Any:
         # Fixed https API hosts only: no other scheme or host can reach urlopen.
@@ -150,6 +163,9 @@ def collect_youtube(http: Http, access_token: str, today: dt.date) -> dict[str, 
         page_token = (page.get("nextPageToken") or "") if isinstance(page, dict) else ""
         if stop or not page_token:
             break
+    else:
+        if uploads and page_token:
+            raise Incomplete("uploads playlist page cap reached before the 90-day cutoff")
 
     post_rows: list[dict[str, Any]] = []
     for start in range(0, len(video_ids), 50):
@@ -161,6 +177,8 @@ def collect_youtube(http: Http, access_token: str, today: dt.date) -> dict[str, 
                 continue
             vstats = video.get("statistics") or {}
             status = video.get("status") or {}
+            if status.get("privacyStatus") != "public":
+                continue  # private or unlisted: no longer authorized to keep (spec retention rule)
             post_rows.append({
                 "id": f"youtube:{vid}:{snapshot}",
                 "channel": "youtube",
@@ -180,7 +198,10 @@ def collect_youtube(http: Http, access_token: str, today: dt.date) -> dict[str, 
 # --- LINE OA insights ------------------------------------------------------------------------------
 
 def collect_line(http: Http, access_token: str, today: dt.date) -> dict[str, list[dict[str, Any]]]:
-    """Ask every report date of the last week; keep a date only when both endpoints are ready."""
+    """Ask every report date of the last week; keep a date only when both endpoints are ready.
+
+    ``today`` is the date in UTC+9, the zone LINE uses for report dates.
+    """
     auth = {"Authorization": f"Bearer {access_token}"}
     rows: list[dict[str, Any]] = []
     unready: list[str] = []
@@ -202,6 +223,9 @@ def collect_line(http: Http, access_token: str, today: dt.date) -> dict[str, lis
             "targeted_reaches": _int_or_none(followers.get("targetedReaches")),
             "blocks": _int_or_none(followers.get("blocks")),
             "delivered_broadcast": _int_or_none(delivery.get("broadcast")),
+            "delivered_api_broadcast": _int_or_none(delivery.get("apiBroadcast")),
+            "delivered_api_multicast": _int_or_none(delivery.get("apiMulticast")),
+            "delivered_api_narrowcast": _int_or_none(delivery.get("apiNarrowcast")),
             "delivered_targeting": _int_or_none(delivery.get("targeting")),
             "delivered_auto_response": _int_or_none(delivery.get("autoResponse")),
             "delivered_welcome": _int_or_none(delivery.get("welcomeResponse")),
@@ -226,7 +250,20 @@ def write(records: dict[str, list[dict[str, Any]]], source: str, data_lake_uri: 
         if not rows:
             results[dataset] = {"records": 0, "new": False, "manifest_key": None}
             continue
-        result = ingest_records(
+        # One batch per report date for LINE: a date already committed is the same bytes next run, so the
+        # overlapping 7-day window never writes a closed date twice.
+        batches = [[row] for row in rows] if dataset == "line_oa_daily" else [rows]
+        keys, new = [], False
+        for batch in batches:
+            result = _ingest(batch, dataset, source, data_lake_uri)
+            keys.append(result["manifest_key"])
+            new = new or not result["manifest_existed"]
+        results[dataset] = {"records": len(rows), "new": new, "manifest_keys": keys}
+    return results
+
+
+def _ingest(rows: list[dict[str, Any]], dataset: str, source: str, data_lake_uri: str) -> dict[str, Any]:
+    return ingest_records(
             rows,
             source=source,
             domain=DOMAIN,
@@ -239,21 +276,21 @@ def write(records: dict[str, list[dict[str, Any]]], source: str, data_lake_uri: 
             privacy_class="internal",
             retention_class="operational",
         )
-        results[dataset] = {"records": len(rows), "new": not result["manifest_existed"], "manifest_key": result["manifest_key"]}
-    return results
 
 
 def capture(http: Http, channels: list[str], env: dict[str, str], data_lake_uri: str, today: dt.date,
-            *, dry_run: bool = False) -> dict[str, Any]:
+            *, dry_run: bool = False, line_today: dt.date | None = None) -> dict[str, Any]:
     report: dict[str, Any] = {"status": "captured", "channels": {}}
     failed = False
     for channel in channels:
         try:
             if channel == "youtube":
+                if not YOUTUBE_RETENTION_BUILT:
+                    raise YouTubeRetentionNotBuilt()
                 token = youtube_access_token(http, env["YOUTUBE_CLIENT_ID"], env["YOUTUBE_CLIENT_SECRET"], env["YOUTUBE_REFRESH_TOKEN"])
                 records = collect_youtube(http, token, today)
             elif channel == "line_oa":
-                records = collect_line(http, env["LINE_CHANNEL_ACCESS_TOKEN"], today)
+                records = collect_line(http, env["LINE_CHANNEL_ACCESS_TOKEN"], line_today or today)
             else:
                 raise ValueError("unknown channel")
             if dry_run:
@@ -261,7 +298,13 @@ def capture(http: Http, channels: list[str], env: dict[str, str], data_lake_uri:
             else:
                 report["channels"][channel] = write(records, channel, data_lake_uri)
                 if records.get("_unready"):
-                    report["channels"][channel]["unready_dates"] = [r["report_date"] for r in records["_unready"]]
+                    unready = [r["report_date"] for r in records["_unready"]]
+                    report["channels"][channel]["unready_dates"] = unready
+                    oldest = ((line_today or today) - dt.timedelta(days=LINE_LOOKBACK_DAYS)).isoformat()
+                    if oldest in unready:
+                        # last chance for this date: fail the run once so the heartbeat alerts
+                        report["channels"][channel]["error"] = "ReportDateNeverReady"
+                        failed = True
         except Exception as exc:  # noqa: BLE001 — one channel failing never hides the others
             failed = True
             # KeyError carries the missing env name, which is a name, not a value.
@@ -294,8 +337,10 @@ def main(argv: list[str] | None = None, http: Http | None = None, today: dt.date
     if not channels:
         print(json.dumps({"status": "error", "error": "NoChannels"}))
         return 2
+    now = dt.datetime.now(dt.timezone.utc)
     report = capture(http or http_client(), channels, dict(os.environ), uri,
-                     today or dt.datetime.now(dt.timezone.utc).date(), dry_run=args.dry_run)
+                     today or now.date(), dry_run=args.dry_run,
+                     line_today=today or now.astimezone(JST).date())
     print(json.dumps(report, indent=2, sort_keys=True))
     return 0 if report["status"] in ("captured", "dry-run") else 2
 

@@ -49,13 +49,14 @@ jobs:
           YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
           YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
           LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.JOB_DATA_R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.JOB_DATA_R2_SECRET_ACCESS_KEY }}
-          DATA_LAKE_S3_ENDPOINT: ${{ secrets.JOB_DATA_S3_ENDPOINT }}
-          AWS_ENDPOINT_URL: ${{ secrets.JOB_DATA_S3_ENDPOINT }}
+          # Own private bucket and token (not the job-data / portfolio lake): account stats are internal.
+          AWS_ACCESS_KEY_ID: ${{ secrets.CONTENT_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CONTENT_R2_SECRET_ACCESS_KEY }}
+          DATA_LAKE_S3_ENDPOINT: ${{ secrets.CONTENT_S3_ENDPOINT }}
+          AWS_ENDPOINT_URL: ${{ secrets.CONTENT_S3_ENDPOINT }}
           AWS_DEFAULT_REGION: auto
           DATA_LAKE_CLOUD_WRITE_ENABLED: "true"
-          SOLO_EMPIRE_DATA_LAKE_URI: ${{ secrets.JOB_DATA_LAKE_URI }}
+          SOLO_EMPIRE_DATA_LAKE_URI: ${{ secrets.CONTENT_LAKE_URI }}
         run: |
           if [ -z "$CONTENT_CHANNELS" ]; then
             echo "CONTENT_CHANNELS is empty: no channel enabled yet" | tee -a "$GITHUB_STEP_SUMMARY"
