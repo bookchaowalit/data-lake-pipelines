@@ -59,10 +59,14 @@ the source coverage registry.
   course code in a project name).
 
 - Personal names inside `project_name` (for example "จ้างเหมาบริการนางสาว… ปฏิบัติงาน") are
-  replaced by `<ชื่อบุคคล>` before landing: a personal, academic, military or police title and the
-  one or two words after it (`redact_person_names`). นาย/นาง only match after a word boundary or a
-  hiring word (บริการ, จ้างเหมา, รับจ้าง, โดย, ราย), so words like พัฒนางาน, มิถุนายน, นายก, นางรอง
-  stay. Live data 2026-11-29: 99 of 24,510 project names redacted, no นางสาว/น.ส. left.
+  replaced by `<ชื่อบุคคล>` before landing: a personal, academic, military or police title (Thai, or
+  Mr/Mrs/Miss/Dr/Prof in any case, `Ms` exactly, so `MS Office` stays) and the one or two words
+  after it (`redact_person_names`). นาย/นาง only match after a word boundary or a hiring word
+  (บริการ, จ้างเหมา, รับจ้าง, โดย, ราย), so words like พัฒนางาน and มิถุนายน stay. The only
+  exceptions are whole role compounds no given name starts with (นายกเทศมนตรี, นายอำเภอ,
+  นายทะเบียน, นายจ้าง, นางพยาบาล, …): anything else after a title is treated as a name (privacy
+  over precision, so นายกิตติ and นางงามตา are redacted). Live data 2026-11-29: 99 of 24,510
+  project names redacted, no นางสาว/น.ส. left.
 - Known limit: a name written with no title cannot be detected. Silver must not join these rows
   with other personal data; report a missed name as a privacy defect.
 

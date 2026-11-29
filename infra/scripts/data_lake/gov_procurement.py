@@ -128,9 +128,11 @@ def _number(value: Any) -> float | None:
 PERSON_PLACEHOLDER = "<ชื่อบุคคล>"
 _THAI = "\u0e01-\u0e59"
 # Words that start like a title but are roles, places or ordinary nouns (นายก, นายทะเบียน, นางรอง, ...).
+# Only whole compounds that no given name starts with: privacy over precision, so anything not
+# listed here is treated as a name (นายกิตติ, นางงามตา are people; นายกเทศมนตรี is a role).
 _NOT_A_NAME = (
-    "ก|อำเภอ|ทะเบียน|ช่าง|สิบ|ร้อย|ท้าย|ประกัน|จ้าง|หน้า|ทุน|ตรวจ|กอง|แบบ|ด่าน|"
-    "พยาบาล|ฟ้า|งาม|รอง|เลิ้ง|แล|พญา|ห้าง|กวัก|ไม้"
+    "กรัฐมนตรี|กเทศมนตรี|กองค์การ|กสมาคม|กสภา|กอบต|กอบจ|อำเภอ|ทะเบียน|ช่าง|สิบ|ร้อยตรี|ร้อยโท|ร้อยเอก|"
+    "ท้ายเรือ|ประกัน|จ้าง|หน้า|ทุนใหญ่|ตรวจ|แบบ|ด่าน|พยาบาล|เลิ้ง|พญา|กวัก"
 )
 PERSON_NAME_RE = re.compile(
     # นางสาว / น.ส. are never part of another word, so they match even when glued to the word before.
@@ -139,7 +141,7 @@ PERSON_NAME_RE = re.compile(
     rf"|(?:(?<=บริการ)|(?<=จ้างเหมา)|(?<=รับจ้าง)|(?<=โดย)|(?<=ราย)|(?<![{_THAI}A-Za-z.]))(?:นาง|นาย)(?!{_NOT_A_NAME})"
     rf"|(?<![{_THAI}A-Za-z.])(?:ด\.ช\.|ด\.ญ\.|(?:พล\.|[พรจส]\.)[ตทอ]\.(?:[ตทอ]\.)?|(?:ผศ\.|รศ\.|ศ\.)?ดร\.|ผศ\.|รศ\.|ศ\.|คุณ(?=\s)))"
     rf"\s*[{_THAI}]+(?:\s+[{_THAI}]+)?"
-    rf"|(?<![A-Za-z])(?:Mrs|Mr|Ms|Miss|Dr)\.?\s+[A-Z][A-Za-z'-]+(?:\s+[A-Z][A-Za-z'-]+)?"
+    rf"|(?<![A-Za-z])(?:(?i:mrs|mr|miss|dr|prof)|Ms)(?:\.\s*|\s+)[A-Za-z][A-Za-z'-]*(?:\s+[A-Za-z][A-Za-z'-]*)?"
 )
 
 
