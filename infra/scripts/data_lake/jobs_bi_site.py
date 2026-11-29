@@ -529,7 +529,7 @@ def _pay_growth_chart(overall: float | None, points: list[dict[str, Any]]) -> st
     for point in sorted(points, key=lambda p: (-p["salary"], p["growth"], p["family"])):
         x, y = x_of(point["growth"]), y_of(point["salary"])
         detail = f'{_fmt_usd(point["salary"])} · {_fmt_pct(point["growth"])}'
-        label_w = max(8.0 * len(point["family"]), 6.5 * len(detail))
+        label_w = max(8.5 * len(point["family"]), 7.0 * len(detail))
         first = "end" if x > width - right - 160 else "start"
         sides = [first, "start" if first == "end" else "end"]
 
@@ -569,16 +569,19 @@ def render_pay_growth(snapshot: Snapshot) -> str:
     as_of = snapshot.meta["as_of_date"]
     body = [
         "<h1>Pay × growth</h1>",
-        '<p class="lede">Each dot is a role family (from the job title): up is a higher median advertised salary, '
-        "right is growth in postings faster than all postings (last 28 days against the 28 before, ending on "
-        f"{_fmt_date(as_of)}). The dashed lines are all postings (0%: the family keeps its share) and the median "
-        "of the families. Green dots: at least 10% of recent postings are open to someone in Thailand.</p>",
+        f'<p class="lede">Role families, read from job titles, in the 28 days ending {_fmt_date(as_of)}.</p>'
+        '<ul class="notes">'
+        "<li><strong>Up</strong>: higher median advertised salary.</li>"
+        "<li><strong>Right</strong>: postings growing faster than all postings, last 28 days against the 28 "
+        "before. 0% keeps its share.</li>"
+        "<li><strong>Green</strong>: 10% or more of recent postings are open to someone in Thailand.</li></ul>",
     ]
     if snapshot.pay_growth is None:
         body.append("<p>This Gold run has no pay × growth mart yet; the next run adds it.</p>")
         return _page("Pay × growth", "/pay-growth/", "".join(body), snapshot.meta)
     overall, points = pay_growth_points(snapshot)
     if len(points) >= 2:
+        body.append('<p class="muted chart-hint">Swipe the chart sideways to see all of it.</p>')
         body.append(_pay_growth_chart(overall, points))
         body.append(
             '<ul class="legend"><li><svg viewBox="0 0 10 10" aria-hidden="true" focusable="false">'
@@ -613,11 +616,13 @@ def render_pay_growth(snapshot: Snapshot) -> str:
         if rows else "<p>No postings in the last 56 days.</p>"
     )
     body.append(
-        f'<p class="muted">“—”: growth needs {GROWTH_MIN_PREV}+ postings in the earlier 28 days, the median '
-        f"{SALARY_MIN}+ salaries. Salaries are annual USD on mostly US-restricted postings: a USD market reference, "
-        "not Thai pay. Growth is 4 weeks of board postings, not a long-term projection; raw growth mostly follows "
-        f"how many postings the boards carry (all postings {_fmt_pct(overall)}), so the chart plots each family "
-        "against all postings.</p>"
+        '<ul class="notes muted">'
+        f"<li>“—”: growth needs {GROWTH_MIN_PREV}+ postings in the earlier 28 days; a median needs "
+        f"{SALARY_MIN}+ salaries.</li>"
+        "<li>Salaries are annual USD on mostly US-restricted postings: a USD market reference, not Thai pay.</li>"
+        f"<li>Raw growth mostly follows how many postings the boards carry, all postings {_fmt_pct(overall)}, "
+        "so the chart compares each family with all postings. It is 4 weeks of board postings, "
+        "not a long-term projection.</li></ul>"
     )
     return _page("Pay × growth", "/pay-growth/", "".join(body), snapshot.meta)
 
