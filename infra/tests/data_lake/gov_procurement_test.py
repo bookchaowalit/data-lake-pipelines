@@ -519,8 +519,18 @@ class MainTests(unittest.TestCase):
         )
         self.assertEqual(code, 2)
         self.assertEqual(
-            json.loads(out), {"status": "error", "error": "GovSpendingError"}
+            json.loads(out), {"status": "error", "error": "GovSpendingError", "detail": "HTTP 500"}
         )
+
+    def test_unsafe_error_detail_is_not_printed(self):
+        def boom(params):
+            raise gp.GovSpendingError(f"leak {KEY}")
+
+        code, out = self._run(["--dry-run", "--keywords", "k", "--years", "2569"],
+                              {"DATA_GO_TH_API_KEY": KEY}, fetch=boom)
+        self.assertEqual(code, 2)
+        self.assertNotIn(KEY, out)
+        self.assertEqual(json.loads(out), {"status": "error", "error": "GovSpendingError"})
 
     def test_default_keywords_and_years(self):
         args = gp.build_parser().parse_args([])

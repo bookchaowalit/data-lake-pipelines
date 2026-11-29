@@ -405,8 +405,15 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _error(name: str) -> int:
-    print(json.dumps({"status": "error", "error": name}))
+# Error details we build ourselves: an HTTP status, an API code or an exception type, never a URL.
+SAFE_DETAIL_RE = re.compile(r"^(?:HTTP \d{3}|API error (?:\d{1,4}|unknown)|[A-Za-z]{1,40})$")
+
+
+def _error(name: str, detail: str | None = None) -> int:
+    body = {"status": "error", "error": name}
+    if detail and SAFE_DETAIL_RE.match(detail):
+        body["detail"] = detail
+    print(json.dumps(body))
     return 2
 
 
@@ -440,8 +447,9 @@ def main(
             sleep=sleep,
             dry_run=args.dry_run,
         )
-    except Exception as exc:  # noqa: BLE001 — public log: the exception type only
-        return _error(type(exc).__name__)
+    except Exception as exc:  # noqa: BLE001 — public log: the exception type (and our own safe detail) only
+        detail = str(exc) if isinstance(exc, GovSpendingError) else None
+        return _error(type(exc).__name__, detail)
     print(json.dumps(report, indent=2, sort_keys=True, ensure_ascii=False))
     partial = report["truncated"] or report["incomplete_slices"] or report["rejected"]
     return 3 if partial else 0
