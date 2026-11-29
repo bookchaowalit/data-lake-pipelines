@@ -229,6 +229,31 @@ class JobsMartsTests(unittest.TestCase):
                 ],
             )
 
+    def test_skills_by_access_split_open_and_closed_with_salary_from_five(self):
+        with tempfile.TemporaryDirectory() as root:
+            _ingest(
+                root,
+                [_job(i, location="Worldwide", tags="Python, AWS", salary=f"${100 + i}k") for i in range(1, 6)]
+                + [_job(6, location="Thailand", tags="python")]
+                + [_job(7, location="United States", tags="Java, python", salary="$150k")]
+                + [_job(8, location="Remote", tags="java")],
+            )
+            result = self._run(root)
+            rows = self._rows(
+                root, result, "jobs_skills_by_access",
+                "SELECT CAST(posted_week AS VARCHAR) w, access_group, tag, postings, with_salary, salary_p50 "
+                "FROM lake_table ORDER BY access_group, tag",
+            )
+            self.assertEqual(
+                [tuple(row.values()) for row in rows],
+                [
+                    ("2026-10-19", "closed", "java", 2, 1, None),
+                    ("2026-10-19", "closed", "python", 1, 1, None),
+                    ("2026-10-19", "open", "aws", 5, 5, 103000.0),
+                    ("2026-10-19", "open", "python", 6, 5, 103000.0),
+                ],
+            )
+
     def test_skills_keep_at_most_50_tags_per_week_even_with_ties(self):
         with tempfile.TemporaryDirectory() as root:
             _ingest(root, [_job(i, tags=f"tag{i:03d}") for i in range(1, 61)])

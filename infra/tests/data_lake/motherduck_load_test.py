@@ -256,7 +256,10 @@ class MotherDuckLoadTests(unittest.TestCase):
             gold = self._gold(root)
             store = ObjectStore(root)
             manifest = json.loads(store.get_bytes(gold["manifest_key"]))
-            manifest["marts"] = [m for m in manifest["marts"] if m["dataset"] != "jobs_remote_access_weekly"]
+            # An older Gold: without the newer, not export-approved marts.
+            manifest["marts"] = [
+                m for m in manifest["marts"] if m["dataset"] not in ("jobs_remote_access_weekly", "jobs_skills_by_access")
+            ]
             older_key = gold["manifest_key"].replace("gold_run_id=", "gold_run_id=older-")
             store.put_bytes(older_key, json.dumps(manifest).encode("utf-8"))
             result = load_jobs_gold(older_key, str(Path(out) / "w.duckdb"), data_lake_uri=root, now=NOW)
@@ -273,7 +276,9 @@ class MotherDuckLoadTests(unittest.TestCase):
             with mock.patch.object(motherduck_load, "EXPORT_APPROVED", approved):
                 result = motherduck_load.load_jobs_gold(gold["manifest_key"], target, data_lake_uri=root, now=NOW)
             self.assertEqual(result["status"], "loaded")
-            self.assertEqual(result["not_exported"], ["jobs_company_hiring", "jobs_remote_access_weekly"])
+            self.assertEqual(
+                result["not_exported"], ["jobs_company_hiring", "jobs_remote_access_weekly", "jobs_skills_by_access"]
+            )
             self.assertNotIn("jobs_company_hiring", result["loaded_rows"])
             import duckdb
 

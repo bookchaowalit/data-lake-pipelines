@@ -145,7 +145,7 @@ def publish(
 
 
 def args(**overrides) -> argparse.Namespace:
-    values = {"data_lake_uri": "", "state": "", "dry_run": False, "force": False}
+    values = {"data_lake_uri": "", "state": "", "dry_run": False, "force": False, "skills_profile": ""}
     values.update(overrides)
     return argparse.Namespace(**values)
 
@@ -305,6 +305,85 @@ class BuildTest(unittest.TestCase):
         self.assertLess(len(post), 4096)
         for part in report_mod.render_summary(report):
             self.assertLessEqual(len(part), report_mod.MAX_MESSAGE)
+
+
+def _shifted(days: int) -> dict[str, tuple[str, list[tuple]]]:
+    """The fixture moved `days` later, plus skill-by-access rows for the four weeks ending with the new week."""
+    move = dt.timedelta(days=days)
+    tables = {
+        name: (columns, [tuple(v + move if isinstance(v, (dt.date, dt.datetime)) else v for v in row) for row in rows])
+        for name, (columns, rows) in _tables().items()
+    }
+    week = WEEK + move
+    gap_rows = []
+    for back in range(5):  # the fifth week back is outside the 4-week window
+        monday = week - dt.timedelta(days=7 * back)
+        gap_rows += [
+            (monday, "open", "python", 30), (monday, "open", "java", 20), (monday, "open", "Node.js", 10),
+            (monday, "open", "aws", 8), (monday, "open", "engineer", 99), (monday, "closed", "cobol", 500),
+        ]
+    tables[report_mod.GAP_MART] = (
+        "posted_week DATE, access_group VARCHAR, tag VARCHAR, postings BIGINT, with_salary BIGINT, salary_p50 DOUBLE",
+        [(*row, 0, None) for row in gap_rows],
+    )
+    access = tables["jobs_remote_access_weekly"]
+    for back in range(1, 4):  # open postings in the three earlier weeks of the window
+        access[1].append((week - dt.timedelta(days=7 * back), "worldwide", 100, 0, None, None, None))
+    return tables
+
+
+class SkillGapTest(unittest.TestCase):
+    """docs/specs/jobs-skill-gap.md: a monthly block in the first report of each month."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.profile = Path(self.tmp.name) / "skills.json"
+        self.profile.write_text(json.dumps({"have": ["python", "node.js|nodejs"], "some": ["AWS"]}), encoding="utf-8")
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def report(self, days: int, profile: str = "") -> dict:
+        with tempfile.TemporaryDirectory() as root:
+            marts, meta = report_mod.load_gold(publish(root, _shifted(days)))
+        return report_mod.build(marts, meta, now=NOW + dt.timedelta(days=days),
+                                profile=report_mod.load_profile(profile))
+
+    def test_first_report_of_the_month_marks_open_demand_against_the_profile(self) -> None:
+        gap = self.report(14, str(self.profile))["skill_gap"]  # report week 2026-12-07
+        self.assertEqual((gap["from"], gap["open_postings"], gap["profile"]), ("2026-11-16", 365, True))
+        self.assertEqual(
+            [(s["tag"], s["postings"], s["status"]) for s in gap["skills"]],
+            [("python", 120, "have"), ("java", 80, "gap"), ("Node.js", 40, "have"), ("aws", 32, "some")],
+        )
+        text = "\n".join(report_mod.render_skill_gap({"skill_gap": gap}))
+        self.assertIn("<b>ยังขาด</b> java", text)
+        self.assertIn("<b>มีบ้าง ควรเติมหลักฐาน</b> aws", text)
+        self.assertNotIn("cobol", text)
+        self.assertNotIn("engineer", text)
+
+    def test_other_weeks_and_old_gold_have_no_block(self) -> None:
+        self.assertIsNone(self.report(7, str(self.profile))["skill_gap"])  # week 2026-11-30: day 30
+        with tempfile.TemporaryDirectory() as root:
+            marts, meta = report_mod.load_gold(publish(root, _shifted(14), drop=report_mod.GAP_MART))
+        self.assertIsNone(report_mod.build(marts, meta, now=NOW + dt.timedelta(days=14))["skill_gap"])
+        self.assertEqual(report_mod.render_skill_gap({"skill_gap": None}), [])
+
+    def test_without_a_profile_demand_is_listed_unmarked(self) -> None:
+        gap = self.report(14)["skill_gap"]
+        self.assertFalse(gap["profile"])
+        self.assertEqual({s["status"] for s in gap["skills"]}, {None})
+        self.assertIn("JOBS_SKILLS_PROFILE", "\n".join(report_mod.render_skill_gap({"skill_gap": gap})))
+
+    def test_a_bad_profile_fails_closed(self) -> None:
+        for content in ("not json", "[]", json.dumps({"have": [], "some": []})):
+            with self.subTest(content=content):
+                self.profile.write_text(content, encoding="utf-8")
+                with self.assertRaisesRegex(report_mod.ReportError, "BadSkillsProfile"):
+                    report_mod.load_profile(str(self.profile))
+        with self.assertRaisesRegex(report_mod.ReportError, "BadSkillsProfile"):
+            report_mod.load_profile(str(Path(self.tmp.name) / "missing.json"))
+        self.assertIsNone(report_mod.load_profile(""))
 
 
 class RunTest(unittest.TestCase):

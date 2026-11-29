@@ -1,0 +1,37 @@
+# Jobs skill gap — monthly block in the weekly Thai report
+
+Use-case list items 4 + 43 (owner go-ahead 2026-11-29, "ทำ use case ถัดไปจาก list เลย"): find the skills the
+remote job market asks for that the owner does not have yet, and feed that into the 90-day learning plan.
+Builds on [jobs-weekly-report](jobs-weekly-report.md).
+
+## What it does
+
+- **Mart `jobs_skills_by_access`** (Gold, jobs marts): per ISO week, board tags split into `open` (posting open
+  to someone in Thailand: access `thailand`, `apac`, `worldwide`) and `closed` (`restricted`, `unknown`), with
+  postings, postings with an annual USD salary and the median salary when 5+ salaries. At most 100 tags per
+  week and group. Access and salary rules now live in one staging view, `stg_job_postings_access`, which
+  `jobs_remote_access_weekly` also reads (its output is unchanged).
+- **Monthly block**: the first weekly report of each month (report week starting on day 1–7) gets one more
+  Telegram message: the 15 tags most asked for in `open` postings over the last 4 weeks, each with its share
+  of open postings and a mark against the owner's skills profile (✅ have, 🟡 some, ❌ not in the profile),
+  then up to 8 missing tags. Generic tags and non-tech roles are dropped (same `is_skill` as the weekly list).
+  The block is saved in `report.json` (`skill_gap`); it is not in the post draft or `post.md`.
+- **Skills profile**: a private JSON file named by `--skills-profile` or `JOBS_SKILLS_PROFILE`, never in this
+  public repository: `{"have": ["python", "node.js|nodejs"], "some": ["aws"]}` (one skill per entry, `|`
+  between spellings; matching ignores case, spaces, dots, dashes and underscores). No file → the block lists
+  demand unmarked and says so. An unreadable or empty file fails the run (`BadSkillsProfile`) before anything
+  is sent or saved.
+- A Gold from before the mart existed still makes the weekly report, without the block.
+
+## Limits
+
+- Board tags are coarse ("cloud", "devops") and the boards are the keyword-driven sample of the weekly
+  report; the block shows direction, not market size. The top-100 cap makes long-tail counts lower bounds.
+- Weeks follow the boards' `posted_date`, as every jobs mart.
+
+## Rollout
+
+1. Merge; the next jobs-marts run publishes the new mart.
+2. Homelab: write the profile (mode 600) and add `JOBS_SKILLS_PROFILE=<path>` to
+   `~/.config/gov-procurement/env` (the env file the timer already reads).
+3. First block: Monday 2026-12-14 (report week 2026-12-07).

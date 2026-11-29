@@ -33,6 +33,21 @@ ssh $H 'systemctl --user daemon-reload && systemctl --user enable --now jobs-wee
 Preview without sending or saving:
 `ssh $H 'cd ~/jobs/data-lake-pipelines && set -a && . ~/.config/gov-procurement/env && .venv/bin/python infra/scripts/data_lake/jobs_weekly_report.py --dry-run'`.
 
+## Skills profile (monthly skill-gap block)
+
+Spec: `docs/specs/jobs-skill-gap.md`. The first report of each month adds a skill-gap message that marks the
+tags asked for in jobs open to Thailand against the owner's skills profile. The profile is personal, so it lives
+only on the homelab, never in this public repository:
+
+```bash
+ssh $H 'install -m 600 /dev/null ~/.config/jobs-weekly-report/skills.json 2>/dev/null || { mkdir -p ~/.config/jobs-weekly-report && install -m 600 /dev/null ~/.config/jobs-weekly-report/skills.json; }'
+scp -q <local profile.json> $H:.config/jobs-weekly-report/skills.json
+ssh $H 'chmod 600 ~/.config/jobs-weekly-report/skills.json && grep -q ^JOBS_SKILLS_PROFILE= ~/.config/gov-procurement/env || echo "JOBS_SKILLS_PROFILE=$HOME/.config/jobs-weekly-report/skills.json" >> ~/.config/gov-procurement/env'
+```
+
+Format: `{"have": ["python", "node.js|nodejs"], "some": ["aws"]}`. Without the variable the block lists demand
+unmarked; a broken file fails the run (`BadSkillsProfile`, heartbeat `ok:false`) before anything is sent.
+
 ## Operate
 
 - Logs: `ssh $H 'journalctl --user -u jobs-weekly-report -n 20 --no-pager'` (counts and keys only).
