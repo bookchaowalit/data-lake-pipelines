@@ -1,0 +1,86 @@
+---
+title: "SPEC — e-GP contracts (govspending API) into Bronze"
+status: approved
+created: 2026-11-29
+owner: bookchaowalit
+related: [../../repository-catalog/registries/source-coverage.yaml, github-activity.md, open-feeds.md]
+---
+
+# SPEC — e-GP contracts into Bronze
+
+Phase 1 of the government tender tracker (product SPEC-001 in the knowledge store:
+`plans/gov-tender-tracker/SPEC-001-gov-tender-tracker.md`). It covers the `egp-procurement` row of
+the source coverage registry.
+
+## Source and terms
+
+- DGA govspending API, service `EGP-CONTRACT`:
+  `https://opend.data.go.th/govspending/service/egp-contract` (REST/JSON GET). Docs:
+  https://govspending.data.go.th/doc-api (rendered by JavaScript).
+- Parameters: `api-key` (query), `year` (Buddhist-era fiscal year, required), `keyword`, `offset`,
+  `limit` (max 1000), plus `dept_code`, `winner_tin`, `budget_start`, `budget_end` (unused here).
+- Terms: data.go.th "Conditions for Use of Open Government Data Platform" (read 2026-11-29): API key
+  per registered user, **at most 1,000 requests a day**, data under the DGA Open Government License.
+  Commercial reuse terms of that licence must be read before any paid product (product SPEC D-3).
+- e-GP web pages (gprocurement.go.th) are **never** crawled: its robots.txt disallows every agent.
+- The API holds **signed contracts** (with winners), not open invitations; lag about one month.
+
+## Scope
+
+- One Bronze dataset under `domain=gov-procurement`, `source=govspending`: `egp_contracts`, one row
+  per project (`source_record_id` = `project_id`, `event_time` = `transaction_date_iso`).
+- Slices: current fiscal year (and the previous one during October and November) × the v0 lead
+  keywords (`DEFAULT_KEYWORDS`: ระบบสารสนเทศ, เว็บไซต์, แอปพลิเคชัน, ซอฟต์แวร์, ฐานข้อมูล,
+  ปัญญาประดิษฐ์, คลาวด์, พัฒนาระบบ). A project found by several keywords is one row with a sorted
+  `keywords` list. Not a full-year copy (millions of rows).
+- Daily, `workflow_dispatch` (to be scheduled by the jobs queue, `platform-jobs-worker`).
+
+## Contract
+
+| Field | Notes |
+|---|---|
+| `id` | e-GP project id |
+| `project_name`, `project_type_name`, `purchase_method_group_name`, `purchase_method_name` | as published |
+| `dept_name`, `dept_sub_name`, `province`, `district`, `subdistrict`, `lat`, `lon` | `geom` dropped |
+| `announce_date_iso`, `transaction_date_iso` | Thai short dates (`7 ก.พ. 68`) to ISO; `-` → null |
+| `fiscal_year`, `project_money`, `price_build`, `sum_price_agree`, `project_status` | money in THB |
+| `contracts[]` | `winner_tin`, `winner_name`, `winner_is_juristic`, `contract_no`, `contract_date_iso`, `contract_finish_date_iso`, `price_agree`, `status` |
+| `keywords` | the slices that found the project |
+
+## Privacy (PDPA)
+
+- A winner is kept only when the id is a juristic id **and** the name has no personal title
+  (นาย, นาง, น.ส., ด.ช., ด.ญ., Mr, Mrs, Ms, Miss). Juristic ids: `0` + 2-digit registrar office +
+  type `3`/`5`/`7` (partnership, company, public company), or `099x` issued by the Revenue
+  Department. Other ids starting with `0` can belong to people. Anything else is masked **before
+  landing**: `winner_tin = null`, `winner_name = บุคคลธรรมดา`. Tested in `gov_procurement_test.py`.
+- Live run (2026-11-29, local lake): 24,739 contracts, 9,346 winners masked, no kept name with a
+  personal title (13-digit numbers that remain are purchase-order numbers in `contract_no` and one
+  course code in a project name).
+
+## Completeness
+
+- A run publishes only a complete answer. It writes nothing and exits 3 (heartbeat fails) when the
+  request budget cut a slice, a page came back empty before the reported `total`, or any row had no
+  `project_id` (counted as `rejected`). The manifest is the commit signal, so a partial batch never
+  looks like a full one.
+- Batch metadata is constant (`provider`, `service`); requested years and keywords are in the run
+  report and in each row (`fiscal_year`, `keywords`), so a run that adds a keyword with no hits keeps
+  the same batch id and writes nothing.
+
+## Run
+
+- `infra/scripts/data_lake/gov_procurement.py [--keywords a,b] [--years 2570,2569]
+  [--max-requests 200] [--dry-run] [--require-cloud]`. Key from `DATA_GO_TH_API_KEY` (Infisical
+  `/data-go-th`, repository secret of the same name).
+- One request at a time, 1 s pause, 90 s timeout. Stops at `--max-requests` (default 200, capped at
+  900 to stay under the daily limit); see Completeness.
+- Output and errors print counts, manifest keys, an HTTP status or an exception type only: never
+  the key, never a row (public log).
+- Batches are content-addressed: an unchanged answer writes nothing.
+- First live run: 37 requests, 24,510 projects, about 4.5 minutes (the API takes 2–8 s a page).
+
+## Not in this phase
+
+- Silver/Gold marts and the weekly Telegram digest (product SPEC Phase 2).
+- Scheduling from `platform-jobs-worker` and the heartbeat registration on the uptime Worker.

@@ -2419,28 +2419,33 @@ sources:
     api_docs_url: https://govspending.data.go.th/
     mcp_server: none found
     auth_type: data.go.th API key for opend.data.go.th/govspending (401 without it); e-GP Open Data download terms unknown
-    rate_limit: unverified
+    rate_limit: 1,000 requests a day per key (data.go.th Conditions for Use); limit 1000 rows a page
     cost: free
     entities:
     - procurement_announcements
     - awards
     - contracts
     bulk_or_webhook: e-GP Open Data machine-readable (OCDS) download announced 2026-11-16, URL not confirmed; data.go.th CKAN holds only per-agency PDF/CSV fragments, no national dump
-    coverage_pct: 0
-    current_status: missing
-    tos_notes: gprocurement.go.th robots.txt is Disallow / for every agent (2026-11-29), so no crawling of e-GP pages; Open Data licence unread; award data names vendors and officials (drop person names)
+    coverage_pct: 20
+    current_status: partial
+    tos_notes: data.go.th Conditions for Use (read 2026-11-29) - registered API key, 1,000 requests a day, data under the DGA Open Government License (commercial terms not read yet); gprocurement.go.th robots.txt is Disallow / for every agent, so no crawling; award data names individual winners (dropped before landing)
     pii_level: medium
     scores:
       value: 3
       cost: 1
       effort: 3
       risk: 2
-    verdict: later
-    verdict_reason: picked 2026-11-29 as the tender tracker (knowledge store plans/gov-tender-tracker/SPEC-001); waits for the govspending API key and the e-GP Open Data download URL and terms; never scrape gprocurement.go.th
-    owner_action: store the key from https://opend.data.go.th/register_api in Infisical /data-go-th as DATA_GO_TH_API_KEY, and send the e-GP Open Data download and terms URLs
+    verdict: ingest-now
+    pipeline:
+      workflow: .github/workflows/gov-procurement.yml
+      heartbeat: gov-procurement
+      datasets: [egp_contracts]
+    verdict_reason: tender tracker v0 (knowledge store plans/gov-tender-tracker/SPEC-001); keyword slices of signed contracts via govspending EGP-CONTRACT into Bronze (docs/specs/gov-procurement.md), individuals' ids and names dropped before landing; never scrape gprocurement.go.th
+    owner_action: read the DGA Open Government License commercial-reuse terms before any paid product; optional e-GP Open Data download URL for open invitations
     evidence:
     - https://www.gprocurement.go.th/robots.txt
-    - https://govspending.data.go.th/
+    - https://govspending.data.go.th/doc-api
+    - https://data.go.th/uploads/page_images/2021-04-30-061647.317473Conditions-for-Use-of--Open-Government-Data-PortalEN28042021.pdf
     - https://thestandard.co/mof-launches-egp-open-data/
     - https://data.go.th/en
     checked_at: '2026-11-29'
