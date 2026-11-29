@@ -21,6 +21,7 @@ origin, then fetches `main`, runs `uv sync --frozen --no-dev` and the capture wi
 ```bash
 eval "$(ssh-agent -s)"; ssh-add ~/.ssh/homelab_ed25519
 H=bookchaowalit@192.168.152.12
+ssh $H 'command -v aws || uv tool install awscli'   # the lake writes to R2 with the AWS CLI
 ssh $H 'mkdir -p ~/jobs ~/.local/bin ~/.config/systemd/user && install -d -m 700 ~/.config/gov-procurement
   [ -d ~/jobs/data-lake-pipelines/.git ] || git clone -q https://github.com/bookchaowalit/data-lake-pipelines.git ~/jobs/data-lake-pipelines'
 D=deploy/homelab/gov-procurement

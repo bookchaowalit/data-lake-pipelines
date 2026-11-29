@@ -46,6 +46,9 @@ git -C "$REPO_DIR" fetch --quiet origin main || fail "git fetch"
 git -C "$REPO_DIR" checkout --quiet --detach origin/main || fail "git checkout"
 log "code $(git -C "$REPO_DIR" rev-parse --short HEAD)"
 
+# The lake writes to R2 through the AWS CLI (GitHub-hosted runners ship it; the homelab needs
+# `uv tool install awscli`).
+command -v aws >/dev/null || fail "aws CLI missing (uv tool install awscli)"
 cd "$REPO_DIR" || fail "cd"
 uv sync --quiet --frozen --no-dev || fail "uv sync"
 
