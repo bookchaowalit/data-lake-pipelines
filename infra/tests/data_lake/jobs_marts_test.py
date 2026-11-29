@@ -276,7 +276,11 @@ class JobsMartsTests(unittest.TestCase):
                  for i in range(1, 11)]
                 + [_job(i, title="Data Engineer", location="Worldwide", salary="$90k") for i in range(11, 20)]
                 + [_job(20, title="Senior Backend Engineer", location="Worldwide")]  # no salary
-                + [_job(21, title="Full Stack Engineer (React/Node.js)", location="USA", salary="$150k")],
+                + [_job(21, title="Full Stack Engineer (React/Node.js)", location="USA", salary="$150k")]
+                + [_job(22, title="Full Stack Engineer, LLM Applications", location="Worldwide (excluding US)",
+                        salary="$160k")]
+                + [_job(23, title="Senior Mechanical Engineer", location="US Eastern Time hours", salary="$120k")]
+                + [_job(24, title="Software Engineering Internship", location="Remote", salary="$60k")],
             )
             result = self._run(root)
             rows = self._rows(
@@ -288,7 +292,9 @@ class JobsMartsTests(unittest.TestCase):
             self.assertEqual([tuple(row.values()) for row in rows], [
                 ("2026-10-22", "backend", "senior+", 10, 0, 10, 105500.0),
                 ("2026-10-22", "data engineer", "mid", 9, 9, 0, 90000.0),
-                ("2026-10-22", "full stack", "mid", 1, 0, 1, 150000.0),
+                ("2026-10-22", "full stack", "mid", 2, 0, 1, 155000.0),  # the excluding-US one is not US-based
+                ("2026-10-22", "other", "senior+", 1, 0, 0, 120000.0),  # mechanical; a time zone is not a place
+                ("2026-10-22", "software engineer", "junior", 1, 0, 0, 60000.0),
             ])
 
     def test_skills_keep_at_most_50_tags_per_week_even_with_ties(self):
