@@ -10,8 +10,9 @@
   characters are UTF-8 percent-encoded. An encoded `%2A` or `%24` therefore never becomes a
   wildcard or an anchor, and an encoded `/`, `?` or `&` never becomes a separator.
 - Matching is linear in the path length (greedy glob with backtracking to the last `*`), so a
-  hostile robots.txt cannot cause catastrophic backtracking. Input is capped at 500 KiB (the
-  RFC 9309 minimum a crawler must parse) and 2 000 rules.
+  hostile robots.txt cannot cause catastrophic backtracking. A file over 500 KiB (the RFC 9309
+  minimum a crawler must parse) or over 2 000 rules for our group sets `too_large`, and the
+  gateway then refuses the host (fail closed). Rules of groups for other agents are skipped.
 - `Crawl-delay` (not in RFC 9309, widely used) is read from the chosen group; non-finite or
   negative values are ignored.
 """
@@ -27,6 +28,9 @@ MAX_RULES = 2000
 _UNRESERVED = frozenset(
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
 )
+# Characters httpx sends unencoded in a path or query: unreserved, sub-delims and ":@/?%".
+# Everything else (space, quotes, "<>", "#", control bytes, non-ASCII) is percent-encoded.
+_BARE = _UNRESERVED | frozenset("!$&'()*+,;=:@/?%")
 _PCT = re.compile(r"%([0-9A-Fa-f]{2})")
 
 
@@ -38,8 +42,7 @@ def canonical(target: str) -> str:
         return char if char in _UNRESERVED else f"%{match.group(1).upper()}"
 
     encoded = "".join(
-        ch if ord(ch) < 128 else "".join(f"%{b:02X}" for b in ch.encode("utf-8"))
-        for ch in target
+        ch if ch in _BARE else "".join(f"%{b:02X}" for b in ch.encode("utf-8")) for ch in target
     )
     return _PCT.sub(fix, encoded)
 
@@ -86,9 +89,11 @@ class Robots:
         groups: list[_Group] = []
         current: _Group | None = None
         last_was_agent = False
-        rule_count = 0
+        raw_bytes = text.encode("utf-8")
+        # Fail closed (gateway refuses "robots_too_large") rather than act on a partial file.
+        self.too_large = len(raw_bytes) > MAX_ROBOTS_BYTES
         for raw in (
-            text.encode("utf-8")[:MAX_ROBOTS_BYTES]
+            raw_bytes[:MAX_ROBOTS_BYTES]
             .decode("utf-8", errors="ignore")
             .splitlines()
         ):
@@ -110,11 +115,13 @@ class Robots:
             if key in ("allow", "disallow"):
                 if key == "disallow" and value == "":
                     continue
-                if rule_count >= MAX_RULES:
+                if not any(a in (self.agent, "*") for a in current.agents):
+                    continue  # a group that can never apply to us: not stored, not counted
+                if len(current.rules) > MAX_RULES:
+                    self.too_large = True
                     continue
                 pattern = re.sub(r"\*+", "*", canonical(value))
                 current.rules.append((key == "allow", pattern))
-                rule_count += 1
             elif key == "crawl-delay":
                 try:
                     delay = float(value)
@@ -125,6 +132,8 @@ class Robots:
         mine = [g for g in groups if any(a == self.agent for a in g.agents)]
         chosen = mine or [g for g in groups if "*" in g.agents]
         self.rules: list[tuple[bool, str]] = [rule for g in chosen for rule in g.rules]
+        if len(self.rules) > MAX_RULES:
+            self.too_large = True
         delays = [g.crawl_delay for g in chosen if g.crawl_delay is not None]
         self.crawl_delay = max(delays) if delays else 0.0
 

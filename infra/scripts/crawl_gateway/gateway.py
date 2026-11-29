@@ -374,7 +374,10 @@ class Gateway:
         if response.status_code != 200:
             # 5xx, 429, other 3xx/4xx: fail closed for the rest of the run.
             return _RobotsEntry(None, now, "robots_unavailable")
-        return _RobotsEntry(Robots(response.text, policy.ROBOTS_AGENT), now)
+        robots = Robots(response.text, policy.ROBOTS_AGENT)
+        if robots.too_large:
+            return _RobotsEntry(None, now, "robots_too_large")
+        return _RobotsEntry(robots, now)
 
     def _count_429(self, lane: str, host: str) -> None:
         """One counter per lane for every 429 (robots and pages); the second suspends (R4)."""

@@ -805,7 +805,34 @@ class CrawlGatewayTests(unittest.TestCase):
         robots = Robots("User-agent: *\n" + f"Disallow: {hostile}\n" * 3000, "bookchaowalit-crawler")
         robots.can_fetch("/" + "a" * 5000)
         self.assertLess(time.perf_counter() - started, 5.0)
-        self.assertLessEqual(len(robots.rules), 2000)
+        self.assertTrue(robots.too_large)
+
+    def test_oversized_robots_fails_closed(self) -> None:
+        for name, text in {
+            "rules": "User-agent: *\n" + "Disallow: /x\n" * 2500,
+            "bytes": "User-agent: *\nAllow: /\n#" + "z" * (600 * 1024),
+        }.items():
+            with self.subTest(case=name):
+                self.robots_text = text
+                with self.assertRaises(AccessRefused) as ctx:
+                    self.gateway().fetch(LANE, f"https://{HOST}/p/1", tier="T2")
+                self.assertEqual(ctx.exception.reason, "robots_too_large")
+        self.assertEqual(self.page_requests(), [])
+
+    def test_other_agents_rules_do_not_count_toward_cap(self) -> None:
+        self.robots_text = "User-agent: otherbot\n" + "Disallow: /x\n" * 5000 + "\nUser-agent: *\nDisallow: /p/\n"
+        with self.assertRaises(AccessRefused) as ctx:
+            self.gateway().fetch(LANE, f"https://{HOST}/p/1", tier="T2")
+        self.assertEqual(ctx.exception.reason, "robots_disallow")
+
+    def test_robots_rule_with_unencoded_ascii_matches_sent_target(self) -> None:
+        self.robots_text = 'User-agent: *\nDisallow: /a b\nDisallow: /q"x\n'
+        gw = self.gateway()
+        for path in ("/a%20b", '/q%22x/1'):
+            with self.subTest(path=path):
+                with self.assertRaises(AccessRefused) as ctx:
+                    gw.fetch(LANE, f"https://{HOST}{path}", tier="T2")
+                self.assertEqual(ctx.exception.reason, "robots_disallow")
 
     def test_glob_match_semantics(self) -> None:
         from crawl_gateway.robots import glob_match
