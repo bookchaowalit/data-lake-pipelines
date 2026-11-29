@@ -509,10 +509,15 @@ def _pay_growth_chart(overall: float | None, points: list[dict[str, Any]]) -> st
     parts += [f'<text class="corner" x="{x}" y="{y}" text-anchor="{anchor}">{label}</text>' for x, y, anchor, label in corners]
     # Labels: right of the dot (left near the right edge); a label that would overlap one already placed tries
     # the other side, then moves down until it is clear. Widths are estimated (no font metrics server side).
+    # Dots that would sit on top of each other (within 12px) are nudged right in turn, so every family shows.
+    spots: dict[str, tuple[float, float]] = {}
+    for point in sorted(points, key=lambda p: (p["growth"], -p["salary"], p["family"])):
+        x, y = x_of(point["growth"]), y_of(point["salary"])
+        while any(abs(x - sx) < 12 and abs(y - sy) < 12 for sx, sy in spots.values()):
+            x += 14
+        spots[point["family"]] = (x, y)
     # Every dot is an obstacle from the start, so no label is drawn over another family's dot.
-    placed: list[tuple[float, float, float, float]] = [
-        (x_of(p["growth"]) - 9, y_of(p["salary"]) - 9, x_of(p["growth"]) + 9, y_of(p["salary"]) + 9) for p in points
-    ]
+    placed: list[tuple[float, float, float, float]] = [(x - 9, y - 9, x + 9, y + 9) for x, y in spots.values()]
     # So are the reference and corner labels drawn above (text bottom-left at x, y; estimated widths).
     for x0, y0, text, size in (
         (left + 4, y_of(mid_pay) + 16, f"Median of families {_fmt_usd(mid_pay)}", 7.0),
@@ -526,8 +531,9 @@ def _pay_growth_chart(overall: float | None, points: list[dict[str, Any]]) -> st
             return False
         return all(box[2] <= b[0] or box[0] >= b[2] or box[3] <= b[1] or box[1] >= b[3] for b in placed)
 
+    unlabelled: list[str] = []
     for point in sorted(points, key=lambda p: (-p["salary"], p["growth"], p["family"])):
-        x, y = x_of(point["growth"]), y_of(point["salary"])
+        x, y = spots[point["family"]]
         detail = f'{_fmt_usd(point["salary"])} · {_fmt_pct(point["growth"])}'
         label_w = max(8.5 * len(point["family"]), 7.0 * len(detail))
         first = "end" if x > width - right - 160 else "start"
@@ -537,16 +543,27 @@ def _pay_growth_chart(overall: float | None, points: list[dict[str, Any]]) -> st
             x0 = x + 11 if side == "start" else x - 11 - label_w
             return (x0, y - 14 + dy, x0 + label_w, y + 16 + dy)
 
-        side, dy = first, 0.0
+        found = None
         for shift in range(12):
             candidates = [(s, 30.0 * shift) for s in sides] + ([(s, -30.0 * shift) for s in sides] if shift else [])
             found = next((c for c in candidates if clear(box(*c))), None)
             if found:
-                side, dy = found
                 break
+        tip = f"<title>{escape(point['family'])}: {detail}</title>"
+        # Open to Thailand: a diamond as well as green, so the state does not rest on colour alone.
+        if point["open"]:
+            parts.append(
+                f'<path class="dot open" d="M{x:.1f} {y - 9:.1f}L{x + 9:.1f} {y:.1f}L{x:.1f} {y + 9:.1f}'
+                f'L{x - 9:.1f} {y:.1f}Z">{tip}</path>'
+            )
+        else:
+            parts.append(f'<circle class="dot" cx="{x:.1f}" cy="{y:.1f}" r="7">{tip}</circle>')
+        if found is None:
+            unlabelled.append(point["family"])
+            continue
+        side, dy = found
         placed.append(box(side, dy))
         tx = x + (11 if side == "start" else -11)
-        parts.append(f'<circle class="dot{" open" if point["open"] else ""}" cx="{x:.1f}" cy="{y:.1f}" r="7"/>')
         if dy:
             parts.append(f'<line class="leader" x1="{x:.1f}" y1="{y:.1f}" x2="{tx:.1f}" y2="{y + dy:.1f}"/>')
         parts.append(
@@ -562,6 +579,11 @@ def _pay_growth_chart(overall: float | None, points: list[dict[str, Any]]) -> st
         '<title id="pg-title">Median advertised salary against growth in postings, per role family</title>'
         f'<desc id="pg-desc">{len(points)} role families; the table below lists every family and its numbers.</desc>'
         f"{''.join(parts)}</svg></div>"
+        + (
+            f'<p class="muted">No room for the label of {escape(", ".join(sorted(unlabelled)))} on the chart; '
+            "the table lists every family.</p>"
+            if unlabelled else ""
+        )
     )
 
 
@@ -569,12 +591,13 @@ def render_pay_growth(snapshot: Snapshot) -> str:
     as_of = snapshot.meta["as_of_date"]
     body = [
         "<h1>Pay × growth</h1>",
-        f'<p class="lede">Role families, read from job titles, in the 28 days ending {_fmt_date(as_of)}.</p>'
+        f'<p class="lede">Role families, read from job titles, in postings up to {_fmt_date(as_of)}.</p>'
         '<ul class="notes">'
-        "<li><strong>Up</strong>: higher median advertised salary.</li>"
+        "<li><strong>Up</strong>: higher median advertised salary, over the last 56 days.</li>"
         "<li><strong>Right</strong>: postings growing faster than all postings, last 28 days against the 28 "
         "before. 0% keeps its share.</li>"
-        "<li><strong>Green</strong>: 10% or more of recent postings are open to someone in Thailand.</li></ul>",
+        "<li><strong>Green diamond</strong>: 10% or more of recent postings are open to someone in Thailand.</li>"
+        "</ul>",
     ]
     if snapshot.pay_growth is None:
         body.append("<p>This Gold run has no pay × growth mart yet; the next run adds it.</p>")
@@ -585,9 +608,9 @@ def render_pay_growth(snapshot: Snapshot) -> str:
         body.append(_pay_growth_chart(overall, points))
         body.append(
             '<ul class="legend"><li><svg viewBox="0 0 10 10" aria-hidden="true" focusable="false">'
-            '<circle class="dot open" cx="5" cy="5" r="5"/></svg>10%+ open to Thailand</li>'
+            '<path class="dot open" d="M5 0L10 5L5 10L0 5Z"/></svg>Diamond: 10%+ open to Thailand</li>'
             '<li><svg viewBox="0 0 10 10" aria-hidden="true" focusable="false"><circle class="dot" cx="5" cy="5" r="5"/>'
-            "</svg>Under 10% confirmed open to Thailand</li></ul>"
+            "</svg>Circle: under 10% confirmed open to Thailand</li></ul>"
         )
     else:
         body.append("<p>Too few role families pass the floors to draw the chart; the table lists them all.</p>")

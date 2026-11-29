@@ -214,7 +214,10 @@ class JobsBiSiteTests(unittest.TestCase):
              ("data engineer", -43.6, 130000.0, True)],
         )
         page = self._read(out, "pay-growth/index.html")
-        self.assertEqual(page.count('<circle class="dot'), 3 + 2)  # 3 dots + 2 legend swatches
+        # Open to Thailand is a diamond, not only a colour: 1 open dot + its legend swatch, 2 closed + theirs.
+        self.assertEqual(page.count('<path class="dot open"'), 1 + 1)
+        self.assertEqual(page.count('<circle class="dot"'), 2 + 1)
+        self.assertIn("over the last 56 days", page)
         self.assertIn("All postings (+60%)", page)
         security = re.search(r'<tr><th scope="row">security</th>.*?</tr>', page).group(0)
         self.assertIn('<td class="num">$170K</td><td class="num">30</td><td class="num">—</td><td class="num">—</td>', security)
@@ -270,6 +273,42 @@ class JobsBiSiteTests(unittest.TestCase):
             overlaps_x = x0 < rx + 7.0 * len("Median of families $150K") and x0 + 8.0 * len(text) > rx
             overlaps_y = float(y) - 14 < ry + 3 and float(y) + 16 > ry - 13
             self.assertFalse(overlaps_x and overlaps_y, text)
+
+    def test_families_at_the_same_spot_stay_visible(self):
+        from data_lake.jobs_bi_site import _pay_growth_chart
+
+        points = [
+            {"family": "backend", "growth": 10.0, "salary": 150000.0, "open": False},
+            {"family": "frontend", "growth": 10.0, "salary": 150000.0, "open": True},
+            {"family": "devops", "growth": -10.0, "salary": 120000.0, "open": False},
+        ]
+        svg = _pay_growth_chart(0.0, points)
+        circle = re.search(r'<circle class="dot" cx="([-\d.]+)" cy="([-\d.]+)" r="7"><title>backend', svg)
+        diamond = re.search(r'<path class="dot open" d="M([-\d.]+) ([-\d.]+)L', svg)
+        bx, by = float(circle.group(1)), float(circle.group(2))
+        dx, dy = float(diamond.group(1)), float(diamond.group(2)) + 9
+        self.assertGreaterEqual(max(abs(bx - dx), abs(by - dy)), 12)
+
+    def test_a_label_with_no_free_spot_is_left_off_and_named(self):
+        from data_lake.jobs_bi_site import _pay_growth_chart
+
+        # 120 families on one salary in a narrow growth band: not every label fits.
+        points = [{"family": f"family {i:02d}", "growth": i / 10, "salary": 150000.0 + i, "open": False}
+                  for i in range(120)]
+        svg = _pay_growth_chart(0.0, points)
+        drawn = re.findall(r'<text class="dot-label"[^>]*>([^<]+)</text>', svg)
+        self.assertLess(len(drawn), 120)
+        self.assertIn("No room for the label of", svg)
+        boxes = []
+        for x, y, anchor, text in re.findall(
+            r'<text class="dot-label" x="([-\d.]+)" y="([-\d.]+)" text-anchor="(start|end)">([^<]+)</text>', svg
+        ):
+            w = 8.0 * len(text)
+            x0 = float(x) if anchor == "start" else float(x) - w
+            boxes.append((x0, float(y) - 12, x0 + w, float(y) + 14))
+        for i, a in enumerate(boxes):
+            for b in boxes[i + 1:]:
+                self.assertTrue(a[2] <= b[0] or a[0] >= b[2] or a[3] <= b[1] or a[1] >= b[3], (a, b))
 
     def test_gold_without_the_pay_growth_mart_still_builds(self):
         out, result = self._build(pay_growth=False)
