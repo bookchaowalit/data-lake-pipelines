@@ -159,6 +159,7 @@ class Gateway:
         body: bytes,
         sign: Callable[[bytes], dict[str, str]],
         validate: Callable[[Any, float], tuple[str, Any]],
+        cache_scope: str = "",
     ) -> ApiResult:
         """T1: POST a JSON body to an official or partner API under its contract.
 
@@ -170,7 +171,9 @@ class Gateway:
         run cap, block statuses and 429 rules all apply.
         """
         return self._guarded(
-            lane, lambda: self._call_api(lane, url, body=body, sign=sign, validate=validate)
+            lane, lambda: self._call_api(
+                lane, url, body=body, sign=sign, validate=validate, cache_scope=cache_scope
+            )
         )
 
     def _guarded(self, lane: str, run: Callable[[], Any]) -> Any:
@@ -203,6 +206,7 @@ class Gateway:
         body: bytes,
         sign: Callable[[bytes], dict[str, str]],
         validate: Callable[[Any, float], tuple[str, Any]],
+        cache_scope: str = "",
     ) -> ApiResult:
         packet, target = self._precheck(lane, url, "T1")
         host = target.host.lower()
@@ -212,6 +216,7 @@ class Gateway:
             lane.encode() + b"\nPOST\n" + host.encode() + b"\n" + _cache_target(target) + b"\n" + body
             # A new packet version or field rule never reuses data minimised under the old one.
             + f"\nv{packet.version}|{sorted(packet.fields_allowed)}|{sorted(packet.personal_fields_kept)}".encode()
+            + b"\nscope=" + cache_scope.encode()
         ).hexdigest()
         cached = self.state.cache_get(key, now=self.clock(), ttl_seconds=packet.cache_ttl_hours * 3600)
         if cached is not None:
@@ -226,6 +231,13 @@ class Gateway:
             current, _ = self._precheck(lane, url, "T1")
             if current.daily_call_quota < 1:
                 raise PacketInvalid("packet_no_quota")
+            if self._run_requests.get(lane, 0) >= current.max_requests_per_run:
+                raise AccessRefused("run_request_cap")  # the cap of the packet in force now
+            last = self._last_request.get(host)
+            needed = max(current.min_interval_seconds, policy.T1_MIN_INTERVAL_SECONDS)
+            if last is not None and self.clock() - last < needed:
+                self.sleep(last + needed - self.clock())  # a raised interval applies at once
+                self._check_live_state(lane, host)
             if not self.state.consume_quota(
                 lane, lambda: self.today().isoformat(), current.daily_call_quota
             ):
@@ -240,15 +252,15 @@ class Gateway:
                 method="POST", content=body, late_headers=reserve_and_sign,
             )
             fetched_at = self.clock()
-            self._stop_if_blocked(lane, host, response, scan_body=False)
+            payload = _json(response.text)
+            # Never scan JSON (a product title may say "captcha"); any other body, whatever the
+            # status (200, 429, 503), is checked for a challenge page before retry or refusal.
+            self._stop_if_blocked(lane, host, response, scan_body=payload is None)
             verdict, data = "rate_limited", None
             if response.status_code != 429:
                 if not 200 <= response.status_code < 300:
                     raise AccessRefused(f"http_{response.status_code}")
-                payload = _json(response.text)
                 if payload is None:
-                    # Not JSON: an HTML challenge page from the API or its CDN stops the lane.
-                    self._stop_if_blocked(lane, host, response, scan_body=True)
                     raise AccessRefused("api_bad_json")
                 verdict, data = validate(payload, fetched_at)
             if verdict == "ok":

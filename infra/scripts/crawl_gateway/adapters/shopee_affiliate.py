@@ -111,6 +111,33 @@ def to_record(node: dict[str, Any], captured_at: str) -> dict[str, Any]:
     }
 
 
+_SCALAR = (str, int, float)
+_NODE_TYPES: dict[str, tuple[type, ...]] = {
+    "productName": (str,),
+    "productLink": (str,),
+    "priceMin": _SCALAR,
+    "priceMax": _SCALAR,
+    "priceDiscountRate": (int, float),
+    "sales": (int,),
+    "ratingStar": _SCALAR,
+    "shopId": (int, str),
+}
+
+
+def _node_ok(node: Any) -> bool:
+    """A node must have a numeric itemId and only scalar values of the expected type."""
+    if not isinstance(node, dict):
+        return False
+    item = node.get("itemId")
+    if isinstance(item, bool) or not (isinstance(item, int) or (isinstance(item, str) and item.isascii() and item.isdigit())):
+        return False
+    for name, types in _NODE_TYPES.items():
+        value = node.get(name)
+        if value is not None and (isinstance(value, bool) or not isinstance(value, types)):
+            return False
+    return True
+
+
 class ShopeeAffiliateClient:
     def __init__(
         self,
@@ -138,15 +165,18 @@ class ShopeeAffiliateClient:
         """Classify a GraphQL response; on success return only minimised records (R6, R8)."""
         if not isinstance(payload, dict):
             return "api_bad_shape", None
-        errors = payload.get("errors") or []
-        if errors:
-            codes = {
-                int(str(e.get("extensions", {}).get("code")))
-                for e in errors
-                if isinstance(e, dict)
-                and isinstance(e.get("extensions"), dict)
-                and str(e["extensions"].get("code", "")).isdigit()
-            }
+        errors = payload.get("errors")
+        if errors not in (None, []):
+            if not isinstance(errors, list):
+                return "api_bad_shape", None
+            codes: set[int] = set()
+            for e in errors:
+                ext = e.get("extensions") if isinstance(e, dict) else None
+                raw = ext.get("code") if isinstance(ext, dict) else None
+                if isinstance(raw, int) and not isinstance(raw, bool):
+                    codes.add(raw)
+                elif isinstance(raw, str) and raw.isascii() and raw.isdigit():
+                    codes.add(int(raw))
             if codes & AUTH_ERROR_CODES:
                 return "auth_error", None
             if codes & RATE_LIMIT_CODES:
@@ -156,7 +186,7 @@ class ShopeeAffiliateClient:
         if not isinstance(offer, dict) or not isinstance(offer.get("nodes"), list):
             return "api_bad_shape", None
         nodes = offer["nodes"]
-        if not all(isinstance(n, dict) and str(n.get("itemId", "")).strip().isdigit() for n in nodes):
+        if not all(_node_ok(n) for n in nodes):
             return "api_bad_shape", None
         page_info = offer.get("pageInfo")
         if not isinstance(page_info, dict) or not isinstance(page_info.get("hasNextPage"), bool):
@@ -168,8 +198,9 @@ class ShopeeAffiliateClient:
 
     def _page(self, variables: dict[str, Any]) -> tuple[list[dict[str, Any]], bool]:
         payload = self._payload(variables)
+        scope = hashlib.sha256(b"shopee-app:" + self.creds.app_id.encode()).hexdigest()[:16]
         result = self.gateway.call_api(
-            LANE, ENDPOINT, body=payload, sign=self._sign, validate=self._validate
+            LANE, ENDPOINT, body=payload, sign=self._sign, validate=self._validate, cache_scope=scope
         )
         data = result.payload if isinstance(result.payload, dict) else {}
         return list(data.get("records") or []), bool(data.get("has_next"))

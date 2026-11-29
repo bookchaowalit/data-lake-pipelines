@@ -71,3 +71,7 @@ them matters while every packet is `draft`.
   conservative direction. Revisit in Phase 2, when state moves to R2.
 - **State locking is local.** `fcntl` serialises writers that share a local state directory.
   The R2 state in Phase 2 needs conditional writes (ETag) instead.
+- **Multi-page T1 results are cached page by page.** With `--max-pages` > 1, page 1 may be
+  fresh while page 2 comes from an older cache entry, so products can repeat or be missed if
+  the ranking changed. The runner defaults to 1 page. Cache a whole search as one unit before
+  multi-page runs go on a schedule (Phase 2).

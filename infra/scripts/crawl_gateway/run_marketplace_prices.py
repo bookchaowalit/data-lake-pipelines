@@ -18,6 +18,7 @@ import hashlib
 import json
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parents[1]
@@ -67,9 +68,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"refused: {type(refusal).__name__} {refusal.reason} (output file left unchanged)")
         return 2
     # Write the whole watchlist at once, so a refused run never truncates an earlier file.
-    tmp = args.out.with_name(f".{args.out.name}.tmp")
-    tmp.write_text("".join(lines), encoding="utf-8")
-    os.replace(tmp, args.out)
+    fd, tmp = tempfile.mkstemp(dir=args.out.parent, prefix=f".{args.out.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write("".join(lines))
+        os.replace(tmp, args.out)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
     print(f"done: {total} records")
     return 0
 

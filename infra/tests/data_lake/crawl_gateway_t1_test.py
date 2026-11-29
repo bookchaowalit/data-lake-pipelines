@@ -455,6 +455,68 @@ class T1Tests(unittest.TestCase):
         self.assertEqual(self.clock.sleeps, [2.0])  # measured from the send, not from before signing
 
 
+    # ---- Codex review round 3 (T1) -----------------------------------------------------------
+
+    def test_challenge_page_with_429_or_503_suspends_without_retry(self) -> None:
+        for status in (429, 503):
+            with self.subTest(status=status):
+                self.state_dir = Path(self._tmp.name) / f"state-{status}"
+                self.requests.clear()
+                self.respond(lambda r, c=status: httpx.Response(c, text="<div class='h-captcha'>", request=r))
+                with self.assertRaises(LaneSuspended) as ctx:
+                    self.client().search("watch")
+                self.assertEqual(ctx.exception.reason, "challenge_page")
+                self.assertEqual(len(self.requests), 1)
+
+    def test_run_cap_lowered_during_wait_applies(self) -> None:
+        gw = self.gateway()
+        client = sa.ShopeeAffiliateClient(gw, CREDS)
+        self.respond(self.ok([_node(1)]))
+        client.search("a")
+
+        def sleeping(seconds: float) -> None:
+            self.clock.sleep(seconds)
+            packet = _packet()
+            packet["limits"]["max_requests_per_run"] = 1
+            self.write_packet(packet)
+
+        gw.sleep = sleeping
+        with self.assertRaises(AccessRefused) as ctx:
+            client.search("b")
+        self.assertEqual(ctx.exception.reason, "run_request_cap")
+        self.assertEqual(len(self.requests), 1)
+
+    def test_nested_values_in_known_fields_are_refused(self) -> None:
+        node = _node(1)
+        node["productName"] = {"name": "x", "seller": {"phone": "0812345678"}}
+        self.respond(lambda r: httpx.Response(200, json=_page([node], False), request=r))
+        with self.assertRaises(AccessRefused) as ctx:
+            self.client().search("watch")
+        self.assertEqual(ctx.exception.reason, "api_bad_shape")
+        self.assertEqual(list((self.state_dir / "cache").glob("*.json")), [])
+
+    def test_cache_is_scoped_to_the_affiliate_account(self) -> None:
+        self.respond(self.ok([_node(1)]), self.ok([_node(2)]))
+        self.client().search("watch")
+        other = sa.ShopeeAffiliateClient(self.gateway(), sa.Credentials("OTHER-APP", "S2"))
+        records = other.search("watch")
+        self.assertEqual(len(self.requests), 2)
+        self.assertEqual(records[0]["offer_id"], "1002")
+
+    def test_malformed_errors_do_not_crash(self) -> None:
+        cases = {"number": 7, "dict": {"x": 1}}
+        for name, errors in cases.items():
+            with self.subTest(case=name):
+                self.respond(lambda r, e=errors: httpx.Response(200, json={"errors": e}, request=r))
+                with self.assertRaises(AccessRefused) as ctx:
+                    sa.ShopeeAffiliateClient(self.gateway(), CREDS).search(f"k-{name}")
+                self.assertEqual(ctx.exception.reason, "api_bad_shape")
+        self.respond(lambda r: httpx.Response(200, json={"errors": [{"extensions": {"code": "\u00b2"}}]}, request=r))
+        with self.assertRaises(AccessRefused) as ctx:
+            sa.ShopeeAffiliateClient(self.gateway(), CREDS).search("k-sup")
+        self.assertEqual(ctx.exception.reason, "api_error:0")
+
+
 
 class RunnerTests(unittest.TestCase):
     def test_runner_refuses_cleanly_without_credentials_or_approval(self) -> None:
