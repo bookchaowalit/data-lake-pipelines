@@ -15,3 +15,10 @@ union all
 select 'company_hiring', company_key
 from {{ ref('jobs_company_hiring') }}
 where postings_30d > postings_total or len(boards) < 1
+
+union all
+
+select 'pay_growth', role_family
+from {{ ref('jobs_pay_growth') }}
+where open_to_thailand_28d > postings_28d or postings_28d + postings_prev_28d < 1
+    or with_salary > postings_28d + postings_prev_28d

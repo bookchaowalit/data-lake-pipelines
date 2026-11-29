@@ -27,10 +27,16 @@ DEFAULT_DATABASE = SITE_DIR / "jobs.duckdb"
 DEFAULT_OUT = SITE_DIR / "build"
 
 SITE_NAME = "Jobs insights"
-NAV = [("/", "Overview"), ("/boards/", "Boards"), ("/skills/", "Skills"), ("/companies/", "Companies")]
+NAV = [
+    ("/", "Overview"), ("/boards/", "Boards"), ("/skills/", "Skills"), ("/companies/", "Companies"),
+    ("/pay-growth/", "Pay × growth"),
+]
 STYLESHEETS = ["/assets/design-floor/tokens.css", "/assets/app-theme.css", "/assets/site.css"]
 DAILY_WINDOW_DAYS = 90
 QUIET_DAYS = 14
+GROWTH_MIN_PREV = 20  # a family needs this many postings in the earlier 28 days to get a growth figure
+SALARY_MIN = 10  # and this many salaries to get a median on the pay × growth chart
+OPEN_SHARE = 0.10  # dots of families with at least this share of recent postings open to Thailand are green
 SERIES_COLORS = 6  # boards beyond the top 6 in the window share "Other" (.s6)
 HEADERS = """/*
   Content-Security-Policy: default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
@@ -47,6 +53,7 @@ class Snapshot:
     boards: list[dict[str, Any]]
     skills: list[dict[str, Any]]
     companies: list[dict[str, Any]]
+    pay_growth: list[dict[str, Any]] | None = None  # None: a Gold from before jobs_pay_growth existed
 
 
 def _rows(con: Any, sql: str, params: list[Any] | None = None) -> list[dict[str, Any]]:
@@ -85,9 +92,21 @@ def load_snapshot(database: Path) -> Snapshot:
             "select company, postings_30d, postings_total, boards, last_posted_date "
             "from jobs_company_hiring order by postings_30d desc, postings_total desc, company_key",
         )
+        has_pay_growth = (con.execute(
+            "select count(*) from information_schema.tables where table_name = 'jobs_pay_growth'"
+        ).fetchone() or (0,))[0]
+        pay_growth = (
+            _rows(
+                con,
+                "select role_family, postings_28d, postings_prev_28d, open_to_thailand_28d, with_salary, salary_p50 "
+                "from jobs_pay_growth order by role_family",
+            )
+            if has_pay_growth
+            else None
+        )
     finally:
         con.close()
-    return Snapshot(meta, daily, boards, skills, companies)
+    return Snapshot(meta, daily, boards, skills, companies, pay_growth)
 
 
 # ---------------------------------------------------------------- rendering
@@ -397,6 +416,212 @@ def render_companies(snapshot: Snapshot) -> str:
     return _page("Companies", "/companies/", body, snapshot.meta)
 
 
+def _growth(now: int, before: int) -> float | None:
+    return None if before < GROWTH_MIN_PREV else 100.0 * (now - before) / before
+
+
+def _relative(growth: float | None, overall: float | None) -> float | None:
+    """Growth against all postings: 0 grows as fast as the boards as a whole (the family keeps its share)."""
+    if growth is None or overall is None or overall <= -100:
+        return None
+    return 100.0 * ((100 + growth) / (100 + overall) - 1)
+
+
+def pay_growth_points(snapshot: Snapshot) -> tuple[float | None, list[dict[str, Any]]]:
+    """Growth of all postings, and the families the chart plots (named, past both floors), by family name.
+
+    A point's ``growth`` is relative to all postings: board volume swings (a scraper fix, a board going quiet,
+    older postings dropping off the boards) move every family alike and cancel out.
+    """
+    rows = snapshot.pay_growth or []
+    overall = _growth(sum(int(r["postings_28d"]) for r in rows), sum(int(r["postings_prev_28d"]) for r in rows))
+    points = []
+    for row in rows:
+        growth = _relative(_growth(int(row["postings_28d"]), int(row["postings_prev_28d"])), overall)
+        if row["role_family"] == "other" or growth is None or int(row["with_salary"]) < SALARY_MIN:
+            continue
+        recent = int(row["postings_28d"])
+        points.append({
+            "family": str(row["role_family"]),
+            "growth": growth,
+            "salary": float(row["salary_p50"]),
+            "open": recent > 0 and int(row["open_to_thailand_28d"]) / recent >= OPEN_SHARE,
+        })
+    return overall, points
+
+
+def _fmt_pct(value: float | None) -> str:
+    return "—" if value is None else f"{value:+.0f}%"
+
+
+def _fmt_usd(value: Any) -> str:
+    return "—" if value is None else f"${float(value) / 1000:,.0f}K"
+
+
+def _pay_growth_chart(overall: float | None, points: list[dict[str, Any]]) -> str:
+    width, height, left, right, top, bottom = 900, 520, 64, 24, 28, 44
+    plot_w, plot_h = width - left - right, height - top - bottom
+    xs = [p["growth"] for p in points] + [0.0]
+    x_step = _nice_step((max(xs) - min(xs)) / 6 or 1)
+    x_lo = x_step * ((min(xs) // x_step) - (1 if min(xs) % x_step == 0 else 0))
+    x_hi = x_step * (-(-max(xs) // x_step) + (1 if max(xs) % x_step == 0 else 0))
+    ys = [p["salary"] for p in points]
+    y_step = max(_nice_step((max(ys) - min(ys)) / 5 or 10000), 5000)  # labels are whole $K
+    y_lo = y_step * (min(ys) // y_step - 1)
+    y_hi = y_step * (-(-max(ys) // y_step) + 1)
+
+    def x_of(value: float) -> float:
+        return left + plot_w * (value - x_lo) / (x_hi - x_lo)
+
+    def y_of(value: float) -> float:
+        return top + plot_h - plot_h * (value - y_lo) / (y_hi - y_lo)
+
+    parts = []
+    value = x_lo
+    while value <= x_hi:
+        x = x_of(value)
+        parts.append(f'<line class="grid" x1="{x:.1f}" x2="{x:.1f}" y1="{top}" y2="{top + plot_h}"/>')
+        parts.append(f'<text x="{x:.1f}" y="{height - 22}" text-anchor="middle">{value:+.0f}%</text>')
+        value += x_step
+    value = y_lo
+    while value <= y_hi:
+        y = y_of(value)
+        parts.append(f'<line class="grid" x1="{left}" x2="{width - right}" y1="{y:.1f}" y2="{y:.1f}"/>')
+        parts.append(f'<text x="{left - 6}" y="{y + 4:.1f}" text-anchor="end">{_fmt_usd(value)}</text>')
+        value += y_step
+    mid_pay = sorted(ys)[len(ys) // 2] if len(ys) % 2 else sum(sorted(ys)[len(ys) // 2 - 1:len(ys) // 2 + 1]) / 2
+    parts.append(f'<line class="ref" x1="{x_of(0):.1f}" x2="{x_of(0):.1f}" y1="{top}" y2="{top + plot_h}"/>')
+    parts.append(
+        f'<text class="ref-label" x="{x_of(0) + 4:.1f}" y="{top + plot_h - 6}">All postings ({_fmt_pct(overall)})</text>'
+    )
+    parts.append(
+        f'<line class="ref" x1="{left}" x2="{width - right}" y1="{y_of(mid_pay):.1f}" y2="{y_of(mid_pay):.1f}"/>'
+    )
+    parts.append(
+        f'<text class="ref-label" x="{left + 4}" y="{y_of(mid_pay) + 16:.1f}">Median of families {_fmt_usd(mid_pay)}</text>'
+    )
+    corners = (
+        (left + 6, top + 14, "start", "High pay · losing share"),
+        (width - right - 6, top + 14, "end", "High pay · gaining share"),
+        (left + 6, top + plot_h - 22, "start", "Lower pay · losing share"),
+        (width - right - 6, top + plot_h - 22, "end", "Lower pay · gaining share"),
+    )
+    parts += [f'<text class="corner" x="{x}" y="{y}" text-anchor="{anchor}">{label}</text>' for x, y, anchor, label in corners]
+    # Labels: right of the dot (left near the right edge); a label that would overlap one already placed tries
+    # the other side, then moves down until it is clear. Widths are estimated (no font metrics server side).
+    # Every dot is an obstacle from the start, so no label is drawn over another family's dot.
+    placed: list[tuple[float, float, float, float]] = [
+        (x_of(p["growth"]) - 9, y_of(p["salary"]) - 9, x_of(p["growth"]) + 9, y_of(p["salary"]) + 9) for p in points
+    ]
+    # So are the reference and corner labels drawn above (text bottom-left at x, y; estimated widths).
+    for x0, y0, text, size in (
+        (left + 4, y_of(mid_pay) + 16, f"Median of families {_fmt_usd(mid_pay)}", 7.0),
+        (x_of(0) + 4, top + plot_h - 6, f"All postings ({_fmt_pct(overall)})", 7.0),
+        *((cx if anchor == "start" else cx - 8.5 * len(label), cy, label, 8.5) for cx, cy, anchor, label in corners),
+    ):
+        placed.append((x0, y0 - 13, x0 + size * len(text), y0 + 3))
+
+    def clear(box: tuple[float, float, float, float]) -> bool:
+        if box[0] < left or box[2] > width - right or box[1] < top or box[3] > top + plot_h:
+            return False
+        return all(box[2] <= b[0] or box[0] >= b[2] or box[3] <= b[1] or box[1] >= b[3] for b in placed)
+
+    for point in sorted(points, key=lambda p: (-p["salary"], p["growth"], p["family"])):
+        x, y = x_of(point["growth"]), y_of(point["salary"])
+        detail = f'{_fmt_usd(point["salary"])} · {_fmt_pct(point["growth"])}'
+        label_w = max(8.0 * len(point["family"]), 6.5 * len(detail))
+        first = "end" if x > width - right - 160 else "start"
+        sides = [first, "start" if first == "end" else "end"]
+
+        def box(side: str, dy: float) -> tuple[float, float, float, float]:
+            x0 = x + 11 if side == "start" else x - 11 - label_w
+            return (x0, y - 14 + dy, x0 + label_w, y + 16 + dy)
+
+        side, dy = first, 0.0
+        for shift in range(12):
+            candidates = [(s, 30.0 * shift) for s in sides] + ([(s, -30.0 * shift) for s in sides] if shift else [])
+            found = next((c for c in candidates if clear(box(*c))), None)
+            if found:
+                side, dy = found
+                break
+        placed.append(box(side, dy))
+        tx = x + (11 if side == "start" else -11)
+        parts.append(f'<circle class="dot{" open" if point["open"] else ""}" cx="{x:.1f}" cy="{y:.1f}" r="7"/>')
+        if dy:
+            parts.append(f'<line class="leader" x1="{x:.1f}" y1="{y:.1f}" x2="{tx:.1f}" y2="{y + dy:.1f}"/>')
+        parts.append(
+            f'<text class="dot-label" x="{tx:.1f}" y="{y - 2 + dy:.1f}" text-anchor="{side}">'
+            f'{escape(point["family"])}</text>'
+            f'<text x="{tx:.1f}" y="{y + 12 + dy:.1f}" text-anchor="{side}">{detail}</text>'
+        )
+    parts.append(f'<text x="{left + plot_w / 2:.1f}" y="{height - 4}" text-anchor="middle">'
+                 "Growth against all postings: last 28 days vs the 28 before</text>")
+    return (
+        '<div class="chart-wrap" tabindex="0" role="region" aria-label="Pay and growth chart, scrolls sideways">'
+        f'<svg class="chart scatter" viewBox="0 0 {width} {height}" role="img" aria-labelledby="pg-title pg-desc">'
+        '<title id="pg-title">Median advertised salary against growth in postings, per role family</title>'
+        f'<desc id="pg-desc">{len(points)} role families; the table below lists every family and its numbers.</desc>'
+        f"{''.join(parts)}</svg></div>"
+    )
+
+
+def render_pay_growth(snapshot: Snapshot) -> str:
+    as_of = snapshot.meta["as_of_date"]
+    body = [
+        "<h1>Pay × growth</h1>",
+        '<p class="lede">Each dot is a role family (from the job title): up is a higher median advertised salary, '
+        "right is growth in postings faster than all postings (last 28 days against the 28 before, ending on "
+        f"{_fmt_date(as_of)}). The dashed lines are all postings (0%: the family keeps its share) and the median "
+        "of the families. Green dots: at least 10% of recent postings are open to someone in Thailand.</p>",
+    ]
+    if snapshot.pay_growth is None:
+        body.append("<p>This Gold run has no pay × growth mart yet; the next run adds it.</p>")
+        return _page("Pay × growth", "/pay-growth/", "".join(body), snapshot.meta)
+    overall, points = pay_growth_points(snapshot)
+    if len(points) >= 2:
+        body.append(_pay_growth_chart(overall, points))
+        body.append(
+            '<ul class="legend"><li><svg viewBox="0 0 10 10" aria-hidden="true" focusable="false">'
+            '<circle class="dot open" cx="5" cy="5" r="5"/></svg>10%+ open to Thailand</li>'
+            '<li><svg viewBox="0 0 10 10" aria-hidden="true" focusable="false"><circle class="dot" cx="5" cy="5" r="5"/>'
+            "</svg>Under 10% confirmed open to Thailand</li></ul>"
+        )
+    else:
+        body.append("<p>Too few role families pass the floors to draw the chart; the table lists them all.</p>")
+    rows = []
+    for row in snapshot.pay_growth:
+        recent = int(row["postings_28d"])
+        growth = _growth(recent, int(row["postings_prev_28d"]))
+        relative = _relative(growth, overall)
+        salary = row["salary_p50"] if int(row["with_salary"]) >= SALARY_MIN else None
+        share = f"{100 * int(row['open_to_thailand_28d']) / recent:.0f}%" if recent else "—"
+        rows.append(
+            f"<tr><th scope=\"row\">{escape(str(row['role_family']))}</th>"
+            f"<td class=\"num\">{_fmt_usd(salary)}</td><td class=\"num\">{_fmt_int(row['with_salary'])}</td>"
+            f"<td class=\"num\">{_fmt_pct(relative)}</td><td class=\"num\">{_fmt_pct(growth)}</td>"
+            f"<td class=\"num\">{_fmt_int(recent)}</td>"
+            f"<td class=\"num\">{_fmt_int(row['postings_prev_28d'])}</td><td class=\"num\">{share}</td></tr>"
+        )
+    body.append(
+        _table(
+            "pay-growth", "Role families: median salary and growth in postings",
+            [("Role family", False), ("Median salary", True), ("Salaries", True), ("Vs all postings", True),
+             ("Growth", True),
+             ("Last 28 days", True), ("28 days before", True), ("Open to Thailand", True)],
+            rows, "Pay and growth table",
+        )
+        if rows else "<p>No postings in the last 56 days.</p>"
+    )
+    body.append(
+        f'<p class="muted">“—”: growth needs {GROWTH_MIN_PREV}+ postings in the earlier 28 days, the median '
+        f"{SALARY_MIN}+ salaries. Salaries are annual USD on mostly US-restricted postings: a USD market reference, "
+        "not Thai pay. Growth is 4 weeks of board postings, not a long-term projection; raw growth mostly follows "
+        f"how many postings the boards carry (all postings {_fmt_pct(overall)}), so the chart plots each family "
+        "against all postings.</p>"
+    )
+    return _page("Pay × growth", "/pay-growth/", "".join(body), snapshot.meta)
+
+
 def render_not_found(snapshot: Snapshot) -> str:
     body = '<h1>Page not found</h1><p>That page does not exist. <a href="/">Back to the overview</a>.</p>'
     return _page("Page not found", "", body, snapshot.meta)
@@ -409,6 +634,7 @@ def build_site(database: Path, out_dir: Path) -> dict[str, Any]:
         "boards/index.html": render_boards(snapshot),
         "skills/index.html": render_skills(snapshot),
         "companies/index.html": render_companies(snapshot),
+        "pay-growth/index.html": render_pay_growth(snapshot),
         "404.html": render_not_found(snapshot),
     }
     if out_dir.exists():

@@ -99,6 +99,8 @@ BAND_LEVELS = ("senior+", "mid", "junior")
 BAND_MIN = 10  # a band is shown only from this many salaries; totals count every salaried posting
 US_LABEL_SHARE = 0.5  # the bands are called "US" only when at least this share of salaried postings name the US
 OPTIONAL_MARTS = (GAP_MART, SALARY_MART)
+# Marts for other readers (the BI site's pay × growth page): never required, never downloaded.
+NOT_READ_MARTS = ("jobs_pay_growth",)
 GAP_WEEKS = 4
 GAP_TOP = 15
 GAP_LISTED = 8
@@ -134,11 +136,11 @@ def load_gold(
     manifest = json.loads(store.get_bytes(pointer["manifest_key"]))
     marts = {mart["dataset"]: mart for mart in manifest.get("marts", [])}
     # The skill-gap mart is optional: a Gold from before it existed still makes the weekly report.
-    if manifest.get("layer") != "gold" or not set(JOBS_MARTS) - set(OPTIONAL_MARTS) <= set(marts):
+    if manifest.get("layer") != "gold" or not set(JOBS_MARTS) - set(OPTIONAL_MARTS) - set(NOT_READ_MARTS) <= set(marts):
         raise ReportError("GoldLacksMarts")
     rows: dict[str, list[dict[str, Any]]] = {}
     with tempfile.TemporaryDirectory(prefix="jobs-weekly-report-") as temp:
-        for name in [m for m in JOBS_MARTS if m in marts]:
+        for name in [m for m in JOBS_MARTS if m in marts and m not in NOT_READ_MARTS]:
             data = store.get_bytes(marts[name]["key"])
             if hashlib.sha256(data).hexdigest() != marts[name]["sha256"]:
                 raise ReportError(f"Sha256Mismatch {name}")

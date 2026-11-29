@@ -13,10 +13,12 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "infra" / "scripts"))
 
 HOSTILE = '<script>alert(1)</script>"&\''
-PAGES = ["index.html", "boards/index.html", "skills/index.html", "companies/index.html", "404.html"]
+PAGES = [
+    "index.html", "boards/index.html", "skills/index.html", "companies/index.html", "pay-growth/index.html", "404.html",
+]
 
 
-def _snapshot(path: Path, *, as_of: str = "2026-10-22", empty: bool = False) -> None:
+def _snapshot(path: Path, *, as_of: str = "2026-10-22", empty: bool = False, pay_growth: bool = True) -> None:
     """A snapshot with the same tables and columns jobs_bi_snapshot.py writes."""
     import duckdb
 
@@ -37,6 +39,11 @@ def _snapshot(path: Path, *, as_of: str = "2026-10-22", empty: bool = False) -> 
             "create table jobs_company_hiring (company_key varchar, company varchar, postings_total bigint, "
             "postings_30d bigint, boards varchar[], first_posted_date date, last_posted_date date)"
         )
+        if pay_growth:
+            con.execute(
+                "create table jobs_pay_growth (as_of_date date, role_family varchar, postings_28d bigint, "
+                "postings_prev_28d bigint, open_to_thailand_28d bigint, with_salary bigint, salary_p50 double)"
+            )
         con.execute(
             "create table gold_meta as select 'gold-abc' as gold_run_id, 'silver-def' as silver_run_id, "
             f"date '{as_of}' as as_of_date, timestamp '{as_of} 06:00:00' as max_seen_at"
@@ -83,6 +90,19 @@ def _snapshot(path: Path, *, as_of: str = "2026-10-22", empty: bool = False) -> 
             """,
             [HOSTILE.lower(), HOSTILE, HOSTILE],
         )
+        if pay_growth:
+            con.execute(
+                f"""
+                insert into jobs_pay_growth values
+                    (date '{as_of}', 'backend', 120, 100, 6, 40, 150000),    -- +20%, 5% open
+                    (date '{as_of}', 'data engineer', 45, 50, 9, 12, 130000), -- -10%, 20% open
+                    (date '{as_of}', ?, 30, 20, 0, 10, 90000),                -- +50%
+                    (date '{as_of}', 'security', 40, 19, 0, 30, 170000),      -- prev under the floor
+                    (date '{as_of}', 'frontend', 50, 40, 0, 9, 110000),       -- salaries under the floor
+                    (date '{as_of}', 'other', 400, 200, 0, 99, 80000)         -- never plotted
+                """,
+                [HOSTILE],
+            )
     finally:
         con.close()
 
@@ -123,7 +143,8 @@ class JobsBiSiteTests(unittest.TestCase):
         for page in PAGES:
             text = self._read(out, page)
             self.assertNotIn("<script>alert", text, page)
-        for page in ("index.html", "boards/index.html", "skills/index.html", "companies/index.html"):
+        for page in ("index.html", "boards/index.html", "skills/index.html", "companies/index.html",
+                     "pay-growth/index.html"):
             self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", self._read(out, page), page)
 
     def test_pages_load_nothing_from_other_hosts_and_ship_a_strict_csp(self):
@@ -178,6 +199,82 @@ class JobsBiSiteTests(unittest.TestCase):
         boards = self._read(out, "boards/index.html")
         self.assertIn("Quiet 14+ days", boards)
         self.assertIn("No posted date", boards)
+
+    def test_pay_growth_plots_named_families_past_both_floors(self):
+        from data_lake.jobs_bi_site import load_snapshot, pay_growth_points
+
+        out, _ = self._build()
+        overall, points = pay_growth_points(load_snapshot(out.parent / "jobs.duckdb"))
+        # all postings: 685 now vs 429 before
+        self.assertEqual(round(overall, 1), 59.7)
+        # growth against all postings: 1.5 / 1.597 - 1, 1.2 / 1.597 - 1, 0.9 / 1.597 - 1
+        self.assertEqual(
+            [(p["family"], round(p["growth"], 1), p["salary"], p["open"]) for p in points],
+            [(HOSTILE, -6.1, 90000.0, False), ("backend", -24.8, 150000.0, False),
+             ("data engineer", -43.6, 130000.0, True)],
+        )
+        page = self._read(out, "pay-growth/index.html")
+        self.assertEqual(page.count('<circle class="dot'), 3 + 2)  # 3 dots + 2 legend swatches
+        self.assertIn("All postings (+60%)", page)
+        security = re.search(r'<tr><th scope="row">security</th>.*?</tr>', page).group(0)
+        self.assertIn('<td class="num">$170K</td><td class="num">30</td><td class="num">—</td><td class="num">—</td>', security)
+        frontend = re.search(r'<tr><th scope="row">frontend</th>.*?</tr>', page).group(0)
+        self.assertIn('<td class="num">—</td><td class="num">9</td><td class="num">-22%</td><td class="num">+25%</td>', frontend)
+
+    def test_table_uses_unrounded_all_postings_growth(self):
+        # 1 posting now against 3,000 before: all postings -99.97%, which rounds to -100% (no relative growth).
+        from data_lake.jobs_bi_site import Snapshot, render_pay_growth
+
+        meta = {"gold_run_id": "g", "silver_run_id": "s", "as_of_date": None, "max_seen_at": None}
+        rows = [{"role_family": "backend", "postings_28d": 1, "postings_prev_28d": 3000, "open_to_thailand_28d": 0,
+                 "with_salary": 0, "salary_p50": None}]
+        page = render_pay_growth(Snapshot(meta, [], [], [], [], rows))
+        backend = re.search(r'<tr><th scope="row">backend</th>.*?</tr>', page).group(0)
+        self.assertIn('<td class="num">+0%</td><td class="num">-100%</td>', backend)
+
+    def test_labels_stay_inside_the_plot(self):
+        from data_lake.jobs_bi_site import _pay_growth_chart
+
+        points = [
+            {"family": "software engineer", "growth": -20.0, "salary": 150000.0, "open": False},
+            {"family": "backend", "growth": -17.0, "salary": 150000.0, "open": False},
+            {"family": "frontend", "growth": 40.0, "salary": 200000.0, "open": True},
+        ]
+        svg = _pay_growth_chart(0.0, points)
+        labels = re.findall(
+            r'<text class="dot-label" x="([-\d.]+)" y="[-\d.]+" text-anchor="(start|end)">([^<]+)</text>', svg
+        )
+        self.assertEqual(len(labels), 3)
+        for x, anchor, text in labels:
+            width = 8.0 * len(text)
+            x0 = float(x) if anchor == "start" else float(x) - width
+            self.assertGreaterEqual(x0, 64, text)  # left margin of the plot
+            self.assertLessEqual(x0 + width, 900 - 24, text)
+
+    def test_dot_labels_avoid_the_reference_labels(self):
+        from data_lake.jobs_bi_site import _pay_growth_chart
+
+        # backend sits just above the median line at its left end, where "Median of families" is written.
+        points = [
+            {"family": "backend", "growth": -29.0, "salary": 150500.0, "open": False},
+            {"family": "frontend", "growth": 10.0, "salary": 150000.0, "open": False},
+            {"family": "devops", "growth": 20.0, "salary": 100000.0, "open": False},
+        ]
+        svg = _pay_growth_chart(0.0, points)
+        ref = re.search(r'<text class="ref-label" x="([-\d.]+)" y="([-\d.]+)">Median of families', svg)
+        rx, ry = float(ref.group(1)), float(ref.group(2))
+        for x, y, anchor, text in re.findall(
+            r'<text class="dot-label" x="([-\d.]+)" y="([-\d.]+)" text-anchor="(start|end)">([^<]+)</text>', svg
+        ):
+            x0 = float(x) if anchor == "start" else float(x) - 8.0 * len(text)
+            overlaps_x = x0 < rx + 7.0 * len("Median of families $150K") and x0 + 8.0 * len(text) > rx
+            overlaps_y = float(y) - 14 < ry + 3 and float(y) + 16 > ry - 13
+            self.assertFalse(overlaps_x and overlaps_y, text)
+
+    def test_gold_without_the_pay_growth_mart_still_builds(self):
+        out, result = self._build(pay_growth=False)
+        self.assertIn("no pay × growth mart yet", self._read(out, "pay-growth/index.html"))
+        self.assertEqual(result["pages"], len(PAGES))
 
     def test_empty_marts_still_build(self):
         out, result = self._build(empty=True)

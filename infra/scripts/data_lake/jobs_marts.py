@@ -58,6 +58,7 @@ JOBS_MARTS: dict[str, tuple[str, ...]] = {
     "jobs_remote_access_weekly": ("posted_week", "access"),
     "jobs_skills_by_access": ("posted_week", "access_group", "tag"),
     "jobs_salary_bands": ("role_family", "level"),
+    "jobs_pay_growth": ("role_family",),
 }
 DBT_SELECTOR = "+path:models/marts/jobs"
 
@@ -84,6 +85,7 @@ def _model_fingerprint() -> str:
             *(DBT_PROJECT_DIR / "models" / "marts" / "jobs").glob("*"),
             DBT_PROJECT_DIR / "models" / "staging" / "stg_job_postings.sql",
             DBT_PROJECT_DIR / "models" / "staging" / "stg_job_postings_access.sql",
+            DBT_PROJECT_DIR / "models" / "staging" / "stg_job_postings_role.sql",
             DBT_PROJECT_DIR / "macros" / "unique_combination.sql",
             DBT_PROJECT_DIR / "tests" / "jobs_marts_quality.sql",
         ]

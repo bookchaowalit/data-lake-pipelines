@@ -102,3 +102,14 @@ models:
                 values: [senior+, mid, junior]
       - name: with_salary
         tests: [not_null]
+
+  - name: jobs_pay_growth
+    description: >-
+      Pay × growth per role family (every level): postings in the 28 days ending on the newest capture date and
+      in the 28 before, how many recent ones were open to Thailand, and the median advertised annual USD salary
+      over the 56 days. Feeds the /pay-growth/ quadrant page of the jobs BI site.
+    columns:
+      - name: as_of_date
+        tests: [not_null]
+      - name: role_family
+        tests: [not_null, unique]

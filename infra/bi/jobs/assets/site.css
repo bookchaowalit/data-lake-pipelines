@@ -62,3 +62,13 @@ footer { max-width: 72rem; margin: 0 auto; padding: var(--space-4); border-top: 
 .chart-wrap { overflow-x: auto; margin-bottom: var(--space-6); }
 .chart-wrap .chart { min-width: 40rem; }
 .status-quiet, .status-none, td.status { white-space: nowrap; }
+/* Pay × growth scatter. */
+.chart.scatter { min-width: 44rem; }
+.chart .axis { stroke: var(--color-fg-muted); stroke-width: 1; }
+.chart .ref { stroke: var(--color-fg); stroke-width: 1.5; stroke-dasharray: 6 4; }
+.chart .ref-label { fill: var(--color-fg); font-weight: 600; }
+.chart .corner { fill: var(--color-fg-muted); font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
+.chart .dot-label { fill: var(--color-fg); font-size: 13px; font-weight: 700; }
+.dot { fill: #0072b2; stroke: var(--color-bg); stroke-width: 1.5; }
+.dot.open { fill: #009e73; }
+.chart .leader { stroke: var(--color-fg-muted); stroke-width: 1; }

@@ -297,6 +297,30 @@ class JobsMartsTests(unittest.TestCase):
                 ("2026-10-22", "software engineer", "junior", 1, 0, 0, 60000.0),
             ])
 
+    def test_pay_growth_counts_both_windows_per_family(self):
+        with tempfile.TemporaryDirectory() as root:
+            _ingest(
+                root,
+                # backend: 3 recent (one open to Thailand, two salaried), 1 in the earlier 28 days (salaried)
+                [_job(1, title="Senior Backend Engineer", location="Worldwide", salary="$100k"),
+                 _job(2, title="Backend Developer", location="United States", salary="$120k"),
+                 _job(3, title="Back-end Engineer", location="Remote")]
+                + [_job(4, title="Backend Engineer", posted="2026-09-10", salary="$140k")]
+                # data engineer: only in the earlier window; one posting older than 56 days is left out
+                + [_job(5, title="Data Engineer", posted="2026-09-24", location="Thailand"),
+                   _job(6, title="Data Engineer", posted="2026-08-27")],
+            )
+            result = self._run(root)
+            rows = self._rows(
+                root, result, "jobs_pay_growth",
+                "SELECT CAST(as_of_date AS VARCHAR) d, role_family, postings_28d, postings_prev_28d, "
+                "open_to_thailand_28d, with_salary, salary_p50 FROM lake_table ORDER BY role_family",
+            )
+            self.assertEqual([tuple(row.values()) for row in rows], [
+                ("2026-10-22", "backend", 3, 1, 1, 3, 120000.0),
+                ("2026-10-22", "data engineer", 0, 1, 0, 0, None),
+            ])
+
     def test_skills_keep_at_most_50_tags_per_week_even_with_ties(self):
         with tempfile.TemporaryDirectory() as root:
             _ingest(root, [_job(i, tags=f"tag{i:03d}") for i in range(1, 61)])
