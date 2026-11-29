@@ -6,9 +6,12 @@ Phase 0 serves T2 (polite crawler) requests end to end and validates T1/T3 packe
 adapters arrive in Phase 1 and reuse the same checks through `fetch(..., tier="T1")`.
 
 The gateway owns its HTTP client: no environment proxies (`trust_env=False`), no auth, no
-redirect following, and the cookie jar is cleared before every request. Every request, including
-robots.txt, goes through one throttle that counts toward the per-run cap. One Gateway instance
-serialises its fetches with a lock, so concurrent callers cannot exceed the cap or the interval.
+redirect following, and the cookie jar is cleared around every request. Each request connects to
+the address that was resolved and checked as public (Host header and TLS SNI keep the name, so
+the certificate is still verified for it): DNS rebinding cannot move the connection elsewhere.
+Every request, including robots.txt, goes through one throttle that counts toward the per-run cap
+and re-checks the denylist and suspension after any wait. One Gateway instance serialises its
+fetches with a lock.
 """
 
 from __future__ import annotations
@@ -23,7 +26,6 @@ from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import httpx
 
@@ -40,6 +42,8 @@ log = logging.getLogger("crawl_gateway")
 # queries (R11, AC12).
 for _name in ("httpx", "httpcore"):
     logging.getLogger(_name).setLevel(logging.WARNING)
+
+MAX_CRAWL_DELAY_SECONDS = 3600.0
 
 
 @dataclass(frozen=True)
@@ -58,20 +62,18 @@ class _RobotsEntry:
     refusal: str | None = None  # remembered for the run when robots could not be read
 
 
-def _normalise(url: str) -> str:
-    parts = urlsplit(url)
-    # Stable sort by name only: distinct names in any order are equivalent, repeated names keep
-    # their value order (servers may read them positionally).
-    pairs = sorted(parse_qsl(parts.query, keep_blank_values=True), key=lambda kv: kv[0])
-    return urlunsplit(
-        (
-            parts.scheme.lower(),
-            parts.netloc.lower(),
-            parts.path or "/",
-            urlencode(pairs),
-            "",
-        )
+def _request_target(url: httpx.URL) -> str:
+    """Path and query exactly as httpx sends them (dot segments already removed)."""
+    return url.raw_path.decode("ascii")
+
+
+def _cache_target(url: httpx.URL) -> bytes:
+    """Lossless target for the cache key: raw query pieces, stable-sorted by raw name only."""
+    path, _, query = url.raw_path.partition(b"?")
+    pieces = sorted(
+        query.split(b"&") if query else [], key=lambda piece: piece.partition(b"=")[0]
     )
+    return path + (b"?" + b"&".join(pieces) if pieces else b"")
 
 
 def _utc_today() -> date:
@@ -120,6 +122,7 @@ class Gateway:
         self._last_request: dict[str, float] = {}
         self._run_requests: dict[str, int] = {}
         self._run_429: dict[str, int] = {}
+        self._suspended_now = False
 
     # ---- public API -------------------------------------------------------------------------
 
@@ -127,11 +130,12 @@ class Gateway:
         self, lane: str, url: str, *, tier: str, headers: dict[str, str] | None = None
     ) -> FetchResult:
         with self._lock:
+            self._suspended_now = False
             try:
                 return self._fetch(lane, url, tier=tier, headers=headers)
-            except LaneSuspended:
-                raise
             except CrawlRefusal as refusal:
+                if isinstance(refusal, LaneSuspended) and self._suspended_now:
+                    raise  # lane.suspended was just recorded
                 self.state.audit(
                     "fetch.refused",
                     lane=lane,
@@ -172,59 +176,72 @@ class Gateway:
 
     # ---- the pipeline -----------------------------------------------------------------------
 
-    def _precheck(self, lane: str, url: str, tier: str) -> tuple[LanePacket, str]:
+    def _precheck(self, lane: str, url: str, tier: str) -> tuple[LanePacket, httpx.URL]:
         """Steps 1-4. Run before the first request and again before a retry."""
         packet = load_packet(self.packets_dir, lane, today=self.today())
         if packet.tier != tier:
             raise PacketInvalid("packet_tier_mismatch")
         require_permission(self.coverage_path, packet.coverage_product)
-        parts = urlsplit(url)
-        if parts.scheme != "https":
-            raise AccessRefused("scheme_not_allowed")
         try:
-            port = parts.port
-        except ValueError:
-            raise AccessRefused("port_not_allowed") from None
-        if port not in (None, 443) or parts.username or parts.password:
-            raise AccessRefused(
-                "port_not_allowed"
-                if port not in (None, 443)
-                else "userinfo_not_allowed"
-            )
-        host = (parts.hostname or "").lower()
-        if host not in packet.allowed_hosts:
+            target = httpx.URL(url)
+        except (httpx.InvalidURL, TypeError, ValueError):
+            raise AccessRefused("url_invalid") from None
+        if target.scheme != "https":
+            raise AccessRefused("scheme_not_allowed")
+        if target.port not in (None, 443):
+            raise AccessRefused("port_not_allowed")
+        if target.userinfo:
+            raise AccessRefused("userinfo_not_allowed")
+        if target.host.lower() not in packet.allowed_hosts:
             raise AccessRefused("host_not_allowed")
+        self._check_live_state(lane, target.host.lower())
+        if policy.is_asset(target.path) and not packet.allow_assets:
+            raise AccessRefused("asset_not_allowed")
+        return packet, target
+
+    def _check_live_state(self, lane: str, host: str) -> None:
         if self.state.is_denylisted(host):
             raise AccessRefused("host_denylisted")
-        if policy.is_asset(parts.path) and not packet.allow_assets:
-            raise AccessRefused("asset_not_allowed")
         suspended = self.state.suspension(lane)
         if suspended:
             raise LaneSuspended(str(suspended.get("reason") or "suspended"))
-        return packet, host
+
+    def _interval(self, packet: LanePacket, robots: Robots | None) -> float:
+        delay = robots.crawl_delay if robots else 0.0
+        if delay > MAX_CRAWL_DELAY_SECONDS:
+            raise AccessRefused("crawl_delay_too_long")
+        return max(packet.min_interval_seconds, policy.T2_MIN_INTERVAL_SECONDS, delay)
 
     def _fetch(
         self, lane: str, url: str, *, tier: str, headers: dict[str, str] | None
     ) -> FetchResult:
-        packet, host = self._precheck(lane, url, tier)
+        packet, target = self._precheck(lane, url, tier)
         if tier != "T2":
             # T1/T3 adapters (Phase 1) call provider APIs under their own contracts.
             raise AccessRefused("tier_adapter_not_built")
-        base_interval = max(packet.min_interval_seconds, policy.T2_MIN_INTERVAL_SECONDS)
+        host = target.host.lower()
+        sent_headers = policy.filter_headers(headers)
 
-        # 5. Robots (its request is throttled and counted like any other).
-        robots = self._robots_for(lane, host, packet, base_interval)
-        if robots is not None and not robots.can_fetch(url):
+        # 5. Robots, checked against the target httpx will actually send.
+        robots = self._robots_for(lane, host, packet)
+        if robots is not None and not robots.can_fetch(_request_target(target)):
             raise AccessRefused("robots_disallow")
-        interval = max(base_interval, robots.crawl_delay if robots else 0.0)
+        interval = self._interval(packet, robots)
 
-        # 6. Cache.
-        language = next(
-            (v for k, v in (headers or {}).items() if k.lower() == "accept-language"),
-            "",
+        # 6. Cache: lane, exact target, and the content-negotiation headers actually sent.
+        vary = "\n".join(
+            f"{k.lower()}={v}"
+            for k, v in sorted(sent_headers.items())
+            if k.lower() != "user-agent"
         )
         key = hashlib.sha256(
-            f"{lane}\nGET\n{_normalise(url)}\n{language.lower()}".encode()
+            lane.encode()
+            + b"\nGET\n"
+            + host.encode()
+            + b"\n"
+            + _cache_target(target)
+            + b"\n"
+            + vary.encode()
         ).hexdigest()
         cached = self.state.cache_get(
             key, now=self.clock(), ttl_seconds=packet.cache_ttl_hours * 3600
@@ -236,14 +253,10 @@ class Gateway:
             )
 
         # 7-10. Request; every response is checked for a block signal before anything else.
-        response = self._send(
-            lane, host, url, packet, interval, policy.filter_headers(headers)
-        )
+        response = self._send(lane, host, target, packet, interval, sent_headers)
         self._stop_if_blocked(lane, host, response)
         if response.status_code == 429:
-            self._run_429[lane] = self._run_429.get(lane, 0) + 1
-            if self._run_429[lane] >= 2:
-                self._suspend(lane, host, "http_429_repeated")
+            self._count_429(lane, host)
             wait = policy.retry_after_seconds(response, now=self.clock())
             if wait > policy.RETRY_AFTER_CEILING_SECONDS:
                 self._suspend(lane, host, "retry_after_too_long")
@@ -251,14 +264,15 @@ class Gateway:
                 "crawl backing off lane=%s host=%s seconds=%s", lane, host, int(wait)
             )
             self.sleep(wait)
-            packet, host = self._precheck(lane, url, tier)
-            response = self._send(
-                lane, host, url, packet, interval, policy.filter_headers(headers)
-            )
+            packet, target = self._precheck(lane, url, tier)
+            robots = self._robots_for(lane, host, packet)
+            if robots is not None and not robots.can_fetch(_request_target(target)):
+                raise AccessRefused("robots_disallow")
+            interval = self._interval(packet, robots)
+            response = self._send(lane, host, target, packet, interval, sent_headers)
             self._stop_if_blocked(lane, host, response)
             if response.status_code == 429:
-                self._run_429[lane] += 1
-                self._suspend(lane, host, "http_429_repeated")
+                self._count_429(lane, host)
 
         if 300 <= response.status_code < 400:
             raise AccessRefused("redirect_not_followed")
@@ -272,7 +286,7 @@ class Gateway:
         log.info("crawl ok lane=%s host=%s status=%s", lane, host, response.status_code)
         return FetchResult(lane, tier, response.status_code, text, False)
 
-    def _check_public(self, host: str) -> None:
+    def _public_address(self, host: str) -> str:
         try:
             addresses = self.resolver(host)
         except (OSError, UnicodeError):
@@ -286,12 +300,13 @@ class Gateway:
                 raise AccessRefused("dns_error") from None
             if not ip.is_global:
                 raise AccessRefused("destination_not_public")
+        return addresses[0]
 
     def _send(
         self,
         lane: str,
         host: str,
-        url: str,
+        target: httpx.URL,
         packet: LanePacket,
         interval: float,
         headers: dict[str, str],
@@ -299,64 +314,73 @@ class Gateway:
         count = self._run_requests.get(lane, 0)
         if count >= packet.max_requests_per_run:
             raise AccessRefused("run_request_cap")
-        self._check_public(host)
         last = self._last_request.get(host)
         if last is not None:
             wait = last + interval - self.clock()
             if wait > 0:
                 self.sleep(wait)
+                self._check_live_state(lane, host)  # a takedown during the wait wins
+        address = self._public_address(host)
         self._run_requests[lane] = count + 1
         self._last_request[host] = self.clock()
+        request = self.client.build_request(
+            "GET",
+            target.copy_with(host=address),
+            headers={**headers, "Host": host},
+            extensions={"sni_hostname": host},
+        )
         self.client.cookies.clear()
         try:
-            response = self.client.get(url, headers=headers)
+            return self.client.send(request)
         except httpx.HTTPError:
             raise AccessRefused("network_error") from None
         finally:
             self.client.cookies.clear()
-        return response
 
-    def _robots_for(
-        self, lane: str, host: str, packet: LanePacket, interval: float
-    ) -> Robots | None:
+    def _robots_for(self, lane: str, host: str, packet: LanePacket) -> Robots | None:
         now = self.clock()
         entry = self._robots.get(host)
         if entry is None or (
             entry.refusal is None and now - entry.fetched_at > policy.ROBOTS_TTL_SECONDS
         ):
-            entry = self._load_robots(lane, host, packet, interval, now)
+            entry = self._load_robots(lane, host, packet, now)
             self._robots[host] = entry
         if entry.refusal:
             raise AccessRefused(entry.refusal)
         return entry.robots
 
     def _load_robots(
-        self, lane: str, host: str, packet: LanePacket, interval: float, now: float
+        self, lane: str, host: str, packet: LanePacket, now: float
     ) -> _RobotsEntry:
+        floor = max(packet.min_interval_seconds, policy.T2_MIN_INTERVAL_SECONDS)
         try:
             response = self._send(
                 lane,
                 host,
-                f"https://{host}/robots.txt",
+                httpx.URL(f"https://{host}/robots.txt"),
                 packet,
-                interval,
+                floor,
                 {"User-Agent": policy.USER_AGENT},
             )
         except AccessRefused as refusal:
-            if refusal.reason in (
-                "run_request_cap",
-                "destination_not_public",
-                "dns_error",
-            ):
-                raise
-            return _RobotsEntry(None, now, "robots_unavailable")
+            if refusal.reason == "network_error":
+                return _RobotsEntry(None, now, "robots_unavailable")
+            raise
         self._stop_if_blocked(lane, host, response)
+        if response.status_code == 429:
+            self._count_429(lane, host)
         if response.status_code in (404, 410):
             return _RobotsEntry(None, now)
         if response.status_code != 200:
             # 5xx, 429, other 3xx/4xx: fail closed for the rest of the run.
             return _RobotsEntry(None, now, "robots_unavailable")
         return _RobotsEntry(Robots(response.text, policy.ROBOTS_AGENT), now)
+
+    def _count_429(self, lane: str, host: str) -> None:
+        """One counter per lane for every 429 (robots and pages); the second suspends (R4)."""
+        self._run_429[lane] = self._run_429.get(lane, 0) + 1
+        if self._run_429[lane] >= 2:
+            self._suspend(lane, host, "http_429_repeated")
 
     def _stop_if_blocked(self, lane: str, host: str, response: httpx.Response) -> None:
         block = policy.detect_block(response)
@@ -365,6 +389,7 @@ class Gateway:
 
     def _suspend(self, lane: str, host: str, reason: str) -> None:
         self.state.suspend(lane, reason, host)
+        self._suspended_now = True
         log.warning(
             "crawl lane suspended lane=%s host=%s reason=%s", lane, host, reason
         )

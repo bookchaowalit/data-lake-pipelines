@@ -35,6 +35,8 @@ REQUIRED_CHECKS = (
 CHECK_RESULTS = frozenset({"pass", "fail", "pending", "n/a"})
 # Same set as data_lake.scraping_coverage.READY_PERMISSION_STATUSES (kept in sync by a test).
 READY_PERMISSION_STATUSES = frozenset({"approved", "bounded"})
+# A packet must be reviewed at most six months after approval (legal packet template).
+MAX_REVIEW_DAYS = 184
 _LANE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 
 
@@ -136,6 +138,14 @@ def load_packet(
     approval = raw.get("approval") or {}
     if not approval.get("approved_by") or not approval.get("approved_at"):
         raise PacketInvalid("packet_unsigned")
+    try:
+        approved_at = _date(approval.get("approved_at"))
+    except PacketInvalid:
+        raise PacketInvalid("packet_bad_approved_at") from None
+    if approved_at > today:
+        raise PacketInvalid("packet_approved_in_future")
+    if (packet.review_by - approved_at).days > MAX_REVIEW_DAYS:
+        raise PacketInvalid("packet_review_too_far")
     if not packet.allowed_hosts:
         raise PacketInvalid("packet_no_hosts")
     if packet.version < 1 or packet.max_requests_per_run < 1:

@@ -106,37 +106,41 @@ class StateStore:
         self.audit("host.denylisted", host=host, actor=actor, note=note)
 
     # Cache (R8): keyed by a hash, so file names never reveal the URL.
-    def cache_get(
-        self, key: str, *, now: float, ttl_seconds: float
-    ) -> dict[str, Any] | None:
+    def cache_get(self, key: str, *, now: float, ttl_seconds: float) -> dict[str, Any] | None:
         path = self.root / "cache" / f"{key}.json"
-        if not path.is_file():
-            return None
-        entry = json.loads(path.read_text(encoding="utf-8"))
-        if (
-            not isinstance(entry, dict)
-            or now - float(entry.get("stored_at", 0)) > ttl_seconds
-        ):
-            path.unlink(missing_ok=True)
-            return None
-        return entry
+        with self._locked():
+            try:
+                entry = json.loads(path.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                return None
+            except (OSError, ValueError):
+                path.unlink(missing_ok=True)
+                return None
+            if not isinstance(entry, dict) or now - float(entry.get("stored_at", 0)) > ttl_seconds:
+                path.unlink(missing_ok=True)
+                return None
+            return entry
 
     def cache_sweep(self, *, now: float, max_age_seconds: float) -> int:
         """Delete cache entries older than max_age_seconds; return how many were removed."""
         removed = 0
-        for path in (self.root / "cache").glob("*.json"):
-            try:
-                entry = json.loads(path.read_text(encoding="utf-8"))
-                stored = float(entry.get("stored_at", 0)) if isinstance(entry, dict) else 0.0
-            except (OSError, ValueError):
-                stored = 0.0
-            if now - stored > max_age_seconds:
-                path.unlink(missing_ok=True)
-                removed += 1
+        with self._locked():
+            for path in (self.root / "cache").glob("*.json"):
+                try:
+                    entry = json.loads(path.read_text(encoding="utf-8"))
+                    stored = float(entry.get("stored_at", 0)) if isinstance(entry, dict) else 0.0
+                except FileNotFoundError:
+                    continue
+                except (OSError, ValueError):
+                    stored = 0.0
+                if now - stored > max_age_seconds:
+                    path.unlink(missing_ok=True)
+                    removed += 1
         return removed
 
     def cache_put(self, key: str, *, now: float, status_code: int, text: str) -> None:
-        self._write(
-            self.root / "cache" / f"{key}.json",
-            {"stored_at": now, "status_code": status_code, "text": text},
-        )
+        with self._locked():
+            self._write(
+                self.root / "cache" / f"{key}.json",
+                {"stored_at": now, "status_code": status_code, "text": text},
+            )

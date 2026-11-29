@@ -10,7 +10,7 @@ import math
 import re
 from datetime import timezone
 from email.utils import parsedate_to_datetime
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
 
 import httpx
 
@@ -67,9 +67,12 @@ def detect_block(response: httpx.Response) -> str | None:
         return f"http_{code}"
     if 300 <= code < 400:
         location = response.headers.get("location", "")
-        if _LOGIN_PATH.search(urlsplit(location).path + "?") or _LOGIN_PATH.search(
-            location
-        ):
+        try:
+            base = str(response.request.url)
+        except RuntimeError:  # a response built without a request
+            base = "https://invalid/"
+        resolved = urljoin(base, location)
+        if _LOGIN_PATH.search(urlsplit(resolved).path + "?"):
             return "login_redirect"
     body = response.content[:_BODY_SCAN_BYTES].decode("utf-8", errors="ignore").lower()
     if any(marker in body for marker in CHALLENGE_MARKERS):
@@ -107,5 +110,6 @@ ASSET_EXTENSIONS = frozenset(
 
 
 def is_asset(path: str) -> bool:
-    lowered = path.lower()
+    """`path` is the decoded path (httpx.URL.path), so encoded extensions cannot hide."""
+    lowered = unquote(path).lower().rstrip("/")
     return any(lowered.endswith(ext) for ext in ASSET_EXTENSIONS)

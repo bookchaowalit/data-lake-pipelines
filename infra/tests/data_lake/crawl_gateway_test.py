@@ -13,6 +13,7 @@ import logging
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from datetime import date, datetime, timezone
 from email.utils import format_datetime
@@ -775,6 +776,179 @@ class CrawlGatewayTests(unittest.TestCase):
         self.assertEqual(outcomes.count("ok"), 3)
         self.assertEqual(outcomes.count("run_request_cap"), 5)
         self.assertEqual(len(self.requests), 4)
+
+    # ---- Codex review round 2 + security review 2026-11-29 ---------------------------------
+
+    def test_robots_checked_on_normalised_target(self) -> None:
+        self.robots_text = "User-agent: *\nDisallow: /private/\n"
+        with self.assertRaises(AccessRefused) as ctx:
+            self.gateway().fetch(LANE, f"https://{HOST}/public/../private/x", tier="T2")
+        self.assertEqual(ctx.exception.reason, "robots_disallow")
+        self.assertEqual(self.page_requests(), [])
+
+    def test_robots_percent_encoding_is_canonical(self) -> None:
+        self.robots_text = "User-agent: *\nDisallow: /*?q=A\nDisallow: /%7Euser\nAllow: /a%2Ab\n"
+        gw = self.gateway()
+        for path in ("/s?q=%41", "/~user/page"):
+            with self.subTest(path=path):
+                with self.assertRaises(AccessRefused):
+                    gw.fetch(LANE, f"https://{HOST}{path}", tier="T2")
+        # an encoded %2A in a rule is a literal "*", never a wildcard
+        self.assertTrue(gw.fetch(LANE, f"https://{HOST}/a%2Ab", tier="T2").status_code == 200)
+
+    def test_robots_matcher_is_linear_on_hostile_patterns(self) -> None:
+        from crawl_gateway.robots import Robots, glob_match
+
+        hostile = "/" + "*a" * 2000 + "b$"
+        started = time.perf_counter()
+        self.assertFalse(glob_match(hostile, "/" + "a" * 5000))
+        robots = Robots("User-agent: *\n" + f"Disallow: {hostile}\n" * 3000, "bookchaowalit-crawler")
+        robots.can_fetch("/" + "a" * 5000)
+        self.assertLess(time.perf_counter() - started, 5.0)
+        self.assertLessEqual(len(robots.rules), 2000)
+
+    def test_glob_match_semantics(self) -> None:
+        from crawl_gateway.robots import glob_match
+
+        cases = [
+            ("/p", "/p/1", True), ("/p$", "/p", True), ("/p$", "/p/1", False),
+            ("/*.pdf$", "/a/b.pdf", True), ("/*.pdf$", "/a/b.pdf?x", False),
+            ("/a*b*c", "/aXXbYYc/z", True), ("/a*b*c", "/aXXc", False), ("*", "/", True),
+        ]
+        for pattern, text, expected in cases:
+            with self.subTest(pattern=pattern, text=text):
+                self.assertEqual(glob_match(pattern, text), expected)
+
+    def test_infinite_crawl_delay_is_ignored(self) -> None:
+        self.robots_text = "User-agent: *\nCrawl-delay: inf\nAllow: /\n"
+        self.assertEqual(self.gateway().fetch(LANE, f"https://{HOST}/p/1", tier="T2").status_code, 200)
+
+    def test_huge_crawl_delay_refuses(self) -> None:
+        self.robots_text = "User-agent: *\nCrawl-delay: 99999\nAllow: /\n"
+        with self.assertRaises(AccessRefused) as ctx:
+            self.gateway().fetch(LANE, f"https://{HOST}/p/1", tier="T2")
+        self.assertEqual(ctx.exception.reason, "crawl_delay_too_long")
+
+    def test_denylist_during_throttle_wait_stops_request(self) -> None:
+        gw = self.gateway()
+        gw.fetch(LANE, f"https://{HOST}/p/1", tier="T2")
+
+        def sleeping(seconds: float) -> None:
+            self.clock.sleep(seconds)
+            gw.denylist_host(HOST, actor="owner", note="takedown")
+
+        gw.sleep = sleeping
+        before = len(self.page_requests())
+        with self.assertRaises(AccessRefused) as ctx:
+            gw.fetch(LANE, f"https://{HOST}/p/2", tier="T2")
+        self.assertEqual(ctx.exception.reason, "host_denylisted")
+        self.assertEqual(len(self.page_requests()), before)
+
+    def test_relative_login_redirect_suspends(self) -> None:
+        for location in ("login", "../account/login?next=1", "/signin"):
+            with self.subTest(location=location):
+                self.state_dir = self.base / f"state-rel-{abs(hash(location))}"
+                self.page = lambda r, loc=location: httpx.Response(302, headers={"location": loc}, request=r)
+                with self.assertRaises(LaneSuspended) as ctx:
+                    self.gateway().fetch(LANE, f"https://{HOST}/shop/p/1", tier="T2")
+                self.assertEqual(ctx.exception.reason, "login_redirect")
+
+    def test_robots_429_counts_toward_lane_429s(self) -> None:
+        other = "second.example.co.th"
+        self.write_packet(_packet(allowed_hosts=[HOST, other]))
+        self.robots_status = 200
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            self.requests.append(request)
+            if request.url.path == "/robots.txt":
+                return httpx.Response(429, request=request)
+            return _ok_page(request)
+
+        gw = Gateway(
+            coverage_path=self.coverage_path,
+            packets_dir=self.packets,
+            state_dir=self.state_dir,
+            transport=httpx.MockTransport(handler),
+            resolver=lambda host: ["93.184.216.34"],
+            clock=self.clock.time,
+            sleep=self.clock.sleep,
+            today=lambda: TODAY,
+            hmac_key=b"k",
+        )
+        with self.assertRaises(AccessRefused):
+            gw.fetch(LANE, f"https://{HOST}/p/1", tier="T2")
+        with self.assertRaises(LaneSuspended) as ctx:
+            gw.fetch(LANE, f"https://{other}/p/1", tier="T2")
+        self.assertEqual(ctx.exception.reason, "http_429_repeated")
+
+    def test_retry_uses_latest_packet_interval(self) -> None:
+        calls = {"n": 0}
+        gw = self.gateway()
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            calls["n"] += 1
+            if calls["n"] == 1:
+                packet = _packet()
+                packet["limits"]["min_interval_seconds"] = 500
+                self.write_packet(packet)
+                return httpx.Response(429, headers={"retry-after": "60"}, request=request)
+            return _ok_page(request)
+
+        self.page = handler
+        gw.fetch(LANE, f"https://{HOST}/p/1", tier="T2")
+        self.assertIn(60.0, self.clock.sleeps)
+        self.assertTrue(any(430 <= s <= 441 for s in self.clock.sleeps), self.clock.sleeps)
+
+    def test_cache_key_varies_by_accept_and_raw_query_bytes(self) -> None:
+        gw = self.gateway()
+        gw.fetch(LANE, f"https://{HOST}/p/1", tier="T2", headers={"Accept": "text/html"})
+        gw.fetch(LANE, f"https://{HOST}/p/1", tier="T2", headers={"Accept": "application/json"})
+        gw.fetch(LANE, f"https://{HOST}/p/1?q=%A4%A1", tier="T2")
+        gw.fetch(LANE, f"https://{HOST}/p/1?q=%A4%A2", tier="T2")
+        self.assertEqual(len(self.page_requests()), 4)
+
+    def test_approval_date_and_review_window(self) -> None:
+        bad_date = _packet()
+        bad_date["approval"]["approved_at"] = "soon"
+        too_far = _packet(review_by="2027-12-31")
+        future = _packet()
+        future["approval"]["approved_at"] = "2026-12-31"
+        for name, payload in {"bad_date": bad_date, "too_far": too_far, "future": future}.items():
+            with self.subTest(case=name):
+                self.write_packet(payload)
+                with self.assertRaises(PacketInvalid):
+                    self.gateway().fetch(LANE, f"https://{HOST}/p/1", tier="T2")
+        self.assertEqual(self.requests, [])
+
+    def test_encoded_asset_extension_is_refused(self) -> None:
+        with self.assertRaises(AccessRefused) as ctx:
+            self.gateway().fetch(LANE, f"https://{HOST}/img/a.%70ng", tier="T2")
+        self.assertEqual(ctx.exception.reason, "asset_not_allowed")
+
+    def test_cache_survives_concurrent_sweep(self) -> None:
+        gw = self.gateway()
+        gw.fetch(LANE, f"https://{HOST}/p/1", tier="T2")
+        for path in (self.state_dir / "cache").glob("*.json"):
+            path.unlink()
+        self.assertFalse(gw.fetch(LANE, f"https://{HOST}/p/1", tier="T2").cache_hit)
+
+    def test_refusal_of_already_suspended_lane_is_audited(self) -> None:
+        self.page = lambda r: httpx.Response(403, request=r)
+        with self.assertRaises(LaneSuspended):
+            self.gateway().fetch(LANE, f"https://{HOST}/p/1", tier="T2")
+        with self.assertRaises(LaneSuspended):
+            self.gateway().fetch(LANE, f"https://{HOST}/p/2", tier="T2")
+        events = [json.loads(x)["event"] for x in (self.state_dir / "audit.jsonl").read_text().splitlines()]
+        self.assertEqual(events.count("lane.suspended"), 1)
+        self.assertEqual(events.count("fetch.refused"), 1)
+
+    def test_connection_pinned_to_vetted_address(self) -> None:
+        self.dns[HOST] = ["93.184.216.34"]
+        self.gateway().fetch(LANE, f"https://{HOST}/p/1", tier="T2")
+        for sent in self.requests:
+            self.assertEqual(sent.url.host, "93.184.216.34")
+            self.assertEqual(sent.headers["host"], HOST)
+            self.assertEqual(sent.extensions.get("sni_hostname"), HOST)
 
 
 class RepositoryPacketsTests(unittest.TestCase):
