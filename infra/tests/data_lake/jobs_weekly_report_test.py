@@ -41,7 +41,7 @@ def _tables() -> dict[str, tuple[str, list[tuple]]]:
         "jobs_board_health": (
             "board VARCHAR, postings_total BIGINT, last_seen_at TIMESTAMP",
             # newest capture 2026-11-30 00:17 UTC = Monday 07:17 Bangkok, after the week closed
-            [("Himalayas", 10, dt.datetime(2026, 11, 30, 0, 17))],
+            [("Himalayas", 10, dt.datetime(2026, 11, 30, 0, 17)), ("Jobicy", 4, dt.datetime(2026, 11, 30, 0, 17))],
         ),
         "jobs_skills_demand": (
             "posted_week DATE, tag VARCHAR, postings BIGINT, demand_rank BIGINT",
@@ -228,6 +228,30 @@ class BuildTest(unittest.TestCase):
             with self.assertRaisesRegex(report_mod.ReportError, "UnknownGoldPointer"):
                 report_mod.load_gold(store)
 
+    def test_a_board_not_read_since_the_week_closed_is_named_as_incomplete(self) -> None:
+        tables = _tables()
+        tables["jobs_board_health"] = (tables["jobs_board_health"][0], [
+            ("Himalayas", 10, dt.datetime(2026, 11, 30, 0, 17)), ("Jobicy", 4, dt.datetime(2026, 11, 29, 6, 0)),
+        ])
+        with tempfile.TemporaryDirectory() as root:
+            marts, meta = report_mod.load_gold(publish(root, tables))
+            report = report_mod.build(marts, meta, now=NOW)
+        self.assertEqual(report["lagging_boards"], ["Jobicy"])
+        self.assertIn("ยอดอาจยังไม่ครบ: ยังไม่ได้อ่าน Jobicy", "\n".join(report_mod.render_summary(report)))
+        self.assertIn("ยอดของ Jobicy อาจยังไม่ครบ", report_mod.render_post(report))
+        self.assertEqual(self.build()["lagging_boards"], [])
+
+    def test_a_line_longer_than_a_message_is_split_without_losing_text(self) -> None:
+        line = " ".join(f"tag{i}&amp;x" for i in range(900))
+        parts = report_mod.split(line)
+        self.assertGreater(len(parts), 1)
+        self.assertTrue(all(len(p) <= report_mod.MAX_MESSAGE for p in parts))
+        self.assertEqual(" ".join(parts), line)
+        unspaced = "a&amp;" * 1500
+        pieces = report_mod.split(unspaced)
+        self.assertEqual("".join(pieces), unspaced)
+        self.assertTrue(all(p.endswith(";") or p == pieces[-1] for p in pieces))
+
     def test_no_postings_in_the_week_fails_instead_of_sending_zeros(self) -> None:
         tables = _tables()
         columns, rows = tables["jobs_postings_daily"]
@@ -363,6 +387,14 @@ class RunTest(unittest.TestCase):
             with unittest.mock.patch.object(report_mod, "render_post", return_value="a newer wording"):
                 again = self.run_report(force=True)  # e.g. after a deploy that changed the template
         self.assertEqual(again["saved"], {"report.json": True, "post.txt": True, "post.md": True})
+        saved = json.loads(self.store.get_bytes("reports/jobs-weekly/week=2026-W48/report.json"))
+        self.assertIn("#งานremote", saved["post"])  # the draft lives in the first object written
+        with unittest.mock.patch("builtins.print") as printed, unittest.mock.patch.object(
+            report_mod, "render_post", return_value="a newer wording"
+        ):
+            preview = self.run_report(dry_run=True)
+        self.assertTrue(preview["from_saved_report"])
+        self.assertNotIn("a newer wording", printed.call_args[0][0])  # the preview shows what would be sent
         drafts = [text for text, as_html in self.sent if not as_html]
         self.assertEqual(len(drafts), 2)
         self.assertEqual(drafts[0], drafts[1])

@@ -204,6 +204,10 @@ class JobsMartsTests(unittest.TestCase):
                     _job(11, location="Asia (Japan)"),  # a note narrows the region: restricted
                     _job(12, location="Worldwide (US only)"),  # restricted
                     _job(13, location="APAC (excluding Thailand)", salary="$100,000 per year"),  # restricted
+                    _job(14, location="APAC (no Thailand)"),  # restricted
+                    _job(15, location="Worldwide, US residents only"),  # restricted
+                    _job(16, location="Thailand only"),  # thailand
+                    _job(17, location="Remote only"),  # unknown
                 ],
             )
             result = self._run(root)
@@ -216,9 +220,9 @@ class JobsMartsTests(unittest.TestCase):
                 [tuple(row.values()) for row in rows],
                 [
                     ("2026-10-19", "apac", 2, 2, 137500.0),
-                    ("2026-10-19", "restricted", 6, 3, 100000.0),  # 130k, 100k, 100k (per year)
-                    ("2026-10-19", "thailand", 2, 1, 102500.0),
-                    ("2026-10-19", "unknown", 2, 0, None),
+                    ("2026-10-19", "restricted", 8, 3, 100000.0),  # 130k, 100k, 100k (per year)
+                    ("2026-10-19", "thailand", 3, 1, 102500.0),
+                    ("2026-10-19", "unknown", 3, 0, None),
                     ("2026-10-19", "worldwide", 1, 0, None),
                 ],
             )

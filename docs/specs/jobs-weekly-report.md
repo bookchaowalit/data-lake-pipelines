@@ -27,8 +27,9 @@ the public page itself is Phase 2 below and waits for owner decisions.
 | Schedule | homelab `jobs-weekly-report.timer`, Mondays 08:45 Asia/Bangkok (`deploy/homelab/jobs-weekly-report/`) | heartbeat `jobs-weekly-report` (192 h, platform-uptime-worker) |
 
 Access classes from the free-text location, split into items at commas, semicolons, slashes and "|"
-(case-insensitive, first match wins): `restricted` when an item excludes or limits (excluding, except,
-outside, not: "APAC (excluding Thailand)"), `thailand` (an item names Thailand or Bangkok), `apac` (an item is
+(case-insensitive, first match wins): `restricted` when an item excludes (excluding, except, outside,
+not, no, without: "APAC (no Thailand)") or limits to a place other than Thailand or the whole Asian region
+("US residents only", "EU citizens", "based in Canada"), `thailand` (an item names Thailand or Bangkok), `apac` (an item is
 the whole region: APAC, Asia, Asia-Pacific, ASEAN, Southeast Asia, optionally "only"; "East Asia" or a note in
 brackets such as "Asia (Japan)" is not), `worldwide` (an item is anywhere / worldwide / global as a whole;
 "Anywhere in the US" or "Worldwide (US only)" is not), `unknown`
@@ -52,15 +53,21 @@ absent last week is never called rising).
 4. A week with no postings → `NoPostingsInWeek`; a Gold whose newest capture (`jobs_board_health.as_of_date`)
    is before the week's Sunday → `GoldNotCoveringWeek` (an outage never sends a short or empty week). Only a
    `.json` pointer with `pointer_version` "1" and `layer` gold is read. "Covering" means a capture ran after the
-   week closed: the newest `jobs_board_health.last_seen_at` is at or after Monday 00:00 Asia/Bangkok.
+   week closed: the newest `jobs_board_health.last_seen_at` is at or after Monday 00:00 Asia/Bangkok. A board
+   that had postings in the week but was not read after that moment is named in the summary and the post as
+   possibly incomplete (`lagging_boards`); some boards (PeoplePerHour) lag often, so this does not stop the
+   report.
 5. The summary escapes HTML, every part stays under 3,900 characters, and both messages state that the data
-   is a sample and that nothing is posted; the post has no gendered first-person pronoun.
+   is a sample and that nothing is posted; the post has no gendered first-person pronoun and makes no claim
+   about where restricted postings are (the mart has no per-country split).
 6. A sent week is not sent again unless `--force`; `--dry-run` prints only (no send, no save, no state).
-7. `report.json` (without `generated_at`), `post.txt` (the draft exactly as sent) and `post.md` are saved once per
-   week before sending; once a week's report is saved, every later run of that week (a forced re-send, or a
+7. `report.json` (without `generated_at`, with the draft as `post`, so the first object written already holds
+   it), `post.txt` (the draft exactly as sent) and `post.md` are saved once per week before sending; once a week's report is saved, every later run of that week (a forced re-send, or a
    retry after a failed send) sends and completes that same report and that same draft, never a newer Gold or
    a newer template, and a file already saved is never written again. Runs are serialized by a lock beside the state file,
-   and the post draft is split under the Telegram limit like the summary.
+   and the post draft is split under the Telegram limit like the summary: a line longer than a message is cut
+   at a space (never inside an HTML entity) and no text is dropped. `--dry-run` previews the saved report and
+   draft when the week already has one.
 8. Errors print the exception type and a safe detail only; the bot token never reaches the output.
 
 ## Phase 2: public page (item 20), owner decisions first

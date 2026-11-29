@@ -70,7 +70,7 @@ NON_TECH_WORDS = ("sales", "marketing", "business", "account", "customer", "recr
                   "hr", "finance", "accounting", "legal", "copywriting", "copywriter")
 POST_SALARY_GROUP = {
     "worldwide": "งานที่เปิดรับทั่วโลก", "apac": "งานที่เปิดรับในเอเชีย", "thailand": "งานที่ระบุไทย",
-    "restricted": "งานที่จำกัดประเทศ (ส่วนใหญ่สหรัฐฯ)", "unknown": "งานที่ไม่ระบุที่ตั้ง",
+    "restricted": "งานที่จำกัดประเทศหรือภูมิภาคอื่น", "unknown": "งานที่ไม่ระบุที่ตั้ง",
 }
 DEFAULT_STATE = Path.home() / ".local" / "state" / "jobs-weekly-report" / "week-sent"
 THAI_MONTHS = (
@@ -210,8 +210,14 @@ def build(
     # A capture must have run after the week closed (Monday 00:00 Bangkok): one that stopped during the week
     # would publish a short week as complete, and the saved report is never replaced.
     closed = dt.datetime.combine(end, dt.time(0, 0), tzinfo=BANGKOK)
-    seen = [t for r in marts["jobs_board_health"] if (t := _instant(r.get("last_seen_at")))]
-    if not seen or max(seen) < closed:
+    seen = {str(r.get("board")): t for r in marts["jobs_board_health"] if (t := _instant(r.get("last_seen_at")))}
+    # A board that had postings in the week but has not been read since the week closed may still be missing
+    # some of them: the report names it (summary and post) instead of presenting its count as complete.
+    lagging = sorted(
+        board for board in {str(r.get("board")) for r in this_rows if _int(r.get("postings"))}
+        if board not in seen or seen[board] < closed
+    )
+    if not seen or max(seen.values()) < closed:
         raise ReportError("GoldNotCoveringWeek")
 
     access_rows = {
@@ -276,6 +282,7 @@ def build(
         "postings": total,
         "postings_prev": previous,
         "boards": len({r.get("board") for r in this_rows if _int(r.get("postings"))}),
+        "lagging_boards": lagging,
         "access": access,
         "open_to_thailand": open_count,
         "salary": salary,
@@ -344,6 +351,12 @@ def render_summary(report: dict[str, Any]) -> list[str]:
         + " · ".join(f"{_e(ACCESS_LABELS[n])} {a[n]:,}" for n in OPEN_TO_THAILAND),
         f"จำกัดประเทศอื่น {a['restricted']:,} ({pct(a['restricted'], total)}) · ไม่ระบุ {a['unknown']:,}",
     ]
+    if report.get("lagging_boards"):
+        lines.append(
+            "⚠️ ยอดอาจยังไม่ครบ: ยังไม่ได้อ่าน "
+            + ", ".join(_e(b) for b in report["lagging_boards"])
+            + " หลังสัปดาห์ปิด"
+        )
     if report["salary"]:
         lines.append("\n<b>เงินเดือนที่ประกาศ (USD ต่อปี, กลาง 50%)</b>")
         lines += [
@@ -385,7 +398,7 @@ def render_post(report: dict[str, Any]) -> str:
         f"• งานใหม่ {total:,} ตำแหน่ง ({change(total, report['postings_prev'])})",
         f"• สมัครจากไทยได้จริง {report['open_to_thailand']:,} ตำแหน่ง ({pct(report['open_to_thailand'], total)}) "
         f"แบ่งเป็นเปิดทั่วโลก {a['worldwide']:,}, เอเชีย/APAC {a['apac']:,}, ระบุไทย {a['thailand']:,}",
-        f"• อีก {pct(a['restricted'], total)} จำกัดประเทศ ส่วนใหญ่เป็นสหรัฐฯ อ่านช่อง location ก่อนสมัครทุกครั้ง",
+        f"• อีก {pct(a['restricted'], total)} จำกัดประเทศหรือภูมิภาคอื่น อ่านช่อง location ก่อนสมัครทุกครั้ง",
     ]
     salary = {s["access"]: s for s in report["salary"]}
     pick = next(
@@ -412,7 +425,8 @@ def render_post(report: dict[str, Any]) -> str:
         )
     lines += [
         "",
-        "ข้อมูลจากบอร์ดงาน remote ที่ติดตามตามคำค้นสาย Python/AI/เว็บ เป็นตัวอย่าง ไม่ใช่ทั้งตลาด",
+        "ข้อมูลจากบอร์ดงาน remote ที่ติดตามตามคำค้นสาย Python/AI/เว็บ เป็นตัวอย่าง ไม่ใช่ทั้งตลาด"
+        + (f" (ยอดของ {', '.join(report['lagging_boards'])} อาจยังไม่ครบ)" if report.get("lagging_boards") else ""),
         "",
         "#remotework #งานremote #developer #ตลาดงานไอที",
     ]
@@ -432,11 +446,26 @@ def render_markdown(report: dict[str, Any], post: str) -> str:
     )
 
 
+def _chunks(line: str) -> list[str]:
+    """A line longer than a message, in pieces that keep every character: cut at the last space before the limit,
+    and never inside an HTML entity (``&amp;``) of the summary."""
+    pieces = []
+    while len(line) > MAX_MESSAGE:
+        cut = line.rfind(" ", 0, MAX_MESSAGE)
+        if cut <= 0:
+            cut = MAX_MESSAGE
+            entity = line.rfind("&", 0, cut)
+            if entity > line.rfind(";", 0, cut):
+                cut = entity or cut
+        pieces.append(line[:cut])
+        line = line[cut:].lstrip(" ")
+    return [*pieces, line]
+
+
 def split(text: str) -> list[str]:
     parts: list[str] = []
     current = ""
-    for line in text.split("\n"):
-        piece = line if len(line) <= MAX_MESSAGE else line[: MAX_MESSAGE - 1] + "…"
+    for piece in (chunk for line in text.split("\n") for chunk in _chunks(line)):
         if current and len(current) + 1 + len(piece) > MAX_MESSAGE:
             parts.append(current)
             current = piece
@@ -472,7 +501,8 @@ def save(
     """Write-once report.json, post.txt (the draft as sent) and post.md for the week; a file already saved is
     kept as it is (a re-send after a code change never conflicts with it)."""
     base = f"{REPORT_PREFIX}week={report['week']}/"
-    stable = {key: value for key, value in report.items() if key != "generated_at"}
+    # The draft goes inside report.json, the first object written: a retry always has the original text.
+    stable = {**{key: value for key, value in report.items() if key != "generated_at"}, "post": post}
     keys: dict[str, dict[str, Any]] = {}
     for name, data, kind in (
         (
@@ -561,15 +591,15 @@ def _run_locked(
         and state.read_text(encoding="utf-8").strip() == week
     ):
         return {"status": "skipped", "week": week, "reason": "already_sent"}
-    existing = {} if args.dry_run else saved_files(store, week)
+    existing = saved_files(store, week)  # read-only; a dry run previews exactly what would be sent
     stored = saved_report(existing)
     if stored is not None:
         report = stored
     else:
         marts, meta = load_gold(store)
         report = build(marts, meta, now=now)
-    # A draft already saved is the one sent again, word for word.
-    post = existing["post.txt"].decode("utf-8") if "post.txt" in existing else render_post(report)
+    # A draft already saved (inside report.json) is the one sent again, word for word.
+    post = str(stored["post"]) if stored is not None and stored.get("post") else render_post(report)
     summary = render_summary(report)
     if args.dry_run:
         print("\n\n---\n\n".join([*summary, post]))
@@ -577,6 +607,7 @@ def _run_locked(
             "status": "dry_run",
             "week": report["week"],
             "postings": report["postings"],
+            "from_saved_report": stored is not None,
         }
     saved = save(store, report, post, render_markdown(report, post), existing)
     token, chat = (

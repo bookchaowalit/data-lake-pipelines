@@ -14,6 +14,13 @@ store.
 
 ## Install or update (from the workstation)
 
+First, the heartbeat receiver must know the job, or every run is recorded as failed and a failed run raises no
+alert: deploy `platform-uptime-worker` with the `jobs-weekly-report` target (`src/targets.ts`; branch
+`feat/jobs-weekly-report-heartbeat` until merged) and confirm the deploy with `npx wrangler deployments list`
+there. Only then enable the timer below. The public `/status` does not list job names and an unknown name
+also answers 401 without a token, so the check of the receiver is the first run's log: it must not say
+`heartbeat post failed` (`journalctl --user -u jobs-weekly-report -n 5`).
+
 ```bash
 eval "$(ssh-agent -s)"; ssh-add ~/.ssh/homelab_ed25519
 H=bookchaowalit@192.168.152.12

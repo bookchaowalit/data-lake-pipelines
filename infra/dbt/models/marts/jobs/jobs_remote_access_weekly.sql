@@ -3,7 +3,8 @@
 --
 -- access, from the board's free-text location split into items at commas, semicolons, slashes and "|"
 -- (case-insensitive), first match wins:
---   restricted an item excludes or limits (excluding, except, outside, not): "APAC (excluding Thailand)"
+--   restricted an item excludes (excluding, except, outside, not, no, without: "APAC (no Thailand)") or limits
+--              to a place other than Thailand or the whole Asian region ("US residents only", "based in Canada")
 --   thailand   an item names Thailand / Bangkok
 --   apac       an item is the whole region: APAC, Asia, Asia-Pacific, ASEAN, Southeast Asia (optionally
 --              "only"); "East Asia" or a note in brackets ("Asia (Japan)") narrows it and does not count
@@ -36,7 +37,15 @@ classified as (
         case
             -- An item that excludes or limits ("APAC (excluding Thailand)", "Thailand not eligible") never
             -- opens a posting to Thailand: such a posting is restricted.
-            when len(list_filter(places, lambda x: regexp_matches(x, '\b(exclud\w*|except|outside|not)\b'))) > 0
+            when len(list_filter(places, lambda x:
+                regexp_matches(x, '\b(exclud\w*|except|outside|not|no|without)\b')
+                -- "US residents only", "EU citizens", "based in Canada": limited to somewhere, unless the item
+                -- is Thailand itself or the whole Asian region ("Thailand only", "Asia only").
+                or (regexp_matches(x, '\b(only|residents?|citizens?|based)\b')
+                    and not regexp_matches(x, 'thailand|bangkok|ไทย')
+                    and x not in ('remote only', 'fully remote only')
+                    and not regexp_matches(x, '^(apac|asia|asia[ -]pacific|asean|south[ -]?east asia)( only)?$'))
+            )) > 0
                 then 'restricted'
             when len(list_filter(places, lambda x: x like '%thailand%' or x like '%bangkok%' or x like '%ไทย%')) > 0
                 then 'thailand'
