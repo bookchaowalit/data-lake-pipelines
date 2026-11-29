@@ -509,13 +509,9 @@ def _pay_growth_chart(overall: float | None, points: list[dict[str, Any]]) -> st
     parts += [f'<text class="corner" x="{x}" y="{y}" text-anchor="{anchor}">{label}</text>' for x, y, anchor, label in corners]
     # Labels: right of the dot (left near the right edge); a label that would overlap one already placed tries
     # the other side, then moves down until it is clear. Widths are estimated (no font metrics server side).
-    # Dots that would sit on top of each other (within 12px) are nudged right in turn, so every family shows.
-    spots: dict[str, tuple[float, float]] = {}
-    for point in sorted(points, key=lambda p: (p["growth"], -p["salary"], p["family"])):
-        x, y = x_of(point["growth"]), y_of(point["salary"])
-        while any(abs(x - sx) < 12 and abs(y - sy) < 12 for sx, sy in spots.values()):
-            x += 14
-        spots[point["family"]] = (x, y)
+    # Every dot stays at its true value. Families at the same spot each keep their own label, and diamonds (open
+    # to Thailand, larger) are drawn before circles so a circle on top of one never hides it.
+    spots = {p["family"]: (x_of(p["growth"]), y_of(p["salary"])) for p in points}
     # Every dot is an obstacle from the start, so no label is drawn over another family's dot.
     placed: list[tuple[float, float, float, float]] = [(x - 9, y - 9, x + 9, y + 9) for x, y in spots.values()]
     # So are the reference and corner labels drawn above (text bottom-left at x, y; estimated widths).
@@ -532,6 +528,9 @@ def _pay_growth_chart(overall: float | None, points: list[dict[str, Any]]) -> st
         return all(box[2] <= b[0] or box[0] >= b[2] or box[3] <= b[1] or box[1] >= b[3] for b in placed)
 
     unlabelled: list[str] = []
+    diamonds: list[str] = []
+    circles: list[str] = []
+    labels: list[str] = []
     for point in sorted(points, key=lambda p: (-p["salary"], p["growth"], p["family"])):
         x, y = spots[point["family"]]
         detail = f'{_fmt_usd(point["salary"])} · {_fmt_pct(point["growth"])}'
@@ -552,12 +551,12 @@ def _pay_growth_chart(overall: float | None, points: list[dict[str, Any]]) -> st
         tip = f"<title>{escape(point['family'])}: {detail}</title>"
         # Open to Thailand: a diamond as well as green, so the state does not rest on colour alone.
         if point["open"]:
-            parts.append(
+            diamonds.append(
                 f'<path class="dot open" d="M{x:.1f} {y - 9:.1f}L{x + 9:.1f} {y:.1f}L{x:.1f} {y + 9:.1f}'
                 f'L{x - 9:.1f} {y:.1f}Z">{tip}</path>'
             )
         else:
-            parts.append(f'<circle class="dot" cx="{x:.1f}" cy="{y:.1f}" r="7">{tip}</circle>')
+            circles.append(f'<circle class="dot" cx="{x:.1f}" cy="{y:.1f}" r="7">{tip}</circle>')
         if found is None:
             unlabelled.append(point["family"])
             continue
@@ -565,12 +564,13 @@ def _pay_growth_chart(overall: float | None, points: list[dict[str, Any]]) -> st
         placed.append(box(side, dy))
         tx = x + (11 if side == "start" else -11)
         if dy:
-            parts.append(f'<line class="leader" x1="{x:.1f}" y1="{y:.1f}" x2="{tx:.1f}" y2="{y + dy:.1f}"/>')
-        parts.append(
+            labels.append(f'<line class="leader" x1="{x:.1f}" y1="{y:.1f}" x2="{tx:.1f}" y2="{y + dy:.1f}"/>')
+        labels.append(
             f'<text class="dot-label" x="{tx:.1f}" y="{y - 2 + dy:.1f}" text-anchor="{side}">'
             f'{escape(point["family"])}</text>'
             f'<text x="{tx:.1f}" y="{y + 12 + dy:.1f}" text-anchor="{side}">{detail}</text>'
         )
+    parts += diamonds + circles + labels
     parts.append(f'<text x="{left + plot_w / 2:.1f}" y="{height - 4}" text-anchor="middle">'
                  "Growth against all postings: last 28 days vs the 28 before</text>")
     return (

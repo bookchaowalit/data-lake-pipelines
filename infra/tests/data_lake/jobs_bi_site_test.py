@@ -274,7 +274,7 @@ class JobsBiSiteTests(unittest.TestCase):
             overlaps_y = float(y) - 14 < ry + 3 and float(y) + 16 > ry - 13
             self.assertFalse(overlaps_x and overlaps_y, text)
 
-    def test_families_at_the_same_spot_stay_visible(self):
+    def test_families_at_the_same_spot_keep_true_positions_and_stay_visible(self):
         from data_lake.jobs_bi_site import _pay_growth_chart
 
         points = [
@@ -285,9 +285,13 @@ class JobsBiSiteTests(unittest.TestCase):
         svg = _pay_growth_chart(0.0, points)
         circle = re.search(r'<circle class="dot" cx="([-\d.]+)" cy="([-\d.]+)" r="7"><title>backend', svg)
         diamond = re.search(r'<path class="dot open" d="M([-\d.]+) ([-\d.]+)L', svg)
-        bx, by = float(circle.group(1)), float(circle.group(2))
-        dx, dy = float(diamond.group(1)), float(diamond.group(2)) + 9
-        self.assertGreaterEqual(max(abs(bx - dx), abs(by - dy)), 12)
+        # Same data, same spot: nothing is moved off its value.
+        self.assertEqual((circle.group(1), float(circle.group(2))), (diamond.group(1), float(diamond.group(2)) + 9))
+        # The larger diamond is drawn first, so the circle on top leaves its corners showing.
+        self.assertLess(svg.index('<path class="dot open"'), svg.index('<title>backend'))
+        drawn = re.findall(r'<text class="dot-label"[^>]*>([^<]+)</text>', svg)
+        self.assertIn("backend", drawn)
+        self.assertIn("frontend", drawn)
 
     def test_a_label_with_no_free_spot_is_left_off_and_named(self):
         from data_lake.jobs_bi_site import _pay_growth_chart
