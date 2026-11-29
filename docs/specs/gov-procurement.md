@@ -95,11 +95,14 @@ the source coverage registry.
 ## Runner
 
 - opend.data.go.th answers HTTP 403 to GitHub-hosted runners (2026-11-29) but works from a Thai IP,
-  so the capture job runs on the Fedora homelab runner (`runs-on: [self-hosted, linux, x64, local]`,
-  registered from platform-ops-cli `infra/ci-runner/local/runners.txt`). This is an owner-approved
-  exception to "public repositories use GitHub-hosted runners": the workflow is `workflow_dispatch`
-  only, no other workflow in this repository targets the self-hosted runner, and fork pull requests
-  from first-time contributors need approval. The heartbeat job stays on a GitHub-hosted runner.
+  so the capture job needs a runner in Thailand: `runs-on: [self-hosted, linux, x64,
+  gov-procurement-th]`, guarded to `workflow_dispatch` on `main`. Owner-approved exception to
+  "public repositories use GitHub-hosted runners".
+- The runner must be **isolated**: its own container and registration volume, ephemeral, with no
+  private-repo runner beside it (a public-repo job runs as root and could read other runners'
+  registrations in a shared container). The shared `ci-runner-local` containers must never carry
+  this label. Until that runner exists, a dispatched run waits in the queue.
+- The heartbeat job stays on a GitHub-hosted runner.
 
 ## Not in this phase
 

@@ -3,7 +3,7 @@
 # Every run is idempotent: an unchanged answer writes nothing.
 #
 # Runner: opend.data.go.th answers HTTP 403 to GitHub-hosted IPs (runs 46236678406, 46236771333), so the
-# capture runs on the Fedora homelab runner in Thailand (labels self-hosted + local). Owner exception
+# capture runs on a dedicated, isolated runner in Thailand (label gov-procurement-th). Owner exception
 # 2026-11-29 to "public repos use GitHub-hosted runners": this workflow is workflow_dispatch only and is
 # the only one on the self-hosted runner. The log is public, so only counts and object keys are
 # printed (never the API key or a row). Failures and missed runs reach Telegram through the
@@ -23,7 +23,11 @@ concurrency:
 
 jobs:
   capture:
-    runs-on: [self-hosted, linux, x64, local]
+    # Only a manual run of main may reach the self-hosted runner, never a fork or a branch.
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    # Dedicated isolated runner (own container and registration, no private-repo runners beside it);
+    # no shared ci-runner-local runner carries this label.
+    runs-on: [self-hosted, linux, x64, gov-procurement-th]
     timeout-minutes: 30
     outputs:
       exit_code: ${{ steps.capture.outputs.exit_code }}
