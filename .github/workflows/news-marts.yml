@@ -159,8 +159,44 @@ jobs:
             || { echo "wrangler deploy failed"; exit 1; }
           echo "deployed $DEPLOY_MARK to $PAGES_PROJECT" | tee -a "$GITHUB_STEP_SUMMARY"
 
+  crm:
+    # sales-crm SPEC-006: the Agency CRM keeps the headlines that name a Radar company (news_crm_push.py).
+    # Its only credential is CRM_NEWS_INGEST_TOKEN, which opens POST /radar/news and nothing else.
+    needs: build
+    if: ${{ always() && (needs.build.outputs.exit_code == '0' || needs.build.outputs.exit_code == '3') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+
+      - name: Push headlines to the Agency CRM
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.JOB_DATA_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.JOB_DATA_R2_SECRET_ACCESS_KEY }}
+          DATA_LAKE_S3_ENDPOINT: ${{ secrets.JOB_DATA_S3_ENDPOINT }}
+          AWS_ENDPOINT_URL: ${{ secrets.JOB_DATA_S3_ENDPOINT }}
+          AWS_DEFAULT_REGION: auto
+          SOLO_EMPIRE_DATA_LAKE_URI: ${{ secrets.NEWS_DATA_LAKE_URI }}
+          CRM_NEWS_INGEST_URL: ${{ secrets.CRM_NEWS_INGEST_URL }}
+          CRM_NEWS_INGEST_TOKEN: ${{ secrets.CRM_NEWS_INGEST_TOKEN }}
+          MANIFEST_KEY: ${{ needs.build.outputs.manifest_key }}
+        run: |
+          python -m pip install --disable-pip-version-check uv==0.13.1
+          uv sync --frozen --no-dev
+          # Prints status and counts only (public log); stderr stays in a runner temp file.
+          .venv/bin/python infra/scripts/data_lake/news_crm_push.py --manifest-key "$MANIFEST_KEY" \
+            2> "$RUNNER_TEMP/crm.err" | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "${PIPESTATUS[0]}"
+
   heartbeat:
-    needs: [build, bi]
+    needs: [build, bi, crm]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -170,6 +206,7 @@ jobs:
           HEARTBEAT_TOKEN: ${{ secrets.HEARTBEAT_TOKEN }}
           CODE: ${{ needs.build.outputs.exit_code }}
           BI: ${{ needs.bi.result }}
+          CRM: ${{ needs.crm.result }}
         run: |
           failed=()
           case "$CODE" in
@@ -179,6 +216,7 @@ jobs:
           esac
           # bi is skipped when the build failed; that is already reported above.
           if [ "$BI" = "failure" ] || [ "$BI" = "cancelled" ]; then failed+=("news-bi"); fi
+          if [ "$CRM" = "failure" ] || [ "$CRM" = "cancelled" ]; then failed+=("news-crm"); fi
           if [ ${#failed[@]} -eq 0 ]; then
             body='{"ok":true,"failed":[]}'
           else
