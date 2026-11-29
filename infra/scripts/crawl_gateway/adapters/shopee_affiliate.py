@@ -134,34 +134,50 @@ class ShopeeAffiliateClient:
     def _sign(self, payload: bytes) -> dict[str, str]:
         return {"Authorization": authorization(self.creds, payload, int(self.clock()))}
 
-    def _page(self, variables: dict[str, Any]) -> tuple[list[dict[str, Any]], bool]:
-        payload = self._payload(variables)
-        result = self.gateway.call_api(LANE, ENDPOINT, body=payload, sign=self._sign)
-        data = result.payload if isinstance(result.payload, dict) else {}
-        errors = data.get("errors") or []
+    def _validate(self, payload: Any, fetched_at: float) -> tuple[str, Any]:
+        """Classify a GraphQL response; on success return only minimised records (R6, R8)."""
+        if not isinstance(payload, dict):
+            return "api_bad_shape", None
+        errors = payload.get("errors") or []
         if errors:
             codes = {
-                int(e.get("extensions", {}).get("code", 0))
+                int(str(e.get("extensions", {}).get("code")))
                 for e in errors
-                if isinstance(e, dict) and str(e.get("extensions", {}).get("code", "0")).isdigit()
+                if isinstance(e, dict)
+                and isinstance(e.get("extensions"), dict)
+                and str(e["extensions"].get("code", "")).isdigit()
             }
             if codes & AUTH_ERROR_CODES:
-                raise AccessRefused("api_auth_error")
+                return "auth_error", None
             if codes & RATE_LIMIT_CODES:
-                raise AccessRefused("api_rate_limited")
-            raise AccessRefused(f"api_error:{min(codes) if codes else 0}")
-        offer = (data.get("data") or {}).get("productOfferV2") or {}
-        nodes = [n for n in offer.get("nodes") or [] if isinstance(n, dict)]
+                return "rate_limited", None
+            return f"api_error:{min(codes) if codes else 0}", None
+        offer = (payload.get("data") or {}).get("productOfferV2") if isinstance(payload.get("data"), dict) else None
+        if not isinstance(offer, dict) or not isinstance(offer.get("nodes"), list):
+            return "api_bad_shape", None
+        captured_at = datetime.fromtimestamp(fetched_at, tz=timezone.utc).isoformat()
+        records = [
+            self.gateway.minimise(LANE, to_record(node, captured_at))
+            for node in offer["nodes"]
+            if isinstance(node, dict)
+        ]
         has_next = bool((offer.get("pageInfo") or {}).get("hasNextPage"))
-        return nodes, has_next
+        return "ok", {"records": records, "has_next": has_next}
+
+    def _page(self, variables: dict[str, Any]) -> tuple[list[dict[str, Any]], bool]:
+        payload = self._payload(variables)
+        result = self.gateway.call_api(
+            LANE, ENDPOINT, body=payload, sign=self._sign, validate=self._validate
+        )
+        data = result.payload if isinstance(result.payload, dict) else {}
+        return list(data.get("records") or []), bool(data.get("has_next"))
 
     def search(self, keyword: str, *, max_pages: int = MAX_PAGES) -> list[dict[str, Any]]:
-        """Offers for a watchlist keyword, minimised to the packet's allowed fields."""
-        captured_at = datetime.fromtimestamp(self.clock(), tz=timezone.utc).isoformat()
+        """Offers for a watchlist keyword, minimised; captured_at is when each page was fetched."""
         records: list[dict[str, Any]] = []
         for page in range(1, max(1, min(max_pages, MAX_PAGES)) + 1):
-            nodes, has_next = self._page({"keyword": keyword, "page": page, "limit": PAGE_LIMIT})
-            records.extend(self.gateway.minimise(LANE, to_record(n, captured_at)) for n in nodes)
+            page_records, has_next = self._page({"keyword": keyword, "page": page, "limit": PAGE_LIMIT})
+            records.extend(page_records)
             if not has_next:
                 break
         return records

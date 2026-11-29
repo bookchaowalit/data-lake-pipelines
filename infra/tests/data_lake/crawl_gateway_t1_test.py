@@ -277,18 +277,87 @@ class T1Tests(unittest.TestCase):
         with self.assertRaises(LaneSuspended):
             self.client().search("other")
 
-    def test_graphql_error_codes(self) -> None:
-        def err(code: int) -> Callable[[httpx.Request], httpx.Response]:
-            return lambda r: httpx.Response(
-                200, json={"errors": [{"message": "x", "extensions": {"code": code}}]}, request=r
-            )
+    @staticmethod
+    def err(code: int) -> Callable[[httpx.Request], httpx.Response]:
+        return lambda r: httpx.Response(200, json={"errors": [{"message": "x", "extensions": {"code": code}}]}, request=r)
 
-        for code, reason in ((10020, "api_auth_error"), (10030, "api_rate_limited"), (11001, "api_error:11001")):
-            with self.subTest(code=code):
-                self.respond(err(code))
-                with self.assertRaises(AccessRefused) as ctx:
-                    sa.ShopeeAffiliateClient(self.gateway(), CREDS).search(f"k{code}")
-                self.assertEqual(ctx.exception.reason, reason)
+    def test_graphql_auth_error_suspends_lane(self) -> None:
+        self.respond(self.err(10020))
+        with self.assertRaises(LaneSuspended) as ctx:
+            self.client().search("watch")
+        self.assertEqual(ctx.exception.reason, "api_auth_error")
+        with self.assertRaises(LaneSuspended):
+            self.client().search("other")
+        self.assertEqual(len(self.requests), 1)
+
+    def test_graphql_rate_limit_backs_off_then_suspends(self) -> None:
+        self.respond(self.err(10030), self.ok([_node(1)]))
+        self.assertEqual(len(self.client().search("watch")), 1)
+        self.assertIn(60.0, self.clock.sleeps)
+        self.respond(self.err(10030), self.err(10030))
+        with self.assertRaises(LaneSuspended) as ctx:
+            self.client().search("other")
+        self.assertEqual(ctx.exception.reason, "http_429_repeated")
+
+    def test_other_graphql_error_is_refused_and_not_cached(self) -> None:
+        self.respond(self.err(11001), self.ok([_node(1)]))
+        with self.assertRaises(AccessRefused) as ctx:
+            self.client().search("watch")
+        self.assertEqual(ctx.exception.reason, "api_error:11001")
+        self.assertEqual(len(self.client().search("watch")), 1)  # not served from cache
+        self.assertEqual(len(self.requests), 2)
+
+    def test_unexpected_shape_is_refused_not_empty(self) -> None:
+        self.respond(lambda r: httpx.Response(200, json={"data": {}}, request=r))
+        with self.assertRaises(AccessRefused) as ctx:
+            self.client().search("watch")
+        self.assertEqual(ctx.exception.reason, "api_bad_shape")
+
+    def test_cache_holds_only_minimised_records(self) -> None:
+        self.respond(self.ok([_node(1)]))
+        self.client().search("watch")
+        cached = "".join(p.read_text(encoding="utf-8") for p in (self.state_dir / "cache").glob("*.json"))
+        self.assertIn("1990.00", cached)
+        for raw in ("shopName", "Somchai", "productName", "priceMin"):
+            self.assertNotIn(raw, cached)
+
+    def test_cache_hit_keeps_original_captured_at(self) -> None:
+        self.respond(self.ok([_node(1)]))
+        first = self.client().search("watch")
+        self.clock.now += 3600
+        second = self.client().search("watch")
+        self.assertEqual(first[0]["captured_at"], second[0]["captured_at"])
+
+    def test_quota_is_charged_on_the_day_the_request_leaves(self) -> None:
+        packet = _packet()
+        packet["limits"]["daily_call_quota"] = 2
+        packet["limits"]["min_interval_seconds"] = 100
+        self.write_packet(packet)
+        gw = self.gateway()
+        day = {"d": date(2026, 11, 29)}
+        gw.today = lambda: day["d"]
+        original_sleep = gw.sleep
+
+        def sleep_over_midnight(seconds: float) -> None:
+            original_sleep(seconds)
+            day["d"] = date(2026, 11, 30)
+
+        client = sa.ShopeeAffiliateClient(gw, CREDS)
+        client.search("a")  # day 29, call 1
+        gw.sleep = sleep_over_midnight
+        client.search("b")  # waits 100 s, leaves on day 30: call 1 of day 30
+        client.search("c")  # day 30, call 2
+        with self.assertRaises(AccessRefused) as ctx:
+            client.search("d")
+        self.assertEqual(ctx.exception.reason, "daily_quota_reached")
+        quota = json.loads((self.state_dir / "quota.json").read_text(encoding="utf-8"))
+        self.assertEqual(quota[LANE], {"2026-11-30": 2})
+
+    def test_one_client_per_host_name(self) -> None:
+        gw = self.gateway()
+        self.assertIsNot(gw._client_for("a.example"), gw._client_for("b.example"))
+        self.assertIs(gw._client_for("a.example"), gw._client_for("a.example"))
+        self.assertFalse(gw._client_for("a.example").trust_env)
 
     def test_bad_json_is_refused(self) -> None:
         self.respond(lambda r: httpx.Response(200, text="<html>oops</html>", request=r))
@@ -342,6 +411,23 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 2, proc.stderr)
         self.assertIn("refused:", proc.stdout)
         self.assertNotIn("Traceback", proc.stderr)
+
+    def test_refused_run_keeps_previous_output(self) -> None:
+        import os
+        import subprocess
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out.jsonl"
+            out.write_text('{"previous": true}\n', encoding="utf-8")
+            env = {k: v for k, v in os.environ.items() if not k.startswith("SHOPEE_")}
+            env.update({"CRAWL_STATE_DIR": tmp, "SHOPEE_AFFILIATE_APP_ID": "a", "SHOPEE_AFFILIATE_SECRET": "b"})
+            proc = subprocess.run(
+                [sys.executable, str(ROOT / "infra/scripts/crawl_gateway/run_marketplace_prices.py"),
+                 "--keyword", "watch", "--out", str(out)],
+                capture_output=True, text=True, env=env, timeout=60,
+            )
+            self.assertEqual(proc.returncode, 2, proc.stderr)
+            self.assertEqual(out.read_text(encoding="utf-8"), '{"previous": true}\n')
 
 
 class RepositoryT1PacketTests(unittest.TestCase):

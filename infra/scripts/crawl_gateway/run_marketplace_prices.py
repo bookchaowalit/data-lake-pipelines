@@ -55,18 +55,21 @@ def main(argv: list[str] | None = None) -> int:
         hmac_key=hashlib.sha256(key.encode()).digest() if key else os.urandom(32),
     )
     total = 0
+    lines: list[str] = []
     try:
         client = ShopeeAffiliateClient(gateway, Credentials.from_env())
-        with args.out.open("w", encoding="utf-8") as handle:
-            for index, keyword in enumerate(args.keyword, 1):
-                records = client.search(keyword, max_pages=args.max_pages)
-                for record in records:
-                    handle.write(json.dumps(record, ensure_ascii=False) + "\n")
-                total += len(records)
-                print(f"keyword {index}/{len(args.keyword)}: {len(records)} records")
+        for index, keyword in enumerate(args.keyword, 1):
+            records = client.search(keyword, max_pages=args.max_pages)
+            lines.extend(json.dumps(record, ensure_ascii=False) + "\n" for record in records)
+            total += len(records)
+            print(f"keyword {index}/{len(args.keyword)}: {len(records)} records")
     except CrawlRefusal as refusal:
-        print(f"refused: {type(refusal).__name__} {refusal.reason}")
+        print(f"refused: {type(refusal).__name__} {refusal.reason} (output file left unchanged)")
         return 2
+    # Write the whole watchlist at once, so a refused run never truncates an earlier file.
+    tmp = args.out.with_name(f".{args.out.name}.tmp")
+    tmp.write_text("".join(lines), encoding="utf-8")
+    os.replace(tmp, args.out)
     print(f"done: {total} records")
     return 0
 
