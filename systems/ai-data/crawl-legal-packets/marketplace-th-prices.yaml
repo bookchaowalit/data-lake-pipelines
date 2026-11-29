@@ -1,33 +1,60 @@
 # Legal packet (SPEC-001 v2). Template and meaning of each check:
 # knowledge store plans/scrape-gateway/LEGAL-PACKET-TEMPLATE.md. Not legal advice.
-# The gateway refuses this lane until status is approved and every check is pass.
+# The gateway refuses this lane until status is approved, every check is pass, and the
+# coverage product `marketplace` is approved or bounded.
 schema_version: solo-empire.crawl-legal-packet.v1
 lane: marketplace-th-prices
 coverage_product: marketplace
 tier: T1
 status: draft
-version: 1
+version: 2
 review_by: 2027-05-29
-description: Shopee Affiliate Open API + Lazada Affiliate API (owner actions O-1, O-2).
-allowed_hosts: []   # Shopee / Lazada affiliate API hosts, filled in Phase 1 from the API docs
+description: >-
+  Product offers (price, discount, sold count, rating) for a watchlist of keywords through the
+  Shopee Affiliate Open API (TH) under the owner's affiliate agreement. Lazada Affiliate API is
+  added to this packet in a later version (new host = new version and approval).
+allowed_hosts: [open-api.affiliate.shopee.co.th]
 limits:
-  min_interval_seconds: 5
+  min_interval_seconds: 2
   max_requests_per_run: 200
+  daily_call_quota: 500     # set to 80 % of the quota shown in the Open API dashboard before approval
   cache_ttl_hours: 20
-fields_allowed: [offer_id, platform, title, price, currency, discount_pct, sold_count, rating, shop_id, url, captured_at]
+fields_allowed: [offer_id, platform, title, price, price_max, currency, discount_pct, sold_count, rating, shop_id, url, captured_at]
 personal_fields_kept: []
 checks:
-  tos_reviewed: {result: pending, note: ""}
-  robots_allows: {result: pending, note: ""}
-  no_access_control: {result: pending, note: ""}
-  no_login_data: {result: pending, note: ""}
-  pdpa_minimised: {result: pending, note: ""}
-  pdpa_lia: {result: pending, note: ""}
-  ropa_recorded: {result: pending, note: ""}
-  copyright_facts_only: {result: pending, note: ""}
-  retention_set: {result: pending, note: ""}
-  takedown_contact: {result: pending, note: "crawler info page not published yet (Phase 2)"}
-  commercial_use: {result: pending, note: ""}
+  tos_reviewed:
+    result: pending
+    note: "Owner reads the Shopee Affiliate Program terms and the Open API terms in the affiliate dashboard; record the date and any limits on storing or displaying offer data."
+  robots_allows:
+    result: pass
+    note: "Not applicable: T1 API under contract; robots.txt does not govern API calls."
+  no_access_control:
+    result: pass
+    note: "Access is through credentials Shopee issues to the owner for this API; nothing is circumvented."
+  no_login_data:
+    result: pass
+    note: "Only the API credentials issued under the affiliate contract; no user or seller account sessions."
+  pdpa_minimised:
+    result: pass
+    note: "fields_allowed hold product facts and a shop id only; no buyer, reviewer or seller person data. shopName is not requested."
+  pdpa_lia:
+    result: pass
+    note: "Not applicable: no personal data kept."
+  ropa_recorded:
+    result: pending
+    note: "Add a ROPA row for marketplace-th-prices (purpose: price tracking for own analysis)."
+  copyright_facts_only:
+    result: pass
+    note: "Prices, counts, ratings and links are facts; product titles kept as identifiers only, no descriptions or images."
+  retention_set:
+    result: pending
+    note: "Bronze 180 days via R2 lifecycle, Gold daily aggregates; lifecycle rule created in Phase 2."
+  takedown_contact:
+    result: pending
+    note: "Crawler info page https://bookchaowalit.com/crawler not published yet (Phase 2)."
+  commercial_use:
+    result: pending
+    note: "Owner decision D-2: internal analysis only, or lawyer review before any product use."
 approval:
   approved_by: null
   approved_at: null

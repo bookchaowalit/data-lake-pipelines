@@ -13,7 +13,7 @@ import os
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 
 def _now_iso() -> str:
@@ -104,6 +104,21 @@ class StateStore:
             data[host] = {"actor": actor, "note": note, "at": _now_iso()}
             self._write(self.root / "denylist.json", data)
         self.audit("host.denylisted", host=host, actor=actor, note=note)
+
+    # Daily call quota for T1 lanes (R9). Reserved before the call; a refused call still counts.
+    def consume_quota(self, lane: str, day_fn: Callable[[], str], limit: int) -> bool:
+        with self._locked():
+            day = day_fn()  # decided inside the lock, so two processes agree on the day
+            data = self._read("quota.json")
+            used = data.get(lane, {})
+            if not isinstance(used, dict) or day not in used:
+                used = {day: 0}  # a new day drops older counts
+            if int(used[day]) >= limit:
+                return False
+            used[day] = int(used[day]) + 1
+            data[lane] = used
+            self._write(self.root / "quota.json", data)
+            return True
 
     # Cache (R8): keyed by a hash, so file names never reveal the URL.
     def cache_get(self, key: str, *, now: float, ttl_seconds: float) -> dict[str, Any] | None:

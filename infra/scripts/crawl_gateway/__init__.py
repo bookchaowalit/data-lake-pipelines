@@ -7,13 +7,14 @@ from .errors import (
     PacketInvalid,
     PermissionDenied,
 )
-from .gateway import FetchResult, Gateway
+from .gateway import ApiResult, FetchResult, Gateway
 from .policy import USER_AGENT
 from .records import minimise_record
 
 __all__ = [
     "USER_AGENT",
     "AccessRefused",
+    "ApiResult",
     "CrawlRefusal",
     "FetchResult",
     "Gateway",
