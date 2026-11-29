@@ -430,6 +430,37 @@ class ObjectStore:
         except (TypeError, ValueError) as exc:
             raise StorageError(f"Object metadata returned invalid size for {key}") from exc
 
+    def delete_key(self, key: str) -> bool:
+        """Delete one object (retention only); a missing object is not an error.
+
+        Returns whether the object existed (``file://``) or the delete was sent (``s3://``). Cloud deletes
+        need the same ``DATA_LAKE_CLOUD_WRITE_ENABLED`` switch as writes.
+        """
+        key = _safe_key(key)
+        if self.scheme == "file":
+            assert self.root is not None
+            try:
+                (self.root / key).unlink()
+            except FileNotFoundError:
+                return False
+            return True
+
+        assert self.bucket is not None
+        if not _is_local_s3_endpoint(_configured_s3_endpoint()) and not _is_true(
+            os.environ.get("DATA_LAKE_CLOUD_WRITE_ENABLED")
+        ):
+            raise StorageError(
+                "Cloud Object Storage deletes are disabled by default; set "
+                "DATA_LAKE_CLOUD_WRITE_ENABLED=true only for an intentional R2/S3 run"
+            )
+        result = self._run_aws([
+            "s3api", "delete-object", "--bucket", self.bucket, "--key", self._full_key(key),
+            *self._aws_args(),
+        ])
+        if result.returncode != 0:
+            raise StorageError(f"Object delete failed for {key}")
+        return True
+
     def describe(self) -> str:
         if self.scheme == "file":
             assert self.root is not None

@@ -106,6 +106,22 @@ never read and is redone by the next run.
   history is deleted. The rule covers per-video rows (`post_daily` for YouTube) and channel rows alike:
   a deleted video loses its own rows; a revoked or lost token for more than 30 days deletes every YouTube row
   (channel and video); a video only turned private or unlisted is treated as no longer authorized.
+- YouTube retention mechanism (built 2026-11-29). Lake objects are immutable, so a video's history is made
+  deletable by layout, not by an index file:
+  - each YouTube `post_daily` row is its own batch under source `youtube-v-<hex of the video id>` (hex keeps
+    case-sensitive ids apart); channel rows stay under source `youtube`;
+  - every run, after a successful token refresh, asks `videos.list part=status` for every video id that has
+    any object in the lake (landing, Bronze, manifest or checkpoint), not only the last 90 days;
+  - a stored id that is missing from the answer, or not `public`, has every object of its source deleted
+    (manifest first, then Bronze, landing, checkpoint, so a crash mid-way is finished by the next run);
+  - the last successful authorization check is the newest `ingest_date` of a YouTube `channel_daily` part,
+    which is written last in a run; when the token refresh or the re-check fails and that date is 30 or more
+    days old (or no part exists), every YouTube object (channel and videos) is deleted;
+  - deletion needs the same `DATA_LAKE_CLOUD_WRITE_ENABLED` switch as writes, and a dry run deletes nothing;
+  - there are no dbt models or exports yet: when they come they must be views over Bronze, or rebuilt after a
+    run that deleted anything (the report carries `deleted_videos` / `purged` counts, never ids);
+  - known gap: if the scheduled job itself stops for more than 30 days nothing deletes; the 26 h heartbeat
+    alerts on the first missed run.
 - LINE OA: account-level counts only, nothing about any individual; kept.
 - No text from any platform reaches the AI gateway in v1.
 
@@ -117,6 +133,9 @@ never read and is redone by the next run.
 - C4 two runs on the same day with two posts keep both posts once each, the newest fetched_at winning (keys as in "Metrics per API").
 - C5 a metric the API does not return is `null`; dbt reads only manifest-listed parts.
 - C6 a YouTube video id deleted or no longer authorized loses its stored history within 30 days.
+- C6a a stored video id older than 90 days is still re-checked every run; one missing from `videos.list` or not public loses every object of its source; the other videos and the channel rows stay.
+- C6b a failed token refresh with the last successful check under 30 days ago deletes nothing; at 30 days or more it deletes every YouTube object and nothing of LINE.
+- C6c a dry run, and a lake without the cloud write switch, delete nothing.
 - L1 a report date answered `unready` stores nothing and is asked again next run; `ready` stores one row per date.
 - L2 the collector never calls a LINE endpoint other than the two insight endpoints (no webhook route exists).
 - Y1 the uploads playlist walk stops at the first video older than 90 days; all stored ids are re-read within 30 days.
@@ -143,7 +162,7 @@ code for that channel starts:
 
 Collector review (Codex, 2026-11-29), decided:
 
-- Fixed: YouTube refused in code until the re-check + deletion step exists (`YOUTUBE_RETENTION_BUILT`);
+- Fixed: YouTube refused in code until the re-check + deletion step existed (built 2026-11-29, flag removed);
   non-public videos never stored; uploads page cap before the cutoff fails the run; LINE window in UTC+9,
   one batch per report date (a closed date is never rewritten), `apiBroadcast` / `apiMulticast` /
   `apiNarrowcast` kept, a date still unready on its last day fails the run once (heartbeat alert); the
@@ -156,7 +175,8 @@ Go-live checklist (all before `CONTENT_CHANNELS` is set; until then the workflow
 
 1. heartbeat `content-channels` registered in platform-uptime-worker (26 h);
 2. job `content-channels` added to the platform-jobs-worker queue (cron `20 23 * * *` UTC);
-3. repository secrets `CONTENT_LAKE_URI`, `CONTENT_R2_*`, `CONTENT_S3_ENDPOINT` and the channel tokens set.
+3. repository secrets `CONTENT_LAKE_URI`, `CONTENT_R2_*`, `CONTENT_S3_ENDPOINT` and the channel tokens set; the R2 token
+   needs Object Read & Write (the YouTube retention step deletes objects).
 
 Codex round 2 (2026-11-29), not changed: the API is still asked for closed LINE dates, but their batch bytes are
 the same so nothing is written (a date LINE revises later lands as a new batch; dbt keeps the newest); a date

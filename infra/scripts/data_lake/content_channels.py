@@ -4,6 +4,11 @@
 Spec: docs/specs/content-channels-line-oa.md. First slice: YouTube and LINE OA insights.
 TikTok, Instagram and Threads follow once their apps pass review.
 
+YouTube retention (YouTube API Services policy, spec "Data and privacy"): every run re-checks every stored
+video id and deletes the history of videos that are gone or no longer public; a failed authorization with
+the last successful check 30 or more days old deletes all YouTube history. Each YouTube video's rows are
+their own source (``youtube-v-<hex id>``) so its objects can be found and deleted without an index.
+
 Datasets under ``domain=content``:
 
 * ``channel_daily`` — one row per channel per snapshot date (``source=<channel>``);
@@ -34,12 +39,14 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
 from data_lake.ingest import ingest_records  # noqa: E402
+from data_lake.storage import ObjectStore  # noqa: E402
 
 DOMAIN = "content"
 DEFAULT_LAKE_URI = str(ROOT / "data" / "lake")
 TIMEOUT_SECONDS = 30
 POST_WINDOW_DAYS = 90
 LINE_LOOKBACK_DAYS = 7
+YOUTUBE_RECHECK_DAYS = 30  # policy: re-check at least every 30 days, else delete
 MAX_PLAYLIST_PAGES = 20  # 50 items a page: at most 1,000 recent uploads walked per run
 
 YOUTUBE_API = "https://www.googleapis.com/youtube/v3"
@@ -55,16 +62,10 @@ class ChannelError(RuntimeError):
     """A platform API answered with an error or an unexpected shape."""
 
 
-class YouTubeRetentionNotBuilt(RuntimeError):
-    """YouTube API Services policy: stored statistics need the 30-day re-check and deletion first."""
-
-
 class Incomplete(RuntimeError):
     """The run stopped before the window the spec promises (page cap, or a report date never ready)."""
 
 
-# Flip only in the change that adds the YouTube re-check + deletion step (spec "Data and privacy").
-YOUTUBE_RETENTION_BUILT = False
 JST = dt.timezone(dt.timedelta(hours=9))  # LINE insight dates are UTC+9
 
 
@@ -114,7 +115,12 @@ def youtube_access_token(http: Http, client_id: str, client_secret: str, refresh
     return token
 
 
-def collect_youtube(http: Http, access_token: str, today: dt.date) -> dict[str, list[dict[str, Any]]]:
+def collect_youtube(http: Http, access_token: str, today: dt.date,
+                    stored_ids: list[str] | tuple[str, ...] = ()) -> dict[str, list[dict[str, Any]]]:
+    """Channel row, rows for public videos of the last 90 days, and ``_gone``: stored ids to delete.
+
+    ``stored_ids`` are the video ids that have any object in the lake; each is asked again every run.
+    """
     auth = {"Authorization": f"Bearer {access_token}"}
     body = http(f"{YOUTUBE_API}/channels?part=statistics,contentDetails&mine=true", auth, None)
     items = body.get("items") if isinstance(body, dict) else None
@@ -167,11 +173,18 @@ def collect_youtube(http: Http, access_token: str, today: dt.date) -> dict[str, 
         if uploads and page_token:
             raise Incomplete("uploads playlist page cap reached before the 90-day cutoff")
 
+    recent = set(video_ids)
+    ask = sorted(recent | set(stored_ids))
+    public: set[str] = set()
     post_rows: list[dict[str, Any]] = []
-    for start in range(0, len(video_ids), 50):
-        batch = video_ids[start:start + 50]
+    for start in range(0, len(ask), 50):
+        batch = ask[start:start + 50]
         answer = http(f"{YOUTUBE_API}/videos?part=statistics,status&id={','.join(batch)}", auth, None)
-        for video in (answer.get("items") or []) if isinstance(answer, dict) else []:
+        items = answer.get("items") if isinstance(answer, dict) else None
+        if not isinstance(items, list):
+            # never read a malformed answer as "every video is gone"
+            raise ChannelError("videos answer without an items list")
+        for video in items:
             vid = str(video.get("id") or "")
             if not vid:
                 continue
@@ -179,6 +192,9 @@ def collect_youtube(http: Http, access_token: str, today: dt.date) -> dict[str, 
             status = video.get("status") or {}
             if status.get("privacyStatus") != "public":
                 continue  # private or unlisted: no longer authorized to keep (spec retention rule)
+            public.add(vid)
+            if vid not in recent:
+                continue  # older than the window: re-checked only, no new row
             post_rows.append({
                 "id": f"youtube:{vid}:{snapshot}",
                 "channel": "youtube",
@@ -192,7 +208,78 @@ def collect_youtube(http: Http, access_token: str, today: dt.date) -> dict[str, 
                 "shares": None,  # not in the Data API statistics
             })
     post_rows.sort(key=lambda r: r["post_id"])
-    return {"channel_daily": [channel_row], "post_daily": post_rows}
+    gone = [{"post_id": vid} for vid in sorted(set(stored_ids) - public)]
+    return {"channel_daily": [channel_row], "post_daily": post_rows, "_gone": gone}
+
+
+# --- YouTube retention -----------------------------------------------------------------------------
+
+VIDEO_SOURCE_PREFIX = "youtube-v-"
+# Every place ingest_records writes; Bronze is narrowed to our domain.
+LAKE_PREFIXES = ("control/manifests", "bronze/domain=content", "landing", "control/checkpoints")
+
+
+def video_source(video_id: str) -> str:
+    # Hex keeps case-sensitive YouTube ids apart in lower-cased object keys.
+    return VIDEO_SOURCE_PREFIX + video_id.encode("utf-8").hex()
+
+
+def _video_id(source: str) -> str | None:
+    try:
+        return bytes.fromhex(source[len(VIDEO_SOURCE_PREFIX):]).decode("utf-8")
+    except ValueError:
+        return None
+
+
+def _source_of(key: str) -> str | None:
+    for part in key.split("/"):
+        if part.startswith("source=") and part.endswith(".json"):
+            part = part[: -len(".json")]
+        if part.startswith("source="):
+            return part[len("source="):]
+    return None
+
+
+def youtube_keys(store: ObjectStore) -> dict[str, list[str]]:
+    """Every lake object of a YouTube source, by source (``youtube`` or ``youtube-v-<hex>``).
+
+    Listed in deletion order: manifests first so readers drop the batch, then Bronze, landing, checkpoints.
+    """
+    found: dict[str, list[str]] = {}
+    for prefix in LAKE_PREFIXES:
+        for key in store.list_keys(prefix):
+            source = _source_of(key)
+            if source == "youtube" or (source or "").startswith(VIDEO_SOURCE_PREFIX):
+                found.setdefault(str(source), []).append(key)
+    return found
+
+
+def stored_video_ids(keys: dict[str, list[str]]) -> list[str]:
+    ids = (_video_id(source) for source in keys if source.startswith(VIDEO_SOURCE_PREFIX))
+    return sorted(vid for vid in ids if vid)
+
+
+def last_successful_check(keys: dict[str, list[str]]) -> dt.date | None:
+    """Newest ingest_date of a YouTube channel_daily part (written last in a successful run)."""
+    dates = []
+    for key in keys.get("youtube", []):
+        if key.startswith("bronze/") and "/dataset=channel_daily/" in key:
+            for part in key.split("/"):
+                if part.startswith("ingest_date="):
+                    try:
+                        dates.append(dt.date.fromisoformat(part[len("ingest_date="):]))
+                    except ValueError:
+                        pass
+    return max(dates) if dates else None
+
+
+def delete_sources(store: ObjectStore, keys: dict[str, list[str]], sources: list[str]) -> int:
+    deleted = 0
+    for source in sources:
+        for key in keys.get(source, []):
+            store.delete_key(key)
+            deleted += 1
+    return deleted
 
 
 # --- LINE OA insights ------------------------------------------------------------------------------
@@ -244,7 +331,8 @@ EVENT_TIME = {"channel_daily": "snapshot_date", "post_daily": "snapshot_date", "
 
 def write(records: dict[str, list[dict[str, Any]]], source: str, data_lake_uri: str) -> dict[str, Any]:
     results: dict[str, Any] = {}
-    for dataset, rows in records.items():
+    # channel_daily last: for YouTube it marks the run's successful authorization check.
+    for dataset, rows in sorted(records.items(), key=lambda item: item[0] == "channel_daily"):
         if dataset.startswith("_"):
             continue
         if not rows:
@@ -252,10 +340,13 @@ def write(records: dict[str, list[dict[str, Any]]], source: str, data_lake_uri: 
             continue
         # One batch per report date for LINE: a date already committed is the same bytes next run, so the
         # overlapping 7-day window never writes a closed date twice.
-        batches = [[row] for row in rows] if dataset == "line_oa_daily" else [rows]
+        # YouTube videos: one source per video, so a gone video's objects can be deleted (retention).
+        per_row = dataset == "line_oa_daily" or (source == "youtube" and dataset == "post_daily")
+        batches = [[row] for row in rows] if per_row else [rows]
         keys, new = [], False
         for batch in batches:
-            result = _ingest(batch, dataset, source, data_lake_uri)
+            batch_source = video_source(batch[0]["post_id"]) if dataset == "post_daily" and source == "youtube" else source
+            result = _ingest(batch, dataset, batch_source, data_lake_uri)
             keys.append(result["manifest_key"])
             new = new or not result["manifest_existed"]
         results[dataset] = {"records": len(rows), "new": new, "manifest_keys": keys}
@@ -285,16 +376,33 @@ def capture(http: Http, channels: list[str], env: dict[str, str], data_lake_uri:
     for channel in channels:
         try:
             if channel == "youtube":
-                if not YOUTUBE_RETENTION_BUILT:
-                    raise YouTubeRetentionNotBuilt()
-                token = youtube_access_token(http, env["YOUTUBE_CLIENT_ID"], env["YOUTUBE_CLIENT_SECRET"], env["YOUTUBE_REFRESH_TOKEN"])
-                records = collect_youtube(http, token, today)
+                store = ObjectStore(data_lake_uri)
+                stored = youtube_keys(store)
+                try:
+                    token = youtube_access_token(http, env["YOUTUBE_CLIENT_ID"], env["YOUTUBE_CLIENT_SECRET"], env["YOUTUBE_REFRESH_TOKEN"])
+                    records = collect_youtube(http, token, today, stored_video_ids(stored))
+                except Exception as exc:  # noqa: BLE001 — the check failed: apply the 30-day rule, then report
+                    last = last_successful_check(stored)
+                    failure: dict[str, Any] = {"error": type(exc).__name__}
+                    if stored and (last is None or (today - last).days >= YOUTUBE_RECHECK_DAYS):
+                        objects = sum(len(v) for v in stored.values())
+                        if not dry_run:
+                            delete_sources(store, stored, sorted(stored))
+                        failure["retention"] = {"purged": not dry_run, "objects": objects}
+                    report["channels"][channel] = failure
+                    failed = True
+                    continue
+                gone = [video_source(r["post_id"]) for r in records.pop("_gone", [])]
+                retention = {"deleted_videos": len(gone) if not dry_run else 0,
+                             "would_delete_videos": len(gone) if dry_run else 0}
+                if gone and not dry_run:
+                    delete_sources(store, stored, gone)
             elif channel == "line_oa":
                 records = collect_line(http, env["LINE_CHANNEL_ACCESS_TOKEN"], line_today or today)
             else:
                 raise ValueError("unknown channel")
             if dry_run:
-                report["channels"][channel] = {k: {"records": len(v)} for k, v in records.items()}
+                report["channels"][channel] = {k: {"records": len(v)} for k, v in records.items() if not k.startswith("_")}
             else:
                 report["channels"][channel] = write(records, channel, data_lake_uri)
                 if records.get("_unready"):
@@ -305,6 +413,8 @@ def capture(http: Http, channels: list[str], env: dict[str, str], data_lake_uri:
                         # last chance for this date: fail the run once so the heartbeat alerts
                         report["channels"][channel]["error"] = "ReportDateNeverReady"
                         failed = True
+            if channel == "youtube":
+                report["channels"][channel]["retention"] = retention
         except Exception as exc:  # noqa: BLE001 — one channel failing never hides the others
             failed = True
             # KeyError carries the missing env name, which is a name, not a value.

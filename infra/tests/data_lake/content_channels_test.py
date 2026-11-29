@@ -60,10 +60,12 @@ VIDEOS = {"items": [
 
 
 class FakeHttp:
-    def __init__(self, line_status=None, fail_youtube=False):
+    def __init__(self, line_status=None, fail_youtube=False, videos=None, playlist=None):
         self.calls: list[tuple[str, dict, dict | None]] = []
         self.line_status = line_status or {}
         self.fail_youtube = fail_youtube
+        self.videos = VIDEOS["items"] if videos is None else videos
+        self.playlist = playlist
 
     def __call__(self, url, headers, form=None):
         self.calls.append((url, headers, form))
@@ -74,9 +76,12 @@ class FakeHttp:
         if "/channels?" in url:
             return channel()
         if "/playlistItems?" in url:
+            if self.playlist is not None:
+                return self.playlist
             return PLAYLIST_P2 if "pageToken=P2" in url else PLAYLIST_P1
         if "/videos?" in url:
-            return VIDEOS
+            asked = set(url.split("id=", 1)[1].split(","))
+            return {"items": [v for v in self.videos if v["id"] in asked]}
         if "/insight/followers?" in url:
             date = url.rsplit("=", 1)[1]
             status = self.line_status.get(("followers", date), "ready")
@@ -102,11 +107,6 @@ class YouTubeTest(unittest.TestCase):
                 return super().__call__(url, headers, form)
         with self.assertRaises(Incomplete):
             collect_youtube(Endless(), "atok", TODAY)
-
-    def test_youtube_is_refused_until_retention_is_built(self):
-        with tempfile.TemporaryDirectory() as lake:
-            report = capture(FakeHttp(), ["youtube"], ENV, lake, TODAY)
-        self.assertEqual(report["channels"]["youtube"], {"error": "YouTubeRetentionNotBuilt"})
 
     def test_channel_and_recent_posts_only(self):
         http = FakeHttp()
@@ -181,7 +181,6 @@ class LineTest(unittest.TestCase):
         self.assertEqual(report["channels"]["line_oa"]["error"], "ReportDateNeverReady")
 
 
-@mock.patch.object(cc, "YOUTUBE_RETENTION_BUILT", True)
 class CaptureTest(unittest.TestCase):
     def test_rerun_same_day_writes_nothing_new(self):
         with tempfile.TemporaryDirectory() as lake:
@@ -230,6 +229,91 @@ class CaptureTest(unittest.TestCase):
     def test_http_client_refuses_other_hosts(self):
         with self.assertRaises(ChannelError):
             http_client()("https://example.com/x", {}, None)
+
+
+def video(vid, privacy="public"):
+    return {"id": vid, "statistics": {"viewCount": "1"}, "status": {"privacyStatus": privacy}}
+
+
+def youtube_sources(lake):
+    return sorted({part.split("=", 1)[1] for path in Path(lake).rglob("*") if path.is_file()
+                   for part in path.relative_to(lake).parts if part.startswith("source=youtube")})
+
+
+REAL_TODAY = dt.datetime.now(dt.timezone.utc).date()  # ingest_date comes from the clock
+
+
+class RetentionTest(unittest.TestCase):
+    """C6: stored YouTube history is re-checked every run and deleted when gone or not authorized."""
+
+    def seed(self, lake):
+        capture(FakeHttp(), ["youtube"], ENV, lake, REAL_TODAY)
+        return youtube_sources(lake)
+
+    def test_each_video_is_its_own_source(self):
+        with tempfile.TemporaryDirectory() as lake:
+            sources = self.seed(lake)
+        self.assertEqual(sources, ["youtube", cc.video_source("v2"), cc.video_source("v3")])
+        self.assertNotEqual(cc.video_source("Ab"), cc.video_source("ab"))
+
+    def test_old_stored_video_is_rechecked_and_kept_while_public(self):
+        with tempfile.TemporaryDirectory() as lake:
+            self.seed(lake)
+            # v2 left the 90-day walk but is still public: asked again, kept
+            http = FakeHttp(playlist={"items": [PLAYLIST_P1["items"][0]]})
+            report = capture(http, ["youtube"], ENV, lake, REAL_TODAY)
+            sources = youtube_sources(lake)
+        asked = [c[0] for c in http.calls if "/videos?" in c[0]]
+        self.assertTrue(any("v2" in u for u in asked))
+        self.assertIn(cc.video_source("v2"), sources)
+        self.assertEqual(report["channels"]["youtube"]["retention"]["deleted_videos"], 0)
+
+    def test_gone_or_private_video_loses_every_object(self):
+        with tempfile.TemporaryDirectory() as lake:
+            self.seed(lake)
+            http = FakeHttp(videos=[video("v3", "private")])  # v2 deleted, v3 made private
+            report = capture(http, ["youtube"], ENV, lake, REAL_TODAY)
+            sources = youtube_sources(lake)
+        self.assertEqual(sources, ["youtube"])
+        self.assertEqual(report["channels"]["youtube"]["retention"]["deleted_videos"], 2)
+
+    def test_token_failure_under_30_days_deletes_nothing(self):
+        with tempfile.TemporaryDirectory() as lake:
+            before = self.seed(lake)
+            report = capture(FakeHttp(fail_youtube=True), ["youtube"], ENV, lake, REAL_TODAY + dt.timedelta(days=29))
+            after = youtube_sources(lake)
+        self.assertEqual(before, after)
+        self.assertEqual(report["status"], "partial")
+
+    def test_token_failure_at_30_days_purges_youtube_only(self):
+        with tempfile.TemporaryDirectory() as lake:
+            self.seed(lake)
+            capture(FakeHttp(), ["line_oa"], ENV, lake, TODAY)
+            report = capture(FakeHttp(fail_youtube=True), ["youtube"], ENV, lake, REAL_TODAY + dt.timedelta(days=30))
+            sources = youtube_sources(lake)
+            line_left = [p for p in Path(lake).rglob("*") if p.is_file() and "source=line_oa" in str(p)]
+        self.assertEqual(sources, [])
+        self.assertTrue(line_left)
+        self.assertEqual(report["channels"]["youtube"]["error"], "ChannelError")
+        self.assertTrue(report["channels"]["youtube"]["retention"]["purged"])
+
+    def test_dry_run_deletes_nothing(self):
+        with tempfile.TemporaryDirectory() as lake:
+            before = self.seed(lake)
+            capture(FakeHttp(videos=[]), ["youtube"], ENV, lake, REAL_TODAY, dry_run=True)
+            capture(FakeHttp(fail_youtube=True), ["youtube"], ENV, lake, REAL_TODAY + dt.timedelta(days=40), dry_run=True)
+            after = youtube_sources(lake)
+        self.assertEqual(before, after)
+
+    def test_cloud_delete_needs_the_write_switch(self):
+        from data_lake.storage import ObjectStore, StorageError
+        store = ObjectStore("s3://bucket/prefix")
+        with mock.patch.dict(os.environ, {"DATA_LAKE_S3_ENDPOINT": "https://x.r2.cloudflarestorage.com"}, clear=False):
+            os.environ.pop("DATA_LAKE_CLOUD_WRITE_ENABLED", None)
+            with mock.patch.object(store, "_run_aws") as run:
+                with self.assertRaises(StorageError):
+                    store.delete_key("a/b")
+                run.assert_not_called()
 
 
 if __name__ == "__main__":
