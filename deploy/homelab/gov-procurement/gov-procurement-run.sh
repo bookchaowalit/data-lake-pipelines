@@ -57,8 +57,8 @@ trap 'rm -f "$out"' EXIT
 .venv/bin/python infra/scripts/data_lake/gov_procurement.py --require-cloud >"$out" 2>/dev/null
 code=$?
 # Status, counts and manifest keys only.
-jq -c '{status, error, detail, years, requests, truncated, incomplete_slices, rejected, records, datasets}' "$out" 2>/dev/null \
-  || log "capture printed no JSON"
+summary="$(jq -c '{status, error, detail, years, requests, truncated, incomplete_slices, rejected, records, datasets}' "$out" 2>/dev/null)"
+log "summary ${summary:-none (capture printed no JSON)}"
 log "capture exit $code"
 
 if [ "$code" -eq 0 ]; then
