@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "infra" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from data_lake import motherduck_load  # noqa: E402
 from data_lake.storage import ObjectStore  # noqa: E402
 import jobs_marts_test  # noqa: E402
 from jobs_marts_test import FIXTURE_JOBS, NOW, _ingest  # noqa: E402
@@ -49,7 +50,7 @@ class MotherDuckLoadTests(unittest.TestCase):
             target = str(Path(out) / "warehouse.duckdb")
             first = load_jobs_gold(gold["manifest_key"], target, data_lake_uri=root, now=NOW)
             self.assertEqual(first["status"], "loaded")
-            expected = {m: info["rows"] for m, info in gold["marts"].items()}
+            expected = {m: info["rows"] for m, info in gold["marts"].items() if m in motherduck_load.EXPORT_APPROVED}
             self.assertEqual(first["loaded_rows"], expected)
             self.assertEqual(self._counts(target, expected), expected)
 
@@ -75,7 +76,7 @@ class MotherDuckLoadTests(unittest.TestCase):
             store.put_bytes(fake_key, json.dumps(manifest).encode("utf-8"))
             with self.assertRaisesRegex(WarehouseLoadError, "sha256"):
                 load_jobs_gold(fake_key, target, data_lake_uri=root, now=NOW)
-            expected = {m: info["rows"] for m, info in gold["marts"].items()}
+            expected = {m: info["rows"] for m, info in gold["marts"].items() if m in motherduck_load.EXPORT_APPROVED}
             self.assertEqual(self._counts(target, expected), expected)
 
     def test_only_allow_listed_jobs_gold_leaves_r2(self):
@@ -248,6 +249,20 @@ class MotherDuckLoadTests(unittest.TestCase):
                 con.close()
             self.assertEqual(held, [("gold-second",)])
 
+    def test_a_manifest_from_before_a_mart_was_added_still_loads(self):
+        from data_lake.motherduck_load import load_jobs_gold
+
+        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as out:
+            gold = self._gold(root)
+            store = ObjectStore(root)
+            manifest = json.loads(store.get_bytes(gold["manifest_key"]))
+            manifest["marts"] = [m for m in manifest["marts"] if m["dataset"] != "jobs_remote_access_weekly"]
+            older_key = gold["manifest_key"].replace("gold_run_id=", "gold_run_id=older-")
+            store.put_bytes(older_key, json.dumps(manifest).encode("utf-8"))
+            result = load_jobs_gold(older_key, str(Path(out) / "w.duckdb"), data_lake_uri=root, now=NOW)
+            self.assertEqual(result["status"], "loaded")
+            self.assertEqual(result["not_exported"], [])  # every remaining mart is export-approved
+
     def test_mart_not_export_approved_is_reported_not_loaded(self):
         from data_lake import motherduck_load
 
@@ -258,7 +273,7 @@ class MotherDuckLoadTests(unittest.TestCase):
             with mock.patch.object(motherduck_load, "EXPORT_APPROVED", approved):
                 result = motherduck_load.load_jobs_gold(gold["manifest_key"], target, data_lake_uri=root, now=NOW)
             self.assertEqual(result["status"], "loaded")
-            self.assertEqual(result["not_exported"], ["jobs_company_hiring"])
+            self.assertEqual(result["not_exported"], ["jobs_company_hiring", "jobs_remote_access_weekly"])
             self.assertNotIn("jobs_company_hiring", result["loaded_rows"])
             import duckdb
 

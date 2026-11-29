@@ -186,6 +186,43 @@ class JobsMartsTests(unittest.TestCase):
             company = self._rows(root, result, "jobs_company_hiring", "SELECT postings_30d FROM lake_table")
             self.assertEqual(company[0]["postings_30d"], 22)
 
+    def test_remote_access_weekly_classifies_location_and_reads_annual_usd_salary(self):
+        with tempfile.TemporaryDirectory() as root:
+            _ingest(
+                root,
+                [
+                    _job(1, location="Thailand", salary="$92k - $113k"),
+                    _job(2, location="APAC, EMEA", salary="$175,000.0"),
+                    _job(3, location="Anywhere in the World", salary="$6k - $7k"),  # monthly: ignored
+                    _job(4, location="Remote", salary="€90k"),  # bare Remote; euro: ignored
+                    _job(5, location="United States", salary="$120k - $140k"),
+                    _job(6, location="", salary=""),
+                    _job(7, location="Asia only", salary="$100k - $100k"),
+                    _job(8, location="Anywhere in the US", salary="$90,000 - $110,000"),  # restricted
+                    _job(9, location="East Asia only"),  # restricted: Thailand is not East Asia
+                    _job(10, location="Malaysia, Thailand"),
+                    _job(11, location="Asia (Japan)"),  # a note narrows the region: restricted
+                    _job(12, location="Worldwide (US only)"),  # restricted
+                    _job(13, location="APAC (excluding Thailand)", salary="$100,000 per year"),  # restricted
+                ],
+            )
+            result = self._run(root)
+            rows = self._rows(
+                root, result, "jobs_remote_access_weekly",
+                "SELECT CAST(posted_week AS VARCHAR) w, access, postings, with_salary, salary_p50 "
+                "FROM lake_table ORDER BY access",
+            )
+            self.assertEqual(
+                [tuple(row.values()) for row in rows],
+                [
+                    ("2026-10-19", "apac", 2, 2, 137500.0),
+                    ("2026-10-19", "restricted", 6, 3, 100000.0),  # 130k, 100k, 100k (per year)
+                    ("2026-10-19", "thailand", 2, 1, 102500.0),
+                    ("2026-10-19", "unknown", 2, 0, None),
+                    ("2026-10-19", "worldwide", 1, 0, None),
+                ],
+            )
+
     def test_skills_keep_at_most_50_tags_per_week_even_with_ties(self):
         with tempfile.TemporaryDirectory() as root:
             _ingest(root, [_job(i, tags=f"tag{i:03d}") for i in range(1, 61)])

@@ -1,0 +1,13 @@
+# systemd user unit (homelab Fedora, user bookchaowalit). Install: deploy/homelab/jobs-weekly-report/README.md
+[Unit]
+Description=Weekly Thai remote-jobs report on Telegram
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/jobs-weekly-report-run.sh
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin
+Nice=10
+NoNewPrivileges=yes
+TimeoutStartSec=15min

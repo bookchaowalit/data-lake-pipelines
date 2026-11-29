@@ -55,6 +55,7 @@ JOBS_MARTS: dict[str, tuple[str, ...]] = {
     "jobs_board_health": ("board",),
     "jobs_skills_demand": ("posted_week", "demand_rank", "tag"),
     "jobs_company_hiring": ("company_key",),
+    "jobs_remote_access_weekly": ("posted_week", "access"),
 }
 DBT_SELECTOR = "+path:models/marts/jobs"
 

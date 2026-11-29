@@ -28,6 +28,8 @@ from data_lake.product_adapter import default_data_lake_uri  # noqa: E402
 from data_lake.storage import ObjectStore  # noqa: E402
 
 GOLD_MANIFEST_PREFIX = f"control/manifests/gold/source={GOLD_SOURCE}/domain=jobs/"
+# Marts the BI site (jobs_bi_site.py) and preset_parity.py read.
+BI_MARTS = ("jobs_postings_daily", "jobs_board_health", "jobs_skills_demand", "jobs_company_hiring")
 DEFAULT_TARGET = ROOT / "infra" / "bi" / "jobs" / "jobs.duckdb"
 
 
@@ -43,8 +45,14 @@ def build_bi_snapshot(manifest_key: str, target: Path, *, data_lake_uri: str = "
     store = ObjectStore(default_data_lake_uri(data_lake_uri=data_lake_uri))
     manifest = json.loads(store.get_bytes(manifest_key))
     marts = {mart["dataset"]: mart for mart in manifest.get("marts", [])}
-    if manifest.get("layer") != "gold" or set(marts) != set(JOBS_MARTS):
-        raise BiSnapshotError(f"{manifest_key} does not list exactly the jobs marts")
+    # The BI site reads BI_MARTS; a newer mart may be listed too, and a Gold from before it was added still
+    # builds (recovery, preset_parity.py --manifest-key). A mart this code does not know is refused.
+    if (
+        manifest.get("layer") != "gold"
+        or not set(BI_MARTS) <= set(marts)
+        or not set(marts) <= set(JOBS_MARTS)
+    ):
+        raise BiSnapshotError(f"{manifest_key} does not list the jobs marts the BI site reads")
 
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="solo-empire-jobs-bi-") as temp_dir:
@@ -62,7 +70,7 @@ def build_bi_snapshot(manifest_key: str, target: Path, *, data_lake_uri: str = "
         try:
             con = duckdb.connect(str(staging))
             try:
-                for name in JOBS_MARTS:
+                for name in [m for m in JOBS_MARTS if m in marts]:
                     con.execute(
                         f"create table {name} as select * from read_parquet(?)",
                         [str(workdir / f"{name}.parquet")],

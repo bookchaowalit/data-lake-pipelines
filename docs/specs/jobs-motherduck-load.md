@@ -26,7 +26,8 @@ as R2 Gold. Done when the row counts in MotherDuck equal the Gold manifest count
    A board that lets individuals post under their own name would need a review of that column.
    The load refuses a key outside
    `control/manifests/gold/source=book-job-data/domain=jobs/`, a manifest that is not jobs Gold,
-   one that lists a mart twice or does not list exactly the published marts (`JOBS_MARTS`), a part key other than
+   one that lists a mart twice or a mart outside the published marts (`JOBS_MARTS`; an older manifest without a
+   mart added later still loads, for recovery), a part key other than
    its own mart's part of that Gold run
    (`gold/domain=jobs/dataset=<mart>/schema_version=1/part-<gold_run_id>.parquet`), and any part
    whose sha256 differs from the manifest.

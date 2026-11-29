@@ -1,0 +1,11 @@
+# Mondays 08:45 Asia/Bangkok, after the gov-procurement digest (08:30). A run that already sent this ISO
+# week sends nothing (state file ~/.local/state/jobs-weekly-report/week-sent).
+[Unit]
+Description=Weekly Thai remote-jobs report
+
+[Timer]
+OnCalendar=Mon *-*-* 08:45:00 Asia/Bangkok
+Persistent=true
+
+[Install]
+WantedBy=timers.target

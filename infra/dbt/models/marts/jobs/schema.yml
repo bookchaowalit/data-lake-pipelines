@@ -38,3 +38,23 @@ models:
     columns:
       - name: company_key
         tests: [unique, not_null]
+
+  - name: jobs_remote_access_weekly
+    description: >-
+      Postings per ISO week and access class (thailand, apac, worldwide, restricted, unknown) from the
+      location text, with advertised annual USD salary quartiles. Feeds the weekly Thai jobs report.
+    tests:
+      - unique_combination_of_columns:
+          arguments:
+            columns: [posted_week, access]
+    columns:
+      - name: posted_week
+        tests: [not_null]
+      - name: access
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [thailand, apac, worldwide, restricted, unknown]
+      - name: postings
+        tests: [not_null]

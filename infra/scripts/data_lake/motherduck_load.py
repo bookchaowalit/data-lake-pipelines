@@ -111,8 +111,10 @@ def _read_manifest(store: ObjectStore, manifest_key: str) -> tuple[dict[str, Any
         raise WarehouseLoadError("manifest lists a mart more than once")
     if manifest.get("layer") != "gold" or manifest.get("domain") != "jobs":
         raise WarehouseLoadError("manifest is not jobs Gold")
-    if set(listed) != set(JOBS_MARTS):
-        raise WarehouseLoadError("manifest does not list exactly the published jobs marts")
+    # A manifest from before a mart was added still loads (recovery by --manifest-key); a mart this code
+    # does not know is refused.
+    if not set(listed) <= set(JOBS_MARTS):
+        raise WarehouseLoadError("manifest lists a mart outside the published jobs marts")
     missing = set(EXPORT_APPROVED) - set(listed)
     if missing:
         raise WarehouseLoadError("manifest lacks an export-approved mart")
