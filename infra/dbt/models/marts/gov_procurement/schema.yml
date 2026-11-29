@@ -1,0 +1,36 @@
+version: 2
+
+models:
+  - name: egp_contracts
+    description: One row per e-GP project with first-seen and baseline flags (docs/specs/gov-procurement.md).
+    columns:
+      - name: id
+        tests: [not_null, unique]
+      - name: transaction_date
+        tests: [not_null]
+      - name: project_money
+        tests: [not_null]
+
+  - name: egp_contract_winners
+    description: One row per project, contract and winner; tax id for juristic winners only.
+    tests:
+      - unique_combination_of_columns:
+          arguments:
+            columns: [project_id, contract_no, winner_name]
+    columns:
+      - name: project_id
+        tests: [not_null]
+
+  - name: egp_awards_by_agency_month
+    description: Contracts and value per transaction month and agency.
+    tests:
+      - unique_combination_of_columns:
+          arguments:
+            columns: [month, dept_name]
+
+  - name: egp_top_winners
+    description: Juristic winners per fiscal year (projects, agencies, agreed value).
+    tests:
+      - unique_combination_of_columns:
+          arguments:
+            columns: [fiscal_year, winner_name]

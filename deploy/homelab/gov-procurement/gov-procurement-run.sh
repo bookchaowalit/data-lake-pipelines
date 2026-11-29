@@ -3,7 +3,7 @@
 # opend.data.go.th answers 403 to GitHub-hosted runners, and a public repository must not reach a
 # self-hosted Actions runner, so this runs as a systemd user timer instead: no workflow or fork PR
 # can execute code here. It runs the latest main of the repository (only the owner pushes to main),
-# writes Bronze to R2 and reports heartbeat gov-procurement (26 h).
+# writes Bronze to R2, builds Silver/Gold marts and reports heartbeat gov-procurement (26 h).
 #
 # Installed copy: ~/.local/bin/gov-procurement-run.sh (outside the checkout, so updating the
 # checkout never rewrites the running script). Env file: ~/.config/gov-procurement/env (0600),
@@ -61,8 +61,13 @@ summary="$(jq -c '{status, error, detail, years, requests, truncated, incomplete
 log "summary ${summary:-none (capture printed no JSON)}"
 log "capture exit $code"
 
-if [ "$code" -eq 0 ]; then
-  heartbeat '{"ok":true,"failed":[]}' || exit 1
-else
-  fail "capture exit $code"
-fi
+[ "$code" -eq 0 ] || fail "capture exit $code"
+
+# Silver → dbt marts → Gold (docs/specs/gov-procurement.md, Silver and Gold); a rerun over
+# unchanged inputs writes nothing. Counts and the run id only; dbt output stays out of the log.
+marts="$(.venv/bin/python infra/scripts/data_lake/gov_procurement_marts.py 2>/dev/null)"
+marts_code=$?
+log "marts ${marts:-none} exit $marts_code"
+[ "$marts_code" -eq 0 ] || fail "marts exit $marts_code"
+
+heartbeat '{"ok":true,"failed":[]}' || exit 1

@@ -19,6 +19,10 @@ vars:
   # Exactly one news Silver part (stg_news_articles); news_marts.py sets it.
   news_silver_part: ""
   news_timezone: "Asia/Bangkok"
+  # e-GP marts (docs/specs/gov-procurement.md): one Silver part and one first-seen part,
+  # set by gov_procurement_marts.py.
+  egp_silver_part: ""
+  egp_first_seen_part: ""
   # Sales marts (docs/specs/sales-marts.md).
   sales_timezone: "Asia/Bangkok"
   sales_late_after_hours: 24

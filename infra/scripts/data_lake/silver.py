@@ -146,6 +146,29 @@ NEWS_SILVER_COLUMNS = COMMON_SILVER_COLUMNS + (
     "feed_url",
     "image_url",
 )
+# e-GP signed contracts (docs/specs/gov-procurement.md, Silver and Gold).
+EGP_SILVER_COLUMNS = COMMON_SILVER_COLUMNS + (
+    "project_name",
+    "project_type_name",
+    "dept_name",
+    "dept_sub_name",
+    "purchase_method_group_name",
+    "purchase_method_name",
+    "announce_date",
+    "transaction_date",
+    "fiscal_year",
+    "project_money",
+    "price_build",
+    "sum_price_agree",
+    "province",
+    "district",
+    "subdistrict",
+    "project_status",
+    "lat",
+    "lon",
+    "contracts_json",
+    "keywords_json",
+)
 SILVER_COLUMNS = JOB_SILVER_COLUMNS
 
 
@@ -183,6 +206,9 @@ class SilverProductContract:
     # True publishes every kept Bronze row (a history view) instead of the
     # newest row per record.
     keep_all_versions: bool = False
+    # Pick each record's latest version by arrival (received_at) instead of event_time first. For
+    # sources whose event_time is a business date that a correction can move back (e-GP).
+    latest_by_received_at: bool = False
 
 
 def _pyarrow():
@@ -622,11 +648,81 @@ def normalize_news_row(
     return output, errors
 
 
+def _number_text(value: Any) -> str | None:
+    """A JSON number as text (Silver columns are strings); anything else is None."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return None
+    return repr(float(value)) if isinstance(value, float) else str(value)
+
+
+def _fiscal_year_text(value: Any) -> str | None:
+    """A Buddhist-era fiscal year sent as a number or as digit text ("2570")."""
+    if isinstance(value, str) and value.strip().isdigit():
+        return value.strip()
+    if isinstance(value, int) and not isinstance(value, bool):
+        return str(value)
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return None
+
+
+def normalize_egp_contract_row(
+    row: dict[str, Any],
+    *,
+    silver_run_id: str,
+) -> tuple[dict[str, Any], list[str]]:
+    """Map one e-GP Bronze row into the egp_contracts Silver schema (docs/specs/gov-procurement.md).
+
+    Bronze is already privacy-masked by the capture (individual winners and names in project
+    names), so this only types and checks; it adds no personal data.
+    """
+    payload = parse_payload_json(row)
+    fields = _common_silver_fields(row, silver_run_id=silver_run_id, payload=payload)
+    errors = []
+    if not fields["source_record_id"]:
+        errors.append("missing source_record_id")
+    transaction_date = _text(payload.get("transaction_date_iso"))
+    if not transaction_date:
+        errors.append("missing transaction_date")
+    project_money = _number_text(payload.get("project_money"))
+    if project_money is None:
+        errors.append("project_money is not a number")
+    contracts = payload.get("contracts")
+    keywords = payload.get("keywords")
+    output = {
+        **fields,
+        "project_name": _text(payload.get("project_name")),
+        "project_type_name": _text(payload.get("project_type_name")),
+        "dept_name": _text(payload.get("dept_name")),
+        "dept_sub_name": _text(payload.get("dept_sub_name")),
+        "purchase_method_group_name": _text(payload.get("purchase_method_group_name")),
+        "purchase_method_name": _text(payload.get("purchase_method_name")),
+        "announce_date": _text(payload.get("announce_date_iso")),
+        "transaction_date": transaction_date,
+        "fiscal_year": _fiscal_year_text(payload.get("fiscal_year")),
+        "project_money": project_money,
+        "price_build": _number_text(payload.get("price_build")),
+        "sum_price_agree": _number_text(payload.get("sum_price_agree")),
+        "province": _text(payload.get("province")),
+        "district": _text(payload.get("district")),
+        "subdistrict": _text(payload.get("subdistrict")),
+        "project_status": _text(payload.get("project_status")),
+        "lat": _number_text(payload.get("lat")),
+        "lon": _number_text(payload.get("lon")),
+        "contracts_json": _canonical_json(contracts if isinstance(contracts, list) else []),
+        "keywords_json": _canonical_json(sorted(str(k) for k in keywords) if isinstance(keywords, list) else []),
+        "quality_status": "invalid" if errors else "valid",
+        "quality_errors": _canonical_json(errors),
+    }
+    return output, errors
+
+
 NORMALIZERS = {
     "jobs_envelope": (normalize_jobs_envelope_row, COMMON_SILVER_COLUMNS),
     "news_articles": (normalize_news_row, NEWS_SILVER_COLUMNS),
     "crypto_ohlcv": (normalize_crypto_ohlcv_row, CRYPTO_OHLCV_SILVER_COLUMNS),
     "crypto_funding": (normalize_crypto_funding_row, CRYPTO_FUNDING_SILVER_COLUMNS),
+    "egp_contracts": (normalize_egp_contract_row, EGP_SILVER_COLUMNS),
 }
 
 
@@ -696,6 +792,28 @@ def read_silver_rows(
     return query_parquet(paths, statement)
 
 
+def _select_latest_by_received_at(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Latest row per source_record_id by received_at (then event_id, raw_sha256 for ties)."""
+
+    def rank(row: dict[str, Any]) -> tuple[float, str, str]:
+        raw = _text(row.get("received_at")) or ""
+        try:
+            parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            instant = parsed.timestamp()
+        except ValueError:
+            instant = float("-inf")
+        return (instant, _text(row.get("event_id")) or "", _text(row.get("raw_sha256")) or "")
+
+    best: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        key = _text(row.get("source_record_id")) or ""
+        if key not in best or rank(row) >= rank(best[key]):
+            best[key] = row
+    return [best[key] for key in sorted(best)]
+
+
 def transform_bronze_to_silver(
     contract: SilverProductContract = SilverProductContract(),
     *,
@@ -744,6 +862,8 @@ def transform_bronze_to_silver(
                 )
             ),
         )
+    elif contract.latest_by_received_at:
+        latest_rows = _select_latest_by_received_at(kept_rows)
     else:
         latest_rows = select_latest_bronze_rows(kept_rows) if kept_rows else []
     # The v1 manifest shape is kept byte-for-byte unless this run actually

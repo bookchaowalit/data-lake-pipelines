@@ -104,8 +104,8 @@ the source coverage registry.
 
 ## Digest (Phase 2, v0)
 
-- `infra/scripts/data_lake/gov_procurement_digest.py` reads the committed Bronze batches (manifest
-  = commit marker) with DuckDB and sends a Thai Telegram message (HTML, split under 4,096 chars):
+- `infra/scripts/data_lake/gov_procurement_digest.py` reads `egp_contracts` from the newest Gold
+  pointer (since 2026-11-29; it read Bronze before the marts existed) and sends a Thai Telegram message (HTML, split under 4,096 chars):
   - **new this week**: projects first seen in the last 7 days, not counting the first batch (the
     baseline would make all 24,510 projects "new"); latest payload of each project;
   - **largest contracts** in the 30 days before the newest `transaction_date` in the data, because
@@ -119,6 +119,52 @@ the source coverage registry.
 - Bot: `book_noti_bot` (Infisical `/telegram` `TELEGRAM_NOTI_*`), mapped to `TELEGRAM_BOT_TOKEN` /
   `TELEGRAM_CHAT_ID` in the homelab env file.
 
+## Silver and Gold
+
+Runner `infra/scripts/data_lake/gov_procurement_marts.py`, same shape as `news_marts.py`
+(ADR-0013: one R2 lake, DuckDB + dbt). One bounded, replayable run: Bronze → Silver → dbt → Gold.
+
+1. **Silver** `silver/domain=gov-procurement/dataset=egp_contracts`: `transform_bronze_to_silver`
+   with normalizer `egp_contracts`, one row per project (latest Bronze version). Columns: the
+   common Silver columns plus `project_name`, `project_type_name`, `dept_name`, `dept_sub_name`,
+   `purchase_method_group_name`, `purchase_method_name`, `announce_date`, `transaction_date`,
+   `fiscal_year`, `project_money`, `price_build`, `sum_price_agree`, `province`, `district`,
+   `subdistrict`, `project_status`, `lat`, `lon`, `contracts_json`, `keywords_json`. A row is
+   invalid (quarantined, `max_invalid_ratio` 0.02) without a project id or a transaction date, or
+   when `project_money` is not a number. Bronze is already privacy-masked; Silver adds nothing.
+2. **First seen**: the runner reads `(source_record_id, min(received_at))` over every committed
+   Bronze part and hands it to dbt as one local Parquet file (`egp_first_seen_part`). The baseline
+   is the earliest first-seen instant.
+3. **dbt models** (`models/staging/stg_egp_contracts.sql`, `models/marts/gov_procurement/`):
+   - `egp_contracts`: one row per project, typed money and dates, `savings_pct` = 1 − agreed /
+     reference price (null when either is missing or the reference is 0), `keywords`,
+     `winners` (names joined), `first_seen_at`, `is_baseline`.
+   - `egp_contract_winners`: one row per (project, contract, winner); `winner_tin` only for
+     juristic winners.
+   - `egp_awards_by_agency_month`: (`month`, `dept_name`) → `contracts`, `total_project_money`,
+     `total_agreed`.
+   - `egp_top_winners`: (`fiscal_year`, `winner_name`), juristic winners only → `projects`,
+     `agencies`, `total_agreed`.
+   - Quality test `tests/egp_marts_quality.sql`: unique project id, no tax id on a non-juristic
+     winner, no negative money (also per contract line, before the winners mart sums lines).
+4. **Gold**: each mart is an immutable Parquet part under
+   `gold/domain=gov-procurement/dataset=<mart>/schema_version=1/part-<gold_run_id>.parquet`, one
+   Gold manifest and one publish pointer (`control/pointers/gold/source=govspending/...`). The run
+   id hashes the Silver run, the first-seen set, the models and the writer versions, so a replay of
+   unchanged inputs writes nothing new.
+5. **Digest** reads `egp_contracts` from the newest Gold pointer instead of Bronze. With no Gold
+   run yet it fails (`NoGoldYet`) and does not mark the week as sent.
+7. **Latest version** is chosen by arrival (`latest_by_received_at`), not `event_time`: the
+   transaction date is a business date a correction can move back. A fiscal year sent as digit text
+   (`"2570"`) is kept.
+8. **Known gap (Codex review 2026-11-29)**: Silver and first-seen read every committed Bronze
+   batch, and a capture that changes one project writes a full snapshot (about 24,500 rows), so the
+   daily run's memory grows with the number of changed batches. Fine for months at one batch a day;
+   revisit (incremental first-seen state, or compacting Bronze to one row per project version)
+   before about 200 batches or when the homelab run passes 2 GB.
+6. **Schedule**: the daily homelab run builds the marts right after a successful capture; a marts
+   failure fails the run and the heartbeat.
+
 ## Not in this phase
 
-- Silver/Gold marts on R2 (the digest reads Bronze directly for now) and paid alerts (product SPEC Phase 3).
+- Paid alerts and a read API (product SPEC Phase 3).

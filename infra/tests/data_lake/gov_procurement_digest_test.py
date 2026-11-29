@@ -22,51 +22,36 @@ from data_lake import gov_procurement_digest as dg  # noqa: E402
 NOW = dt.datetime(2026, 12, 7, 1, 30, tzinfo=dt.timezone.utc)  # Monday 08:30 Bangkok
 
 
-def row(pid: str, *, money: float = 1_000_000, tx: str = "2026-10-20", dept: str = "กรมตัวอย่าง",
+def row(pid: str, *, money: float = 1_000_000, tx: str | None = "2026-10-20", dept: str = "กรมตัวอย่าง",
         name: str = "จ้างพัฒนาระบบสารสนเทศ", winner: str = "บริษัท ตัวอย่าง จำกัด",
-        keywords: list[str] | None = None) -> dict:
+        seen: str = "2026-11-29T08:00:00Z", baseline: bool = True) -> dict:
+    """One Gold egp_contracts row (gov_procurement_marts.py)."""
     return {
-        "id": pid, "project_name": f"{name} {pid}", "dept_name": dept, "dept_sub_name": "กอง",
-        "purchase_method_name": "ประกวดราคาอิเล็กทรอนิกส์ (e-bidding)", "transaction_date_iso": tx,
-        "project_money": money, "sum_price_agree": money * 0.98, "province": "กรุงเทพมหานคร",
-        "contracts": [{"winner_name": winner, "winner_is_juristic": True, "winner_tin": "0105561234567",
-                       "price_agree": money * 0.98}],
-        "keywords": keywords or ["ระบบสารสนเทศ"],
+        "id": pid, "project_name": f"{name} {pid}", "dept_name": dept,
+        "transaction_date": dt.date.fromisoformat(tx) if tx else None, "project_money": money,
+        "sum_price_agree": money * 0.98, "winners": winner, "keywords": "ระบบสารสนเทศ",
+        "first_seen_at": dt.datetime.fromisoformat(seen.replace("Z", "+00:00")), "is_baseline": baseline,
     }
-
-
-def seen(r: dict, at: str) -> dict:
-    return {"id": r["id"], "received_at": at, "payload": r}
 
 
 class SelectTests(unittest.TestCase):
     def test_new_excludes_baseline_and_old(self):
-        base, older, fresh = row("a"), row("b"), row("c")
         rows = [
-            seen(base, "2026-11-29T08:00:00Z"),   # first batch: baseline, never "new"
-            seen(older, "2026-11-25T08:00:00Z"),  # would be baseline too (earliest)
-            seen(base, "2026-12-05T08:00:00Z"),
-            seen(older, "2026-11-30T08:00:00Z"),
-            seen(fresh, "2026-12-03T08:00:00Z"),
+            row("base", seen="2026-11-29T08:00:00Z", baseline=True),
+            row("old", seen="2026-11-25T08:00:00Z", baseline=False),   # before the 7-day window
+            row("fresh", seen="2026-12-03T08:00:00Z", baseline=False),
         ]
         sel = dg.select(rows, now=NOW, days=7)
-        self.assertEqual([r["id"] for r in sel["new"]], ["c"])
-        self.assertEqual(sel["baseline_at"], "2026-11-25T08:00:00Z")
+        self.assertEqual([r["id"] for r in sel["new"]], ["fresh"])
 
-    def test_new_sorted_by_money_and_uses_latest_payload(self):
-        r1, r2 = row("x", money=5), row("y", money=50)
-        r2_late = dict(r2, project_money=70)
-        rows = [seen(row("base"), "2026-11-01T00:00:00Z"), seen(r1, "2026-12-02T00:00:00Z"),
-                seen(r2, "2026-12-02T00:00:00Z"), seen(r2_late, "2026-12-04T00:00:00Z")]
-        sel = dg.select(rows, now=NOW, days=7)
-        self.assertEqual([r["id"] for r in sel["new"]], ["y", "x"])
-        self.assertEqual(sel["new"][0]["project_money"], 70)
+    def test_new_sorted_by_money(self):
+        rows = [row("x", money=5, seen="2026-12-02T00:00:00Z", baseline=False),
+                row("y", money=70, seen="2026-12-02T00:00:00Z", baseline=False)]
+        self.assertEqual([r["id"] for r in dg.select(rows, now=NOW, days=7)["new"]], ["y", "x"])
 
     def test_recent_top_is_last_30_days_of_data(self):
-        rows = [seen(row("old", money=9e9, tx="2026-08-01"), "2026-11-29T00:00:00Z"),
-                seen(row("r1", money=3e6, tx="2026-10-30"), "2026-11-29T00:00:00Z"),
-                seen(row("r2", money=8e6, tx="2026-10-05"), "2026-11-29T00:00:00Z"),
-                seen(row("nodate", money=9e9, tx=None), "2026-11-29T00:00:00Z")]
+        rows = [row("old", money=9e9, tx="2026-08-01"), row("r1", money=3e6, tx="2026-10-30"),
+                row("r2", money=8e6, tx="2026-10-05"), row("nodate", money=9e9, tx=None)]
         sel = dg.select(rows, now=NOW, days=7)
         self.assertEqual(sel["as_of"], "2026-10-30")
         self.assertEqual([r["id"] for r in sel["recent"]], ["r2", "r1"])
@@ -79,7 +64,7 @@ class SelectTests(unittest.TestCase):
 class RenderTests(unittest.TestCase):
     def _sel(self, **kw):
         base = {"new": [row("n1", money=12_500_000)], "recent": [row("r1", money=2_000_000)],
-                "as_of": "2026-10-31", "baseline_at": "2026-11-29T08:00:00Z", "rows": 3}
+                "as_of": "2026-10-31", "rows": 3}
         base.update(kw)
         return base
 
@@ -115,32 +100,8 @@ class RenderTests(unittest.TestCase):
         self.assertIn(f"และอีก {60 - dg.MAX_ITEMS} รายการ", text)
 
     def test_individual_winner_label_kept(self):
-        r = row("i1")
-        r["contracts"] = [{"winner_name": gp.INDIVIDUAL_LABEL, "winner_is_juristic": False, "winner_tin": None}]
+        r = row("i1", winner=gp.INDIVIDUAL_LABEL)
         self.assertIn(gp.INDIVIDUAL_LABEL, "\n".join(dg.render(self._sel(new=[r]), now=NOW)))
-
-
-class LakeTests(unittest.TestCase):
-    def test_reads_committed_batches_from_a_local_lake(self):
-        class Api:
-            def __init__(self, ids):
-                self.ids = ids
-
-            def __call__(self, params):
-                data = [{"project_id": i, "project_name": f"จ้าง {i}", "dept_name": "กรม",
-                         "transaction_date": "30 ต.ค. 69", "project_money": 1000.0,
-                         "contract": [{"winner_tin": "0105561234567", "winner_name": "บริษัท ก จำกัด"}]}
-                        for i in self.ids]
-                return {"success": True, "code": 200, "total": len(data), "data": data[params["offset"]:]}
-
-        with tempfile.TemporaryDirectory() as tmp:
-            gp.capture(Api(["a", "b"]), keywords=["k"], years=[2570], data_lake_uri=tmp, max_requests=5,
-                       sleep=lambda s: None)
-            gp.capture(Api(["a", "b", "c"]), keywords=["k"], years=[2570], data_lake_uri=tmp, max_requests=5,
-                       sleep=lambda s: None)
-            rows = dg.load_rows(tmp)
-        self.assertEqual(sorted({r["id"] for r in rows}), ["a", "b", "c"])
-        self.assertTrue(all(isinstance(r["payload"], dict) and r["received_at"] for r in rows))
 
 
 class MainTests(unittest.TestCase):
@@ -151,7 +112,7 @@ class MainTests(unittest.TestCase):
             code = dg.main(argv, now=NOW, send=send)
         return code, out.getvalue()
 
-    ROWS = [seen(row("base"), "2026-11-29T00:00:00Z"), seen(row("new1"), "2026-12-03T00:00:00Z")]
+    ROWS = [row("base"), row("new1", seen="2026-12-03T00:00:00Z", baseline=False)]
     ENV = {"TELEGRAM_BOT_TOKEN": "tok-should-not-print", "TELEGRAM_CHAT_ID": "123",
            "SOLO_EMPIRE_DATA_LAKE_URI": "s3://bucket/lake"}
 
@@ -182,6 +143,18 @@ class MainTests(unittest.TestCase):
         code, out = self._run([], {"SOLO_EMPIRE_DATA_LAKE_URI": "s3://b/l"}, self.ROWS)
         self.assertEqual(code, 2)
         self.assertEqual(json.loads(out)["error"], "TelegramNotConfigured")
+
+    def test_no_gold_fails_without_marking_the_week(self):
+        out = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp) / "state"
+            with mock.patch.dict("os.environ", self.ENV, clear=True), \
+                    mock.patch("data_lake.gov_procurement_marts.read_gold_contracts", return_value=[]), \
+                    contextlib.redirect_stdout(out):
+                code = dg.main(["--state-file", str(state)], now=NOW, send=lambda *a: None)
+            self.assertFalse(state.exists())
+        self.assertEqual(code, 2)
+        self.assertEqual(json.loads(out.getvalue()), {"status": "error", "error": "DigestError", "detail": "NoGoldYet"})
 
     def test_send_error_prints_type_only(self):
         def fail(*a):

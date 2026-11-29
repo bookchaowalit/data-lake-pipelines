@@ -267,6 +267,32 @@ def build_jobs_silver_fixture(lake_root: Path) -> Path:
     return lake_root / result["silver_key"]
 
 
+def build_egp_fixtures(lake_root: Path) -> tuple[Path, Path]:
+    """One small e-GP Silver part and its first-seen part, built by the real code
+    (docs/specs/gov-procurement.md, Silver and Gold)."""
+    from data_lake import gov_procurement as gp
+    from data_lake.gov_procurement_marts import _write_first_seen, egp_silver_contract, first_seen
+    from data_lake.silver import transform_bronze_to_silver
+
+    def api(params):
+        data = [
+            {"project_id": f"fx{i}", "project_name": f"Fixture project {i}", "dept_name": "Fixture dept",
+             "transaction_date": "1 ต.ค. 69", "project_money": 1000.0 + i, "price_build": 1000.0,
+             "sum_price_agree": 990.0, "year": 2570,
+             "contract": [{"winner_tin": "0105561234567", "winner_name": "Fixture Co", "contract_no": f"fx{i}/1",
+                           "price_agree": 990.0}]}
+            for i in range(3)
+        ]
+        return {"success": True, "code": 200, "total": len(data), "data": data[params["offset"]:]}
+
+    gp.capture(api, keywords=["fixture"], years=[2570], data_lake_uri=str(lake_root), max_requests=2,
+               sleep=lambda s: None)
+    result = transform_bronze_to_silver(egp_silver_contract(), data_lake_uri=str(lake_root))
+    seen_part = lake_root / "egp_first_seen.parquet"
+    _write_first_seen(first_seen(str(lake_root)), seen_part)
+    return lake_root / result["silver_key"], seen_part
+
+
 def build_news_silver_fixture(lake_root: Path) -> Path:
     """One small news Silver part, built by the real Bronze → Silver code (docs/specs/news-marts.md)."""
     from data_lake.ingest import ingest_payload
@@ -547,6 +573,7 @@ def run() -> bool:
         export_registry_fixture(Path(tmp))
         jobs_silver_part = build_jobs_silver_fixture(Path(tmp))
         news_silver_part = build_news_silver_fixture(Path(tmp))
+        egp_silver_part, egp_first_seen_part = build_egp_fixtures(Path(tmp))
         build_synthetic_x_feed(Path(tmp))
         build_synthetic_commerce_events(Path(tmp))
         target_dir = Path(tmp) / "target"
@@ -573,6 +600,8 @@ def run() -> bool:
                         ),
                         "jobs_silver_part": str(jobs_silver_part),
                         "news_silver_part": str(news_silver_part),
+                        "egp_silver_part": str(egp_silver_part),
+                        "egp_first_seen_part": str(egp_first_seen_part),
                     }
                 ),
             ],
@@ -610,6 +639,8 @@ def run() -> bool:
                         ),
                         "jobs_silver_part": str(jobs_silver_part),
                         "news_silver_part": str(news_silver_part),
+                        "egp_silver_part": str(egp_silver_part),
+                        "egp_first_seen_part": str(egp_first_seen_part),
                     }
                 ),
             ],
@@ -648,6 +679,8 @@ def run() -> bool:
                         "bronze_manifest_root": str(Path(tmp) / "control" / "manifests"),
                         "jobs_silver_part": str(jobs_silver_part),
                         "news_silver_part": str(news_silver_part),
+                        "egp_silver_part": str(egp_silver_part),
+                        "egp_first_seen_part": str(egp_first_seen_part),
                         "sales_vip_threshold_minor": {},
                     }
                 ),

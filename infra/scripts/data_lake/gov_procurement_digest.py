@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
 """Weekly Thai digest of e-GP contracts on Telegram (spec: docs/specs/gov-procurement.md, section Digest).
 
-Reads the committed Bronze batches of ``domain=gov-procurement/egp_contracts`` (a manifest is the
-commit marker) and sends two sections:
+Reads ``egp_contracts`` from the newest Gold run (gov_procurement_marts.py) and sends two sections:
 
-* new this week: projects first seen in the last ``--days`` days, not counting the very first batch
-  (the baseline would make every project "new");
+* new this week: projects first seen in the last ``--days`` days, not counting the baseline batch
+  (``is_baseline``: the first batch would make every project "new");
 * latest contracts: the largest contracts in the 30 days before the newest transaction date in the
   data (the API lags about a month, so "data as of" is always shown).
 
-Tax ids never reach the message (individual winners are already masked in Bronze). A state file
+Tax ids never reach the message (Gold egp_contracts has winner names only, individuals masked). A state file
 holds the ISO week last sent, so a re-run in the same week sends nothing unless ``--force``. The
 bot token never reaches the output: errors print an exception type and our own safe detail only.
 """
@@ -33,7 +32,7 @@ SCRIPTS = ROOT / "infra" / "scripts"
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
-from data_lake.gov_procurement import DATASET, DOMAIN, SAFE_DETAIL_RE, SOURCE  # noqa: E402
+from data_lake.gov_procurement import SAFE_DETAIL_RE  # noqa: E402
 
 BANGKOK = dt.timezone(dt.timedelta(hours=7))
 MAX_MESSAGE = 3900  # Telegram allows 4096; leave room for HTML entities
@@ -67,121 +66,65 @@ class DigestError(RuntimeError):
 # ------------------------------------------------------------------------------------------ lake
 
 
-def committed_parts(data_lake_uri: str) -> list[str]:
-    """Bronze parts of egp_contracts named by a commit manifest (ADR-0001)."""
-    from data_lake.storage import ObjectStore
-
-    store = ObjectStore(data_lake_uri)
-    parts = []
-    for key, body in sorted(
-        store.get_prefix(f"control/manifests/source={SOURCE}/").items()
-    ):
-        if "/batch_id=" not in key or not key.endswith(".json"):
-            continue
-        try:
-            manifest = json.loads(body)
-        except ValueError:
-            continue
-        if manifest.get("domain") != DOMAIN or manifest.get("dataset") != DATASET:
-            continue
-        bronze_key = (manifest.get("bronze") or {}).get("key")
-        if bronze_key:
-            uri = store.object_uri(bronze_key)
-            parts.append(
-                urllib.parse.unquote(uri[len("file://") :])
-                if uri.startswith("file://")
-                else uri
-            )
-    return parts
-
-
 def load_rows(data_lake_uri: str) -> list[dict[str, Any]]:
-    from data_lake.query import query_parquet
+    """egp_contracts rows from the newest Gold run (gov_procurement_marts.py)."""
+    from data_lake.gov_procurement_marts import read_gold_contracts
 
-    parts = committed_parts(data_lake_uri)
-    if not parts:
-        return []
-    found = query_parquet(
-        parts,
-        "SELECT source_record_id AS id, CAST(received_at AS VARCHAR) AS received_at, payload_json FROM lake_table",
-    )
-    rows = []
-    for item in found:
-        try:
-            payload = json.loads(item["payload_json"] or "{}")
-        except ValueError:
-            continue
-        if item.get("id") and item.get("received_at") and isinstance(payload, dict):
-            rows.append(
-                {
-                    "id": str(item["id"]),
-                    "received_at": str(item["received_at"]),
-                    "payload": payload,
-                }
-            )
+    rows = read_gold_contracts(data_lake_uri)
+    if not rows:
+        # No Gold yet (first marts run failed or not deployed): fail, so the week is not marked sent.
+        raise DigestError("NoGoldYet")
     return rows
 
 
 # ---------------------------------------------------------------------------------------- select
 
 
-def _when(value: str) -> dt.datetime:
-    parsed = dt.datetime.fromisoformat(value.strip().replace(" ", "T"))
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=dt.timezone.utc)
+def _instant(value: Any) -> dt.datetime | None:
+    if isinstance(value, dt.datetime):
+        return value if value.tzinfo else value.replace(tzinfo=dt.timezone.utc)
+    if isinstance(value, str) and value.strip():
+        parsed = dt.datetime.fromisoformat(value.strip().replace(" ", "T").replace("Z", "+00:00"))
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=dt.timezone.utc)
+    return None
+
+
+def _day(value: Any) -> str | None:
+    if isinstance(value, dt.datetime):
+        return value.date().isoformat()
+    if isinstance(value, dt.date):
+        return value.isoformat()
+    if isinstance(value, str) and len(value) >= 10:
+        return value[:10]
+    return None
 
 
 def _money(row: dict[str, Any]) -> float:
     value = row.get("project_money")
-    return (
-        float(value)
-        if isinstance(value, (int, float)) and not isinstance(value, bool)
-        else 0.0
-    )
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0.0
 
 
-def select(
-    rows: list[dict[str, Any]], *, now: dt.datetime, days: int
-) -> dict[str, Any]:
-    first: dict[str, tuple[dt.datetime, str]] = {}
-    latest: dict[str, tuple[dt.datetime, dict[str, Any]]] = {}
-    for item in rows:
-        at = _when(item["received_at"])
-        rid = item["id"]
-        if rid not in first or at < first[rid][0]:
-            first[rid] = (at, item["received_at"])
-        if rid not in latest or at >= latest[rid][0]:
-            latest[rid] = (at, item["payload"])
-    if not first:
-        return {"new": [], "recent": [], "as_of": None, "baseline_at": None, "rows": 0}
-    baseline_at, baseline_text = min(first.values())
+def select(rows: list[dict[str, Any]], *, now: dt.datetime, days: int) -> dict[str, Any]:
+    """Gold egp_contracts rows → the two digest sections (spec: Digest)."""
+    if not rows:
+        return {"new": [], "recent": [], "as_of": None, "rows": 0}
     since = now - dt.timedelta(days=days)
-    new = [
-        latest[rid][1]
-        for rid, (at, _) in first.items()
-        if at > baseline_at and at >= since
-    ]
-    payloads = [p for _, p in latest.values()]
-    dates: list[str] = [str(p["transaction_date_iso"]) for p in payloads if isinstance(p.get("transaction_date_iso"), str)]
+    new = []
+    for r in rows:
+        seen = _instant(r.get("first_seen_at"))
+        if not r.get("is_baseline") and seen is not None and seen >= since:
+            new.append(r)
+    dates = [d for d in (_day(r.get("transaction_date")) for r in rows) if d]
     as_of = max(dates) if dates else None
     recent: list[dict[str, Any]] = []
     if as_of:
-        floor = (
-            dt.date.fromisoformat(as_of) - dt.timedelta(days=RECENT_DAYS)
-        ).isoformat()
-        recent = [
-            p
-            for p in payloads
-            if isinstance(p.get("transaction_date_iso"), str)
-            and p["transaction_date_iso"] >= floor
-        ]
-    order = lambda p: (-_money(p), str(p.get("id")))  # noqa: E731
-    return {
-        "new": sorted(new, key=order),
-        "recent": sorted(recent, key=order),
-        "as_of": as_of,
-        "baseline_at": baseline_text,
-        "rows": len(first),
-    }
+        floor = (dt.date.fromisoformat(as_of) - dt.timedelta(days=RECENT_DAYS)).isoformat()
+        recent = [r for r in rows if (_day(r.get("transaction_date")) or "") >= floor]
+
+    def order(r: dict[str, Any]) -> tuple[float, str]:
+        return (-_money(r), str(r.get("id")))
+
+    return {"new": sorted(new, key=order), "recent": sorted(recent, key=order), "as_of": as_of, "rows": len(rows)}
 
 
 # ---------------------------------------------------------------------------------------- render
@@ -208,17 +151,10 @@ def _item(p: dict[str, Any]) -> str:
     name = str(p.get("project_name") or "-")
     if len(name) > NAME_CHARS:
         name = name[: NAME_CHARS - 1] + "…"
-    winners = sorted(
-        {
-            str(c.get("winner_name") or "-")
-            for c in p.get("contracts") or []
-            if isinstance(c, dict)
-        }
-    )
     return (
         f"• <b>{_e(baht(_money(p)))}</b> · {_e(p.get('dept_name'))}\n"
         f"  {_e(name)}\n"
-        f"  ผู้ชนะ: {_e(', '.join(winners) or '-')} · {_e(thai_date(p.get('transaction_date_iso')))}"
+        f"  ผู้ชนะ: {_e(p.get('winners') or '-')} · {_e(thai_date(_day(p.get('transaction_date'))))}"
         f" · <code>{_e(p.get('id'))}</code>"
     )
 
