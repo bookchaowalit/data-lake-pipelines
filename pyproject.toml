@@ -54,7 +54,7 @@ python_version = "3.12"
 mypy_path = "infra/scripts"
 # Typed and passing today. Follow-up (not yet clean): infra/scripts/utils (vendored, 15 errors),
 # infra/scripts/sync (2 errors), infra/scripts/cli and the dbt/test scripts.
-files = ["infra/scripts/data_lake", "infra/scripts/discovery", "infra/scripts/opportunities", "infra/scripts/sync/sheet_summaries.py"]
+files = ["infra/scripts/data_lake", "infra/scripts/crawl_gateway", "infra/scripts/discovery", "infra/scripts/opportunities", "infra/scripts/sync/sheet_summaries.py"]
 explicit_package_bases = true
 warn_unused_configs = true
 
