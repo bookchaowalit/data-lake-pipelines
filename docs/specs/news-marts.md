@@ -78,7 +78,8 @@ Day-0 profile (2026-11-09): 17,669 Bronze rows, 3,482 articles, 0 missing headli
 
 9. **Agency CRM push** (sales-crm SPEC-006). Job `crm` runs after every Gold build (exit 0 or 3):
    `news_crm_push.py` loads the same Gold manifest (sha256 checked), sends `news_latest_articles`
-   (publisher, section, headline, link, `published_at`; never text) in batches of 40 to
+   (publisher, section, headline, link, `published_at`; never text) in batches of 40, leaving out (and counting
+   as `skipped`) any article outside the CRM's contract (https link ≤ 1,000, headline ≤ 300) so one cannot sink a batch, to
    `CRM_NEWS_INGEST_URL` with `CRM_NEWS_INGEST_TOKEN` (repository secrets; the token opens only that CRM route),
    and prints counts only. The CRM keeps the headlines that name a Radar company. Without both secrets the
    job skips; a failed push adds `news-crm` to the `news-marts` heartbeat.

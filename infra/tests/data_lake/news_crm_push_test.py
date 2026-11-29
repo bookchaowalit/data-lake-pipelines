@@ -55,10 +55,15 @@ class NewsCrmPushTest(unittest.TestCase):
             sent.append((url, token, len(body["articles"])))
             return {"received": len(body["articles"]), "stored": 1, "matched_companies": 1}
 
-        articles = [{"headline": str(n)} for n in range(95)]
+        good = {"publisher": "Blognone", "headline": "ข่าว", "canonical_url": "https://www.blognone.com/node/1",
+                "published_at": "2026-11-29T01:02:03Z"}
+        bad = [dict(good, canonical_url="http://www.blognone.com/node/2"), dict(good, headline="ข" * 301),
+               dict(good, headline=" "), dict(good, canonical_url="https://x.test/" + "a" * 1000),
+               dict(good, publisher=""), dict(good, section="s" * 101)]
+        articles = [dict(good, canonical_url=f"https://www.blognone.com/node/{n}") for n in range(95)] + bad
         totals = news_crm_push.push(articles, "https://crm.example.test/api/v1/crm/agency/radar/news", "t", post=post)
-        self.assertEqual([size for _, _, size in sent], [40, 40, 15])
-        self.assertEqual(totals, {"batches": 3, "received": 95, "stored": 3})
+        self.assertEqual([size for _, _, size in sent], [40, 40, 15])  # the six outside the contract are not sent
+        self.assertEqual(totals, {"batches": 3, "received": 95, "stored": 3, "skipped": 6})
         with self.assertRaises(ValueError):
             news_crm_push.push(articles, "http://crm.example.test/x", "t", post=post)
 
@@ -86,7 +91,8 @@ class NewsCrmPushTest(unittest.TestCase):
                 redirect_stdout(out):
             self.assertEqual(news_crm_push.main(), 0)
         printed = out.getvalue()
-        self.assertEqual(json.loads(printed), {"status": "success", "articles": 2, "batches": 1, "received": 2, "stored": 1})
+        self.assertEqual(json.loads(printed), {"status": "success", "articles": 2, "batches": 1, "received": 2, "stored": 1,
+                                               "skipped": 0})
         self.assertNotIn("ข่าว", printed)
 
         out = io.StringIO()

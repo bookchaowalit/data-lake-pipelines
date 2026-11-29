@@ -31,6 +31,14 @@ TIMEOUT_SECONDS = 30
 Post = Callable[[str, str, dict[str, Any]], dict[str, Any]]
 
 
+def fits_crm(item: dict[str, str]) -> bool:
+    """The CRM's ingest contract (SPEC-006 AC-2); one item outside it would make the CRM refuse its whole batch."""
+    url, headline = item.get("canonical_url") or "", item.get("headline") or ""
+    return (url.startswith("https://") and len(url) <= 1000 and not any(char in url for char in "\r\n#")
+            and 0 < len(headline.strip()) <= 300 and 0 < len((item.get("publisher") or "").strip()) <= 100
+            and len(item.get("section") or "") <= 100 and bool(item.get("published_at")))
+
+
 def articles_from_snapshot(path: Path) -> list[dict[str, str]]:
     """``news_latest_articles`` rows as the CRM's ingest body items (UTC ISO 8601 ``published_at``)."""
     import duckdb  # type: ignore
@@ -62,13 +70,14 @@ def http_post(url: str, token: str, body: dict[str, Any]) -> dict[str, Any]:
 
 
 def push(articles: list[dict[str, str]], url: str, token: str, *, post: Post | None = None) -> dict[str, int]:
-    """Send every article in batches; sum the CRM's counts (it answers counts, never headlines)."""
+    """Send every article the CRM accepts in batches (counting the rest as skipped); sum the CRM's counts."""
     if not url.startswith("https://"):
         raise ValueError("CRM_NEWS_INGEST_URL must be https")
     post = post or http_post
-    totals = {"batches": 0, "received": 0, "stored": 0}
-    for start in range(0, len(articles), BATCH):
-        answer = post(url, token, {"articles": articles[start:start + BATCH]})
+    sendable = [item for item in articles if fits_crm(item)]
+    totals = {"batches": 0, "received": 0, "stored": 0, "skipped": len(articles) - len(sendable)}
+    for start in range(0, len(sendable), BATCH):
+        answer = post(url, token, {"articles": sendable[start:start + BATCH]})
         totals["batches"] += 1
         totals["received"] += int(answer.get("received") or 0)
         totals["stored"] += int(answer.get("stored") or 0)
