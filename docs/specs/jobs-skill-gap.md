@@ -15,9 +15,11 @@ Builds on [jobs-weekly-report](jobs-weekly-report.md).
   Telegram message: the 15 tags most asked for in `open` postings over the last 4 weeks, each with its share
   of open postings and a mark against the owner's skills profile (✅ have, 🟡 some, ❌ not in the profile),
   then up to 8 missing tags. Generic tags and non-tech roles are dropped (same `is_skill` as the weekly list).
-  The block is saved in `report.json` (`skill_gap`); it is not in the post draft or `post.md`.
-- **Skills profile**: a private JSON file named by `--skills-profile` or `JOBS_SKILLS_PROFILE`, never in this
-  public repository: `{"have": ["python", "node.js|nodejs"], "some": ["aws"]}` (one skill per entry, `|`
+  Only the market side is saved in `report.json` (`skill_gap`: tags and counts); the ✅/🟡/❌ marks are made
+  from the profile each time the message is sent (a resend too) and are never saved anywhere. The block is sent
+  after the post draft and is not in the draft or `post.md`.
+- **Skills profile**: a private JSON file named by `--skills-profile` or `JOBS_SKILLS_PROFILE`, else
+  `~/.config/jobs-weekly-report/skills.json` when it exists; never in this public repository: `{"have": ["python", "node.js|nodejs"], "some": ["aws"]}` (one skill per entry, `|`
   between spellings; matching ignores case and drops spaces, dots, dashes and underscores, so "Dev-Ops" =
   "devops"). The file must be a JSON object whose `have` / `some`, when present, are arrays of strings. No file → the block lists
   demand unmarked and says so. An unreadable or empty file fails the run (`BadSkillsProfile`) before anything
@@ -34,5 +36,5 @@ Builds on [jobs-weekly-report](jobs-weekly-report.md).
 
 1. Merge; the next jobs-marts run publishes the new mart.
 2. Homelab: upload the profile to `~/.config/jobs-weekly-report/skills.json` (mode 600) as the deploy README
-   says; the run script uses it whenever it exists, so nothing goes into the env file rebuilt from Infisical.
+   says; the report script uses it whenever it exists, so nothing goes into the env file rebuilt from Infisical.
 3. First block: Monday 2026-12-14 (report week 2026-12-07).

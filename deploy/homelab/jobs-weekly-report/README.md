@@ -40,8 +40,8 @@ tags asked for in jobs open to Thailand against the owner's skills profile. The 
 only on the homelab, never in this public repository:
 
 ```bash
-# The run script uses ~/.config/jobs-weekly-report/skills.json whenever it exists (nothing goes into the env file
-# rebuilt from Infisical). Upload to a 600 temp file, check it with the runner's own loader, and only then rename it
+# jobs_weekly_report.py itself uses ~/.config/jobs-weekly-report/skills.json whenever it exists, for the timer and a
+# --dry-run alike (nothing goes into the env file rebuilt from Infisical, and the installed wrapper needs no update). Upload to a 600 temp file, check it with the runner's own loader, and only then rename it
 # into place: a failed copy or a bad file never reaches the timer.
 ssh $H 'mkdir -p -m 700 ~/.config/jobs-weekly-report && install -m 600 /dev/null ~/.config/jobs-weekly-report/skills.json.new'
 scp -q <local profile.json> $H:.config/jobs-weekly-report/skills.json.new

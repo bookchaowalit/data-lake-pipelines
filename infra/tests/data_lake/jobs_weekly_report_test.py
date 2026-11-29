@@ -337,38 +337,47 @@ class SkillGapTest(unittest.TestCase):
 
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
+        # No real ~/.config profile may leak into a test.
+        patcher = unittest.mock.patch.object(report_mod, "DEFAULT_PROFILE", Path(self.tmp.name) / "default.json")
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.profile = Path(self.tmp.name) / "skills.json"
         self.profile.write_text(json.dumps({"have": ["python", "node.js|nodejs"], "some": ["AWS"]}), encoding="utf-8")
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
 
-    def report(self, days: int, profile: str = "") -> dict:
+    def report(self, days: int) -> dict:
         with tempfile.TemporaryDirectory() as root:
             marts, meta = report_mod.load_gold(publish(root, _shifted(days)))
-        return report_mod.build(marts, meta, now=NOW + dt.timedelta(days=days),
-                                profile=report_mod.load_profile(profile))
+        return report_mod.build(marts, meta, now=NOW + dt.timedelta(days=days))
 
     def test_first_report_of_the_month_marks_open_demand_against_the_profile(self) -> None:
-        gap = self.report(14, str(self.profile))["skill_gap"]  # report week 2026-12-07
-        self.assertEqual((gap["from"], gap["open_postings"], gap["profile"]), ("2026-11-16", 365, True))
+        report = self.report(14)  # report week 2026-12-07
+        gap = report["skill_gap"]
+        self.assertEqual((gap["from"], gap["open_postings"]), ("2026-11-16", 365))
+        # The saved report holds market data only: no marks against the owner's profile.
         self.assertEqual(
-            [(s["tag"], s["postings"], s["status"]) for s in gap["skills"]],
-            [("python", 120, "have"), ("java", 80, "gap"), ("Node.js", 40, "have"), ("aws", 32, "some")],
+            gap["skills"],
+            [{"tag": "python", "postings": 120}, {"tag": "java", "postings": 80},
+             {"tag": "Node.js", "postings": 40}, {"tag": "aws", "postings": 32}],
         )
-        text = "\n".join(report_mod.render_skill_gap({"skill_gap": gap}))
+        profile = report_mod.load_profile(str(self.profile))
+        self.assertEqual([report_mod.skill_status(s["tag"], profile) for s in gap["skills"]],
+                         ["have", "gap", "have", "some"])
+        text = "\n".join(report_mod.render_skill_gap(report, profile))
         self.assertIn("<b>ยังขาด</b> java", text)
         self.assertIn("<b>มีบ้าง ควรเติมหลักฐาน</b> aws", text)
         self.assertNotIn("cobol", text)
         self.assertNotIn("engineer", text)
 
     def test_other_weeks_and_old_gold_have_no_block(self) -> None:
-        self.assertIsNone(self.report(7, str(self.profile))["skill_gap"])  # week 2026-11-30: day 30
+        self.assertIsNone(self.report(7)["skill_gap"])  # week 2026-11-30: day 30
         with tempfile.TemporaryDirectory() as root:
             marts, meta = report_mod.load_gold(publish(root, _shifted(14), drop=report_mod.GAP_MART))
         self.assertIsNone(report_mod.build(marts, meta, now=NOW + dt.timedelta(days=14))["skill_gap"])
         self.assertEqual(report_mod.render_skill_gap({"skill_gap": None}), [])
-        empty = {"weeks": 4, "from": "2026-11-16", "open_postings": 0, "profile": False, "skills": []}
+        empty = {"weeks": 4, "from": "2026-11-16", "open_postings": 0, "skills": []}
         self.assertIn("ไม่พบ tag ทักษะที่เข้าเกณฑ์", "\n".join(report_mod.render_skill_gap({"skill_gap": empty})))
 
     def test_separators_and_case_never_decide_a_match(self) -> None:
@@ -378,10 +387,16 @@ class SkillGapTest(unittest.TestCase):
         self.assertEqual(report_mod._norm("Node.js"), report_mod._norm("node_js"))
 
     def test_without_a_profile_demand_is_listed_unmarked(self) -> None:
-        gap = self.report(14)["skill_gap"]
-        self.assertFalse(gap["profile"])
-        self.assertEqual({s["status"] for s in gap["skills"]}, {None})
-        self.assertIn("JOBS_SKILLS_PROFILE", "\n".join(report_mod.render_skill_gap({"skill_gap": gap})))
+        report = self.report(14)
+        self.assertIsNone(report_mod.load_profile(""))  # no path and no default file
+        text = "\n".join(report_mod.render_skill_gap(report, None))
+        self.assertIn("JOBS_SKILLS_PROFILE", text)
+        self.assertNotIn("❌", text)
+
+    def test_the_default_profile_file_is_used_when_no_path_is_given(self) -> None:
+        report_mod.DEFAULT_PROFILE.write_text(json.dumps({"have": ["java"]}), encoding="utf-8")
+        self.assertEqual(report_mod.load_profile(""), {"have": {"java"}, "some": set()})
+        self.assertEqual(report_mod.load_profile(str(self.profile))["some"], {"aws"})  # a given path wins
 
     def test_a_bad_profile_fails_closed(self) -> None:
         for content in ("not json", "[]", json.dumps({"have": [], "some": []}), json.dumps({"have": "python"}),

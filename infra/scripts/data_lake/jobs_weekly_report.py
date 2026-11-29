@@ -95,6 +95,8 @@ GAP_WEEKS = 4
 GAP_TOP = 15
 GAP_LISTED = 8
 GAP_STATUS = ("have", "some", "gap")
+# The profile file the timer and a manual preview both use when no path is given (spec: jobs-skill-gap.md).
+DEFAULT_PROFILE = Path.home() / ".config" / "jobs-weekly-report" / "skills.json"
 SAFE_DETAIL_RE = re.compile(r"^[A-Za-z0-9 _:./=-]{1,80}$")
 
 # send(token, chat_id, text, html) -> None
@@ -191,9 +193,11 @@ def _norm(text: str) -> str:
 
 def load_profile(path: str) -> dict[str, set[str]] | None:
     """The owner's skills profile: {"have": [...], "some": [...]}, each entry one skill with "|" between
-    spellings ("node.js|nodejs|node"). None when no path is given."""
+    spellings ("node.js|nodejs|node"). Without a path, DEFAULT_PROFILE when it exists, else None."""
     if not path:
-        return None
+        if not DEFAULT_PROFILE.is_file():
+            return None
+        path = str(DEFAULT_PROFILE)
     try:
         raw = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
@@ -213,10 +217,9 @@ def load_profile(path: str) -> dict[str, set[str]] | None:
     return profile
 
 
-def skill_gap(
-    marts: dict[str, list[dict[str, Any]]], week: dt.date, profile: dict[str, set[str]] | None
-) -> dict[str, Any] | None:
-    """Tags asked for in postings open to Thailand over the GAP_WEEKS weeks ending with `week`."""
+def skill_gap(marts: dict[str, list[dict[str, Any]]], week: dt.date) -> dict[str, Any] | None:
+    """Tags asked for in postings open to Thailand over the GAP_WEEKS weeks ending with `week`: market data only.
+    The marks against the owner's profile are made when the message is rendered and never saved."""
     if GAP_MART not in marts:
         return None
     weeks = {week - dt.timedelta(days=7 * i) for i in range(GAP_WEEKS)}
@@ -231,20 +234,19 @@ def skill_gap(
         if _day(r.get("posted_week")) in weeks and r.get("access") in OPEN_TO_THAILAND
     )
     top = sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:GAP_TOP]
-
-    def status(tag: str) -> str | None:
-        if profile is None:
-            return None
-        name = _norm(tag)
-        return "have" if name in profile["have"] else "some" if name in profile["some"] else "gap"
-
     return {
         "weeks": GAP_WEEKS,
         "from": min(weeks).isoformat(),
         "open_postings": open_postings,
-        "profile": profile is not None,
-        "skills": [{"tag": tag, "postings": n, "status": status(tag)} for tag, n in top],
+        "skills": [{"tag": tag, "postings": n} for tag, n in top],
     }
+
+
+def skill_status(tag: str, profile: dict[str, set[str]] | None) -> str | None:
+    if profile is None:
+        return None
+    name = _norm(tag)
+    return "have" if name in profile["have"] else "some" if name in profile["some"] else "gap"
 
 
 def report_week(now: dt.datetime) -> dt.date:
@@ -263,7 +265,6 @@ def build(
     meta: dict[str, Any],
     *,
     now: dt.datetime,
-    profile: dict[str, set[str]] | None = None,
 ) -> dict[str, Any]:
     week = report_week(now)
     prev = week - dt.timedelta(days=7)
@@ -376,7 +377,7 @@ def build(
             for r in companies
         ],
         # Once a month: the first report whose week starts on day 1-7.
-        "skill_gap": skill_gap(marts, week, profile) if week.day <= 7 else None,
+        "skill_gap": skill_gap(marts, week) if week.day <= 7 else None,
     }
 
 
@@ -468,28 +469,29 @@ def render_summary(report: dict[str, Any]) -> list[str]:
     return split("\n".join(lines))
 
 
-def render_skill_gap(report: dict[str, Any]) -> list[str]:
-    """The monthly block as its own message; empty when this report has none."""
+def render_skill_gap(report: dict[str, Any], profile: dict[str, set[str]] | None = None) -> list[str]:
+    """The monthly block as its own message, marked against `profile`; empty when this report has none."""
     gap = report.get("skill_gap")
     if not gap:
         return []
+    skills = [{**s, "status": skill_status(s["tag"], profile)} for s in gap["skills"]]
     mark = {"have": "✅", "some": "🟡", "gap": "❌", None: "•"}
     lines = [
         "🧭 <b>ทักษะที่ตลาดต้องการ เทียบกับโปรไฟล์ (ประจำเดือน)</b>",
         f"งานที่สมัครจากไทยได้ {gap['weeks']} สัปดาห์ตั้งแต่ {_e(thai_date(gap['from']))}: {gap['open_postings']:,} ตำแหน่ง",
         "",
     ]
-    if not gap["skills"]:
+    if not skills:
         lines.append("ไม่พบ tag ทักษะที่เข้าเกณฑ์ในงานที่สมัครจากไทยได้ช่วงนี้")
     lines += [
         f"{mark[s['status']]} {_e(s['tag'])} {s['postings']:,} ({pct(s['postings'], gap['open_postings'])})"
-        for s in gap["skills"]
+        for s in skills
     ]
-    if gap["profile"]:
-        missing = [s["tag"] for s in gap["skills"] if s["status"] == "gap"][:GAP_LISTED]
+    if profile is not None:
+        missing = [s["tag"] for s in skills if s["status"] == "gap"][:GAP_LISTED]
         lines.append("")
         lines.append("<b>ยังขาด</b> " + (", ".join(_e(t) for t in missing) if missing else "ไม่มีในอันดับต้น ๆ"))
-        partial = [s["tag"] for s in gap["skills"] if s["status"] == "some"][:GAP_LISTED]
+        partial = [s["tag"] for s in skills if s["status"] == "some"][:GAP_LISTED]
         if partial:
             lines.append("<b>มีบ้าง ควรเติมหลักฐาน</b> " + ", ".join(_e(t) for t in partial))
         lines.append("✅ มีหลักฐานแล้ว · 🟡 มีบ้าง · ❌ ยังไม่มีในโปรไฟล์")
@@ -708,12 +710,14 @@ def _run_locked(
         report = stored
     else:
         marts, meta = load_gold(store)
-        report = build(marts, meta, now=now, profile=load_profile(args.skills_profile))
+        report = build(marts, meta, now=now)
     # A draft already saved (inside report.json) is the one sent again, word for word.
     post = str(stored["post"]) if stored is not None and stored.get("post") else render_post(report)
-    summary = render_summary(report) + render_skill_gap(report)
+    # The profile is read at every send (a resend of a saved report too); its marks are never saved.
+    gap = render_skill_gap(report, load_profile(args.skills_profile))
+    summary = render_summary(report)
     if args.dry_run:
-        print("\n\n---\n\n".join([*summary, post]))
+        print("\n\n---\n\n".join([*summary, post, *gap]))
         return {
             "status": "dry_run",
             "week": report["week"],
@@ -732,6 +736,8 @@ def _run_locked(
         send(token, chat, part, True)
     for part in posts:
         send(token, chat, part, False)
+    for part in gap:  # the monthly skill-gap block comes after the post draft
+        send(token, chat, part, True)
     state.parent.mkdir(parents=True, exist_ok=True)
     state.write_text(week + "\n", encoding="utf-8")
     return {
@@ -739,7 +745,7 @@ def _run_locked(
         "week": report["week"],
         "postings": report["postings"],
         "open_to_thailand": report["open_to_thailand"],
-        "messages": len(summary) + len(posts),
+        "messages": len(summary) + len(posts) + len(gap),
         "from_saved_report": stored is not None,
         "saved": {name: item["existed"] for name, item in saved.items()},
     }
@@ -754,7 +760,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--skills-profile",
         default=os.environ.get("JOBS_SKILLS_PROFILE", ""),
-        help="private JSON {have: [...], some: [...]} for the monthly skill-gap block",
+        help="private JSON {have: [...], some: [...]} for the monthly skill-gap block "
+        f"(default {DEFAULT_PROFILE} when it exists)",
     )
     parser.add_argument(
         "--dry-run",
