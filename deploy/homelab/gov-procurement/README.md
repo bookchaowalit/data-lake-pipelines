@@ -7,8 +7,8 @@ Actions. Owner decision 2026-11-29. Spec: `docs/specs/gov-procurement.md`.
 
 | File | Installed as |
 |---|---|
-| `gov-procurement-run.sh` | `~/.local/bin/gov-procurement-run.sh` (0755) |
-| `gov-procurement.service`, `gov-procurement.timer` | `~/.config/systemd/user/` |
+| `gov-procurement-run.sh`, `gov-procurement-digest-run.sh` | `~/.local/bin/` (0755) |
+| `gov-procurement{,-digest}.service`, `gov-procurement{,-digest}.timer` | `~/.config/systemd/user/` |
 | env file (from Infisical) | `~/.config/gov-procurement/env` (0600) |
 | checkout | `~/jobs/data-lake-pipelines` (clean, `origin` = this repository, detached at `origin/main`) |
 
@@ -25,27 +25,35 @@ ssh $H 'command -v aws || uv tool install awscli'   # the lake writes to R2 with
 ssh $H 'mkdir -p ~/jobs ~/.local/bin ~/.config/systemd/user && install -d -m 700 ~/.config/gov-procurement
   [ -d ~/jobs/data-lake-pipelines/.git ] || git clone -q https://github.com/bookchaowalit/data-lake-pipelines.git ~/jobs/data-lake-pipelines'
 D=deploy/homelab/gov-procurement
-scp -q $D/gov-procurement-run.sh $H:.local/bin/ && ssh $H 'chmod 755 ~/.local/bin/gov-procurement-run.sh'
-scp -q $D/gov-procurement.service $D/gov-procurement.timer $H:.config/systemd/user/
+scp -q $D/gov-procurement-run.sh $D/gov-procurement-digest-run.sh $H:.local/bin/ && ssh $H 'chmod 755 ~/.local/bin/gov-procurement*-run.sh'
+scp -q $D/gov-procurement*.service $D/gov-procurement*.timer $H:.config/systemd/user/
 ```
 
 Env file, written straight from Infisical over SSH (values never printed). Run from the workstation
-after `source ~/.config/solo-empire/environment.sh`; the folders are `/data-go-th`, `/job-data` and
-`/monitoring`:
+after `source ~/.config/solo-empire/environment.sh`; the folders are `/data-go-th`, `/job-data`,
+`/monitoring` and `/telegram`:
 
 ```bash
 P=(--projectId "$INFISICAL_PROJECT_ID" --env dev --silent)
 infisical run "${P[@]}" --path /data-go-th -- infisical run "${P[@]}" --path /job-data -- \
-  infisical run "${P[@]}" --path /monitoring -- python3 deploy/homelab/gov-procurement/write_env.py \
+  infisical run "${P[@]}" --path /monitoring -- infisical run "${P[@]}" --path /telegram -- \
+  python3 deploy/homelab/gov-procurement/write_env.py \
   | ssh $H 'umask 077; cat > ~/.config/gov-procurement/env'
 ```
 
 Enable (the user manager must keep running when nobody is logged in):
 
 ```bash
-ssh $H 'loginctl enable-linger && systemctl --user daemon-reload && systemctl --user enable --now gov-procurement.timer'
+ssh $H 'loginctl enable-linger && systemctl --user daemon-reload && systemctl --user enable --now gov-procurement.timer gov-procurement-digest.timer'
 ssh $H 'systemctl --user start gov-procurement.service; journalctl --user -u gov-procurement -n 20 --no-pager'
 ```
+
+## Weekly digest
+
+`gov-procurement-digest.timer` (Mondays 08:30 Asia/Bangkok) runs `gov_procurement_digest.py` from the
+same checkout and sends the Thai digest through the notification bot (`book_noti_bot`), then posts
+heartbeat `gov-procurement-digest` (8 days). Preview without sending:
+`ssh $H 'cd ~/jobs/data-lake-pipelines && set -a && . ~/.config/gov-procurement/env && .venv/bin/python infra/scripts/data_lake/gov_procurement_digest.py --dry-run'`.
 
 ## Operate
 

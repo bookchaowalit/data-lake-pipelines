@@ -102,6 +102,23 @@ the source coverage registry.
   Infisical, heartbeat `gov-procurement` (26 h). Files and install steps:
   `deploy/homelab/gov-procurement/`.
 
+## Digest (Phase 2, v0)
+
+- `infra/scripts/data_lake/gov_procurement_digest.py` reads the committed Bronze batches (manifest
+  = commit marker) with DuckDB and sends a Thai Telegram message (HTML, split under 4,096 chars):
+  - **new this week**: projects first seen in the last 7 days, not counting the first batch (the
+    baseline would make all 24,510 projects "new"); latest payload of each project;
+  - **largest contracts** in the 30 days before the newest `transaction_date` in the data, because
+    the API lags about a month. Every message shows "data as of".
+  - Up to 15 items per section ("และอีก N รายการ" beyond), sorted by value; each item has value,
+    agency, project name (redacted, cut at 110 chars), winner (company, or บุคคลธรรมดา), date and the
+    project id to look the record up. Tax ids never reach the message.
+- Mondays 08:30 Asia/Bangkok from the homelab timer `gov-procurement-digest`, heartbeat
+  `gov-procurement-digest` (8 days). A state file holds the ISO week sent, so a re-run sends nothing
+  unless `--force`; `--dry-run` prints the messages instead.
+- Bot: `book_noti_bot` (Infisical `/telegram` `TELEGRAM_NOTI_*`), mapped to `TELEGRAM_BOT_TOKEN` /
+  `TELEGRAM_CHAT_ID` in the homelab env file.
+
 ## Not in this phase
 
-- Silver/Gold marts and the weekly Telegram digest (product SPEC Phase 2).
+- Silver/Gold marts on R2 (the digest reads Bronze directly for now) and paid alerts (product SPEC Phase 3).

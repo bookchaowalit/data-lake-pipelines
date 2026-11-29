@@ -21,6 +21,8 @@ MAPPING = {
     "AWS_ENDPOINT_URL": "JOB_DATA_S3_ENDPOINT",  # /job-data
     "SOLO_EMPIRE_DATA_LAKE_URI": "JOB_DATA_LAKE_URI",  # /job-data
     "HEARTBEAT_TOKEN": "HEARTBEAT_TOKEN",  # /monitoring
+    "TELEGRAM_BOT_TOKEN": "TELEGRAM_NOTI_BOT_TOKEN",  # /telegram (book_noti_bot)
+    "TELEGRAM_CHAT_ID": "TELEGRAM_NOTI_CHAT_ID",  # /telegram
 }
 FIXED = {"AWS_DEFAULT_REGION": "auto", "DATA_LAKE_CLOUD_WRITE_ENABLED": "true"}
 

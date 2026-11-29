@@ -1,0 +1,11 @@
+# Mondays 08:30 Asia/Bangkok, after the daily capture at 04:20. A run that already sent this ISO
+# week sends nothing (state file ~/.local/state/gov-procurement/digest-week).
+[Unit]
+Description=Weekly e-GP contracts digest
+
+[Timer]
+OnCalendar=Mon *-*-* 08:30:00 Asia/Bangkok
+Persistent=true
+
+[Install]
+WantedBy=timers.target
