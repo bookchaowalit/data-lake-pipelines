@@ -5,6 +5,7 @@ Template and the meaning of each check: knowledge store plans/scrape-gateway/LEG
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
 from datetime import date
@@ -51,6 +52,7 @@ class LanePacket:
     cache_ttl_hours: float
     fields_allowed: tuple[str, ...]
     personal_fields_kept: tuple[str, ...]
+    allow_assets: bool = False
 
 
 def _date(value: Any) -> date:
@@ -86,6 +88,11 @@ def load_packet(
         raise PacketInvalid("packet_status_invalid")
     limits = raw.get("limits") or {}
     checks = raw.get("checks") or {}
+    if not isinstance(limits, dict) or not isinstance(checks, dict):
+        raise PacketInvalid("packet_shape")
+    unknown = sorted(set(checks) - set(REQUIRED_CHECKS))
+    if unknown:
+        raise PacketInvalid(f"check_unknown:{unknown[0]}")
     fields_allowed = tuple(str(f) for f in raw.get("fields_allowed") or [])
     personal = tuple(str(f) for f in raw.get("personal_fields_kept") or [])
     if not set(personal) <= set(fields_allowed):
@@ -110,16 +117,20 @@ def load_packet(
             cache_ttl_hours=float(limits.get("cache_ttl_hours", 20)),
             fields_allowed=fields_allowed,
             personal_fields_kept=personal,
+            allow_assets=raw.get("allow_assets", False) is True,
         )
     except (TypeError, ValueError):
         raise PacketInvalid("packet_limits_invalid") from None
+    numbers = (packet.min_interval_seconds, packet.cache_ttl_hours)
+    if not all(math.isfinite(n) and n >= 0 for n in numbers) or packet.max_requests_per_run < 0:
+        raise PacketInvalid("packet_limits_invalid")
     if not require_approved:
         return packet
     if status != "approved":
         raise PacketInvalid(f"packet_{status}")
     if packet.review_by < today:
         raise PacketInvalid("packet_expired")
-    failing = [name for name in REQUIRED_CHECKS if checks[name].get("result") != "pass"]
+    failing = [name for name in checks if checks[name].get("result") != "pass"]
     if failing:
         raise PacketInvalid(f"check_not_pass:{failing[0]}")
     approval = raw.get("approval") or {}

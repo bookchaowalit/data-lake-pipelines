@@ -12,8 +12,10 @@ import json
 import logging
 import sys
 import tempfile
+import threading
 import unittest
 from datetime import date, datetime, timezone
+from email.utils import format_datetime
 from pathlib import Path
 from typing import Any, Callable
 
@@ -126,6 +128,8 @@ class CrawlGatewayTests(unittest.TestCase):
         self.robots_text: str | None = "User-agent: *\nAllow: /\n"
         self.robots_status = 200
         self.page: Handler = _ok_page
+        self.robots_headers: dict[str, str] = {}
+        self.dns: dict[str, list[str]] = {}
         self.write_coverage("bounded")
         self.write_packet(_packet())
 
@@ -149,18 +153,18 @@ class CrawlGatewayTests(unittest.TestCase):
                 return httpx.Response(404, request=request)
             if self.robots_status >= 500:
                 return httpx.Response(self.robots_status, request=request)
-            return httpx.Response(200, text=self.robots_text or "", request=request)
+            return httpx.Response(
+                200, text=self.robots_text or "", headers=self.robots_headers, request=request
+            )
         return self.page(request)
 
     def gateway(self) -> Gateway:
-        client = httpx.Client(
-            transport=httpx.MockTransport(self._handler), follow_redirects=False
-        )
         return Gateway(
             coverage_path=self.coverage_path,
             packets_dir=self.packets,
             state_dir=self.state_dir,
-            client=client,
+            transport=httpx.MockTransport(self._handler),
+            resolver=lambda host: list(self.dns.get(host, ["93.184.216.34"])),
             clock=self.clock.time,
             sleep=self.clock.sleep,
             today=lambda: TODAY,
@@ -267,7 +271,7 @@ class CrawlGatewayTests(unittest.TestCase):
         gw = self.gateway()
         gw.fetch(LANE, f"https://{HOST}/p/1", tier="T2")
         gw.fetch(LANE, f"https://{HOST}/p/2", tier="T2")
-        self.assertEqual(self.clock.sleeps, [10.0])
+        self.assertEqual(self.clock.sleeps, [10.0, 10.0])
 
     def test_ac5_t2_interval_floor_is_two_seconds(self) -> None:
         packet = _packet()
@@ -276,11 +280,11 @@ class CrawlGatewayTests(unittest.TestCase):
         gw = self.gateway()
         gw.fetch(LANE, f"https://{HOST}/p/1", tier="T2")
         gw.fetch(LANE, f"https://{HOST}/p/2", tier="T2")
-        self.assertEqual(self.clock.sleeps, [2.0])
+        self.assertEqual(self.clock.sleeps, [2.0, 2.0])
 
     def test_ac5_max_requests_per_run(self) -> None:
         packet = _packet()
-        packet["limits"]["max_requests_per_run"] = 1
+        packet["limits"]["max_requests_per_run"] = 2  # robots.txt + one page
         self.write_packet(packet)
         gw = self.gateway()
         gw.fetch(LANE, f"https://{HOST}/p/1", tier="T2")
@@ -519,6 +523,258 @@ class CrawlGatewayTests(unittest.TestCase):
         self.assertEqual(line["lane"], LANE)
         self.assertEqual(line["reason"], "http_403")
         datetime.fromisoformat(line["at"]).astimezone(timezone.utc)
+
+    # ---- Codex review 2026-11-29 regressions ----------------------------------------------
+
+    def test_cookies_from_responses_are_never_sent_back(self) -> None:
+        self.robots_headers = {"set-cookie": "tracker=robots; Path=/"}
+        self.page = lambda r: httpx.Response(200, text="ok", headers={"set-cookie": "s=page; Path=/"}, request=r)
+        gw = self.gateway()
+        gw.fetch(LANE, f"https://{HOST}/p/1", tier="T2")
+        gw.fetch(LANE, f"https://{HOST}/p/2", tier="T2")
+        for sent in self.requests:
+            self.assertNotIn("cookie", sent.headers)
+            self.assertNotIn("authorization", sent.headers)
+
+    def test_environment_proxy_is_ignored(self) -> None:
+        self.assertFalse(self.gateway().client.trust_env)
+
+    def test_robots_wildcard_and_longest_match(self) -> None:
+        self.robots_text = (
+            "User-agent: *\n"
+            "Disallow: /*?sort=\n"
+            "Disallow: /p/\n"
+            "Allow: /p/public\n"
+            "Disallow: /*.pdf$\n"
+        )
+        gw = self.gateway()
+        cases = {
+            "/p/1": False,
+            "/p/public-1": True,
+            "/list?sort=price": False,
+            "/list?page=2": True,
+            "/doc/a.pdf": False,
+            "/doc/a.pdf.html": True,
+        }
+        for path, allowed in cases.items():
+            with self.subTest(path=path):
+                if allowed:
+                    gw.fetch(LANE, f"https://{HOST}{path}", tier="T2")
+                else:
+                    with self.assertRaises(AccessRefused) as ctx:
+                        gw.fetch(LANE, f"https://{HOST}{path}", tier="T2")
+                    self.assertEqual(ctx.exception.reason, "robots_disallow")
+
+    def test_robots_tie_prefers_allow_and_agent_group_wins(self) -> None:
+        self.robots_text = (
+            "User-agent: *\nDisallow: /\n\n"
+            "User-agent: bookchaowalit-crawler\nDisallow: /p\nAllow: /p\n"
+        )
+        self.assertEqual(self.gateway().fetch(LANE, f"https://{HOST}/p/1", tier="T2").status_code, 200)
+
+    def test_robots_challenge_or_403_suspends(self) -> None:
+        for name, (status, body) in {"r403": (403, ""), "rchallenge": (200, "<div class='h-captcha'>")}.items():
+            with self.subTest(case=name):
+                self.state_dir = self.base / f"state-{name}"
+                self.requests.clear()
+                self.robots_status = status if status != 200 else 200
+                self.robots_text = body
+                if status == 403:
+                    self.robots_status = 200
+                    original = self._handler
+
+                    def handler(request: httpx.Request, original: Handler = original) -> httpx.Response:
+                        if request.url.path == "/robots.txt":
+                            self.requests.append(request)
+                            return httpx.Response(403, request=request)
+                        return original(request)
+
+                    gw = Gateway(
+                        coverage_path=self.coverage_path,
+                        packets_dir=self.packets,
+                        state_dir=self.state_dir,
+                        transport=httpx.MockTransport(handler),
+                        resolver=lambda host: ["93.184.216.34"],
+                        clock=self.clock.time,
+                        sleep=self.clock.sleep,
+                        today=lambda: TODAY,
+                        hmac_key=b"k",
+                    )
+                else:
+                    gw = self.gateway()
+                with self.assertRaises(LaneSuspended):
+                    gw.fetch(LANE, f"https://{HOST}/p/1", tier="T2")
+                self.assertEqual(self.page_requests(), [])
+        self.robots_text = "User-agent: *\nAllow: /\n"
+
+    def test_429_challenge_body_suspends_without_retry(self) -> None:
+        self.page = lambda r: httpx.Response(429, text="<script src='/px-captcha.js'>", request=r)
+        with self.assertRaises(LaneSuspended) as ctx:
+            self.gateway().fetch(LANE, f"https://{HOST}/p/1", tier="T2")
+        self.assertEqual(ctx.exception.reason, "challenge_page")
+        self.assertEqual(len(self.page_requests()), 1)
+
+    def test_non_default_port_and_userinfo_refused(self) -> None:
+        for url, reason in (
+            (f"https://{HOST}:8443/p/1", "port_not_allowed"),
+            (f"https://user:pw@{HOST}/p/1", "userinfo_not_allowed"),
+        ):
+            with self.subTest(url=url):
+                with self.assertRaises(AccessRefused) as ctx:
+                    self.gateway().fetch(LANE, url, tier="T2")
+                self.assertEqual(ctx.exception.reason, reason)
+        self.assertEqual(self.requests, [])
+
+    def test_private_destination_refused(self) -> None:
+        for addresses in (["127.0.0.1"], ["10.0.0.5"], ["93.184.216.34", "192.168.1.2"], ["::1"]):
+            with self.subTest(addresses=addresses):
+                self.dns[HOST] = addresses
+                with self.assertRaises(AccessRefused) as ctx:
+                    self.gateway().fetch(LANE, f"https://{HOST}/p/1", tier="T2")
+                self.assertEqual(ctx.exception.reason, "destination_not_public")
+        self.assertEqual(self.requests, [])
+
+    def test_robots_failure_is_remembered_for_the_run(self) -> None:
+        self.robots_status = 503
+        gw = self.gateway()
+        for path in ("/p/1", "/p/2"):
+            with self.assertRaises(AccessRefused):
+                gw.fetch(LANE, f"https://{HOST}{path}", tier="T2")
+        self.robots_status = 200
+        with self.assertRaises(AccessRefused):
+            gw.fetch(LANE, f"https://{HOST}/p/3", tier="T2")
+        robots_calls = [r for r in self.requests if r.url.path == "/robots.txt"]
+        self.assertEqual(len(robots_calls), 1)
+        self.assertEqual(self.page_requests(), [])
+
+    def test_robots_request_counts_toward_cap(self) -> None:
+        packet = _packet()
+        packet["limits"]["max_requests_per_run"] = 1
+        self.write_packet(packet)
+        with self.assertRaises(AccessRefused) as ctx:
+            self.gateway().fetch(LANE, f"https://{HOST}/p/1", tier="T2")
+        self.assertEqual(ctx.exception.reason, "run_request_cap")
+        self.assertEqual(len(self.requests), 1)
+
+    def test_retry_after_http_date(self) -> None:
+        when = datetime.fromtimestamp(self.clock.now + 300, tz=timezone.utc)
+        calls = {"n": 0}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return httpx.Response(429, headers={"retry-after": format_datetime(when, usegmt=True)}, request=request)
+            return _ok_page(request)
+
+        self.page = handler
+        self.gateway().fetch(LANE, f"https://{HOST}/p/1", tier="T2")
+        self.assertTrue(any(295 <= s <= 300 for s in self.clock.sleeps), self.clock.sleeps)  # absolute date minus throttle time
+
+    def test_retry_after_beyond_ceiling_suspends(self) -> None:
+        self.page = lambda r: httpx.Response(429, headers={"retry-after": "7200"}, request=r)
+        with self.assertRaises(LaneSuspended) as ctx:
+            self.gateway().fetch(LANE, f"https://{HOST}/p/1", tier="T2")
+        self.assertEqual(ctx.exception.reason, "retry_after_too_long")
+
+    def test_denylist_during_backoff_stops_retry(self) -> None:
+        gw = self.gateway()
+
+        def sleeping(seconds: float) -> None:
+            self.clock.sleep(seconds)
+            if seconds >= 60:
+                gw.denylist_host(HOST, actor="owner", note="takedown")
+
+        gw.sleep = sleeping
+        self.page = lambda r: httpx.Response(429, headers={"retry-after": "60"}, request=r)
+        with self.assertRaises(AccessRefused) as ctx:
+            gw.fetch(LANE, f"https://{HOST}/p/1", tier="T2")
+        self.assertEqual(ctx.exception.reason, "host_denylisted")
+        self.assertEqual(len(self.page_requests()), 1)
+
+    def test_cache_key_varies_by_language_and_repeated_params(self) -> None:
+        gw = self.gateway()
+        gw.fetch(LANE, f"https://{HOST}/p/1", tier="T2", headers={"Accept-Language": "th"})
+        gw.fetch(LANE, f"https://{HOST}/p/1", tier="T2", headers={"Accept-Language": "en"})
+        gw.fetch(LANE, f"https://{HOST}/p/1?c=1&c=2", tier="T2")
+        gw.fetch(LANE, f"https://{HOST}/p/1?c=2&c=1", tier="T2")
+        self.assertEqual(len(self.page_requests()), 4)
+
+    def test_expired_cache_is_deleted_and_swept(self) -> None:
+        gw = self.gateway()
+        gw.fetch(LANE, f"https://{HOST}/p/1", tier="T2")
+        gw.fetch(LANE, f"https://{HOST}/p/2", tier="T2")
+        cache_dir = self.state_dir / "cache"
+        self.assertEqual(len(list(cache_dir.glob("*.json"))), 2)
+        self.clock.now += 21 * 3600
+        gw.fetch(LANE, f"https://{HOST}/p/1", tier="T2")  # expired entry replaced
+        self.assertEqual(gw.sweep_cache(max_age_hours=20), 1)  # /p/2 swept without a refetch
+        self.assertEqual(len(list(cache_dir.glob("*.json"))), 1)
+
+    def test_unknown_or_extra_failing_check_invalidates(self) -> None:
+        packet = _packet()
+        packet["checks"]["lane_specific_review"] = {"result": "pass"}
+        self.write_packet(packet)
+        with self.assertRaises(PacketInvalid) as ctx:
+            self.gateway().fetch(LANE, f"https://{HOST}/p/1", tier="T2")
+        self.assertTrue(ctx.exception.reason.startswith("check_unknown"))
+
+    def test_bad_limits_invalidate(self) -> None:
+        nan = _packet()
+        nan["limits"]["min_interval_seconds"] = float("nan")
+        listed = _packet(limits=[1, 2])
+        negative = _packet()
+        negative["limits"]["cache_ttl_hours"] = -1
+        for name, payload in {"nan": nan, "list": listed, "negative": negative}.items():
+            with self.subTest(case=name):
+                self.write_packet(payload)
+                with self.assertRaises(PacketInvalid):
+                    self.gateway().fetch(LANE, f"https://{HOST}/p/1", tier="T2")
+        self.assertEqual(self.requests, [])
+
+    def test_assets_refused_unless_packet_allows(self) -> None:
+        with self.assertRaises(AccessRefused) as ctx:
+            self.gateway().fetch(LANE, f"https://{HOST}/static/app.JS", tier="T2")
+        self.assertEqual(ctx.exception.reason, "asset_not_allowed")
+        self.assertEqual(self.requests, [])
+        self.write_packet(_packet(allow_assets=True))
+        self.assertEqual(self.gateway().fetch(LANE, f"https://{HOST}/img/a.png", tier="T2").status_code, 200)
+
+    def test_dependency_loggers_do_not_print_queries(self) -> None:
+        stream = io.StringIO()
+        handler = logging.StreamHandler(stream)
+        root = logging.getLogger()
+        old_level = root.level
+        root.addHandler(handler)
+        root.setLevel(logging.DEBUG)
+        try:
+            self.gateway().fetch(LANE, f"https://{HOST}/p/1?q=SECRET-QUERY", tier="T2")
+        finally:
+            root.removeHandler(handler)
+            root.setLevel(old_level)
+        self.assertNotIn("SECRET-QUERY", stream.getvalue())
+
+    def test_concurrent_fetches_respect_cap_and_interval(self) -> None:
+        packet = _packet()
+        packet["limits"]["max_requests_per_run"] = 4  # robots + 3 pages
+        self.write_packet(packet)
+        gw = self.gateway()
+        outcomes: list[str] = []
+
+        def worker(i: int) -> None:
+            try:
+                gw.fetch(LANE, f"https://{HOST}/p/{i}", tier="T2")
+                outcomes.append("ok")
+            except AccessRefused as refusal:
+                outcomes.append(refusal.reason)
+
+        threads = [threading.Thread(target=worker, args=(i,)) for i in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(outcomes.count("ok"), 3)
+        self.assertEqual(outcomes.count("run_request_cap"), 5)
+        self.assertEqual(len(self.requests), 4)
 
 
 class RepositoryPacketsTests(unittest.TestCase):

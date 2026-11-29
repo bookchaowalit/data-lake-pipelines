@@ -6,7 +6,10 @@ There is no code path that changes identity, address or headers to get past a bl
 
 from __future__ import annotations
 
+import math
 import re
+from datetime import timezone
+from email.utils import parsedate_to_datetime
 from urllib.parse import urlsplit
 
 import httpx
@@ -74,10 +77,35 @@ def detect_block(response: httpx.Response) -> str | None:
     return None
 
 
-def retry_after_seconds(response: httpx.Response) -> float:
+def retry_after_seconds(response: httpx.Response, *, now: float) -> float:
+    """Seconds to wait for a 429: delta-seconds or HTTP-date, never under the floor."""
     raw = response.headers.get("retry-after", "").strip()
+    value = RETRY_AFTER_FLOOR_SECONDS
     try:
         value = float(raw)
     except ValueError:
-        value = RETRY_AFTER_FLOOR_SECONDS
+        try:
+            when = parsedate_to_datetime(raw)
+        except (TypeError, ValueError):
+            when = None
+        if when is not None:
+            if when.tzinfo is None:
+                when = when.replace(tzinfo=timezone.utc)
+            value = when.timestamp() - now
+    if not math.isfinite(value):
+        value = RETRY_AFTER_CEILING_SECONDS + 1
     return max(RETRY_AFTER_FLOOR_SECONDS, value)
+
+
+# Assets are never fetched unless a packet sets allow_assets (R5).
+ASSET_EXTENSIONS = frozenset(
+    {
+        ".js", ".mjs", ".css", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".svg", ".ico",
+        ".woff", ".woff2", ".ttf", ".otf", ".eot", ".mp4", ".webm", ".mp3", ".m4a", ".wasm", ".map",
+    }
+)
+
+
+def is_asset(path: str) -> bool:
+    lowered = path.lower()
+    return any(lowered.endswith(ext) for ext in ASSET_EXTENSIONS)

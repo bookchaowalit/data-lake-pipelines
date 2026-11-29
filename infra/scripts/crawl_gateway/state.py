@@ -6,12 +6,14 @@ Every write is atomic (temp file + rename) so a crash never leaves half a JSON f
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import json
 import os
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 
 def _now_iso() -> str:
@@ -23,6 +25,16 @@ class StateStore:
         self.root = root
         self.root.mkdir(parents=True, exist_ok=True)
         (self.root / "cache").mkdir(exist_ok=True)
+
+    @contextlib.contextmanager
+    def _locked(self) -> Iterator[None]:
+        """Serialise read-modify-write across processes sharing this state directory."""
+        with (self.root / ".lock").open("a") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(handle, fcntl.LOCK_UN)
 
     def _read(self, name: str) -> dict[str, Any]:
         path = self.root / name
@@ -63,15 +75,17 @@ class StateStore:
         return entry if isinstance(entry, dict) else None
 
     def suspend(self, lane: str, reason: str, host: str) -> None:
-        data = self._read("suspended.json")
-        data[lane] = {"reason": reason, "host": host, "at": _now_iso()}
-        self._write(self.root / "suspended.json", data)
+        with self._locked():
+            data = self._read("suspended.json")
+            data[lane] = {"reason": reason, "host": host, "at": _now_iso()}
+            self._write(self.root / "suspended.json", data)
         self.audit("lane.suspended", lane=lane, reason=reason, host=host)
 
     def clear_suspension(self, lane: str, *, actor: str, note: str) -> None:
-        data = self._read("suspended.json")
-        previous = data.pop(lane, None)
-        self._write(self.root / "suspended.json", data)
+        with self._locked():
+            data = self._read("suspended.json")
+            previous = data.pop(lane, None)
+            self._write(self.root / "suspended.json", data)
         self.audit(
             "lane.cleared",
             lane=lane,
@@ -85,9 +99,10 @@ class StateStore:
         return host in self._read("denylist.json")
 
     def denylist(self, host: str, *, actor: str, note: str) -> None:
-        data = self._read("denylist.json")
-        data[host] = {"actor": actor, "note": note, "at": _now_iso()}
-        self._write(self.root / "denylist.json", data)
+        with self._locked():
+            data = self._read("denylist.json")
+            data[host] = {"actor": actor, "note": note, "at": _now_iso()}
+            self._write(self.root / "denylist.json", data)
         self.audit("host.denylisted", host=host, actor=actor, note=note)
 
     # Cache (R8): keyed by a hash, so file names never reveal the URL.
@@ -102,8 +117,23 @@ class StateStore:
             not isinstance(entry, dict)
             or now - float(entry.get("stored_at", 0)) > ttl_seconds
         ):
+            path.unlink(missing_ok=True)
             return None
         return entry
+
+    def cache_sweep(self, *, now: float, max_age_seconds: float) -> int:
+        """Delete cache entries older than max_age_seconds; return how many were removed."""
+        removed = 0
+        for path in (self.root / "cache").glob("*.json"):
+            try:
+                entry = json.loads(path.read_text(encoding="utf-8"))
+                stored = float(entry.get("stored_at", 0)) if isinstance(entry, dict) else 0.0
+            except (OSError, ValueError):
+                stored = 0.0
+            if now - stored > max_age_seconds:
+                path.unlink(missing_ok=True)
+                removed += 1
+        return removed
 
     def cache_put(self, key: str, *, now: float, status_code: int, text: str) -> None:
         self._write(

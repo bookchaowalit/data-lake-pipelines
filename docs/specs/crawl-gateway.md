@@ -25,3 +25,18 @@ the lane until a human clears it. There is no proxy, no user-agent rotation and 
 solving, and none will be added (ADR-0017).
 
 Phase 0 status: both packets are `draft`, so every lane is refused. No collection runs yet.
+
+## Known gaps (Phase 0)
+
+These come from the Codex review of 2026-11-29. They are left open on purpose, and none of
+them matters while every packet is `draft`.
+
+- **robots results are not kept across runs.** Each new `Gateway` fetches `robots.txt` again
+  before it serves a cached page. This means more requests, never fewer checks, so it is the
+  conservative direction. Revisit in Phase 2, when state moves to R2.
+- **DNS check before connect.** The gateway refuses non-public addresses at resolve time, but
+  the socket connects to whatever httpx resolves afterwards. A DNS-rebinding host could still
+  slip past. A packet only allows hosts the owner has named, which bounds the risk. Pin the
+  resolved address in Phase 1 if a lane needs untrusted hosts.
+- **State locking is local.** `fcntl` serialises writers that share a local state directory.
+  The R2 state in Phase 2 needs conditional writes (ETag) instead.
