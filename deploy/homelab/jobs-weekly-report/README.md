@@ -40,9 +40,12 @@ tags asked for in jobs open to Thailand against the owner's skills profile. The 
 only on the homelab, never in this public repository:
 
 ```bash
-ssh $H 'install -m 600 /dev/null ~/.config/jobs-weekly-report/skills.json 2>/dev/null || { mkdir -p ~/.config/jobs-weekly-report && install -m 600 /dev/null ~/.config/jobs-weekly-report/skills.json; }'
-scp -q <local profile.json> $H:.config/jobs-weekly-report/skills.json
-ssh $H 'chmod 600 ~/.config/jobs-weekly-report/skills.json && grep -q ^JOBS_SKILLS_PROFILE= ~/.config/gov-procurement/env || echo "JOBS_SKILLS_PROFILE=$HOME/.config/jobs-weekly-report/skills.json" >> ~/.config/gov-procurement/env'
+# Upload to a 600 temp file, check it, then replace the live file in one rename: a failed copy never leaves
+# the timer an empty or half-written profile.
+ssh $H 'mkdir -p -m 700 ~/.config/jobs-weekly-report && install -m 600 /dev/null ~/.config/jobs-weekly-report/skills.json.new'
+scp -q <local profile.json> $H:.config/jobs-weekly-report/skills.json.new
+ssh $H 'cd ~/.config/jobs-weekly-report && python3 -c "import json; d=json.load(open(\"skills.json.new\")); assert isinstance(d, dict)" && chmod 600 skills.json.new && mv -f skills.json.new skills.json'
+ssh $H 'grep -q ^JOBS_SKILLS_PROFILE= ~/.config/gov-procurement/env || echo "JOBS_SKILLS_PROFILE=$HOME/.config/jobs-weekly-report/skills.json" >> ~/.config/gov-procurement/env'
 ```
 
 Format: `{"have": ["python", "node.js|nodejs"], "some": ["aws"]}`. Without the variable the block lists demand

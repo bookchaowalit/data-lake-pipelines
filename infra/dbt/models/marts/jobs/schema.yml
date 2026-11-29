@@ -61,8 +61,8 @@ models:
   - name: jobs_skills_by_access
     description: >-
       Tag demand per ISO week split into postings open to someone in Thailand (access thailand, apac,
-      worldwide) and the rest, with the median advertised annual USD salary per tag (5+ salaries). At most
-      100 tags per week and group. Feeds the monthly skill-gap block of the weekly Thai jobs report.
+      worldwide) and the rest, with the median advertised annual USD salary per tag (5+ salaries). Every open
+      tag is kept; closed keeps its top 100 per week. Feeds the monthly skill-gap block of the weekly report.
     tests:
       - unique_combination_of_columns:
           arguments:

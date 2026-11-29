@@ -5,7 +5,8 @@
 --               closed = restricted or unknown
 -- A posting counts once per tag. salary_p50 is the median advertised annual USD salary of the postings
 -- with that tag (same rules as jobs_remote_access_weekly), null with fewer than 5 salaries.
--- At most 100 tags per week and group (deterministic cut: postings desc, then tag).
+-- Every tag of the open group is kept (a few hundred a week), so a 4-week ranking is exact; the much larger
+-- closed group keeps its top 100 per week (deterministic cut: postings desc, then tag).
 
 with tagged as (
     select distinct
@@ -33,5 +34,6 @@ counted as (
 
 select posted_week, access_group, tag, postings, with_salary, salary_p50
 from counted
-qualify row_number() over (partition by posted_week, access_group order by postings desc, tag) <= 100
+qualify access_group = 'open'
+    or row_number() over (partition by posted_week, access_group order by postings desc, tag) <= 100
 order by 1, 2, 4 desc, 3

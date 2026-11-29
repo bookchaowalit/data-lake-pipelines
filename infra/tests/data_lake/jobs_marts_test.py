@@ -254,6 +254,20 @@ class JobsMartsTests(unittest.TestCase):
                 ],
             )
 
+    def test_skills_by_access_keep_every_open_tag_and_100_closed(self):
+        with tempfile.TemporaryDirectory() as root:
+            _ingest(
+                root,
+                [_job(i, location="Worldwide", tags=f"open{i:03d}") for i in range(1, 131)]
+                + [_job(i, location="United States", tags=f"closed{i:03d}") for i in range(131, 261)],
+            )
+            result = self._run(root)
+            rows = self._rows(
+                root, result, "jobs_skills_by_access",
+                "SELECT access_group, count(*) n FROM lake_table GROUP BY 1 ORDER BY 1",
+            )
+            self.assertEqual([tuple(row.values()) for row in rows], [("closed", 100), ("open", 130)])
+
     def test_skills_keep_at_most_50_tags_per_week_even_with_ties(self):
         with tempfile.TemporaryDirectory() as root:
             _ingest(root, [_job(i, tags=f"tag{i:03d}") for i in range(1, 61)])

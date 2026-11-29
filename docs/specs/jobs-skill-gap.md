@@ -8,8 +8,8 @@ Builds on [jobs-weekly-report](jobs-weekly-report.md).
 
 - **Mart `jobs_skills_by_access`** (Gold, jobs marts): per ISO week, board tags split into `open` (posting open
   to someone in Thailand: access `thailand`, `apac`, `worldwide`) and `closed` (`restricted`, `unknown`), with
-  postings, postings with an annual USD salary and the median salary when 5+ salaries. At most 100 tags per
-  week and group. Access and salary rules now live in one staging view, `stg_job_postings_access`, which
+  postings, postings with an annual USD salary and the median salary when 5+ salaries. Every `open` tag is
+  kept (so the 4-week ranking is exact); `closed` keeps its top 100 per week. Access and salary rules now live in one staging view, `stg_job_postings_access`, which
   `jobs_remote_access_weekly` also reads (its output is unchanged).
 - **Monthly block**: the first weekly report of each month (report week starting on day 1–7) gets one more
   Telegram message: the 15 tags most asked for in `open` postings over the last 4 weeks, each with its share
@@ -18,7 +18,8 @@ Builds on [jobs-weekly-report](jobs-weekly-report.md).
   The block is saved in `report.json` (`skill_gap`); it is not in the post draft or `post.md`.
 - **Skills profile**: a private JSON file named by `--skills-profile` or `JOBS_SKILLS_PROFILE`, never in this
   public repository: `{"have": ["python", "node.js|nodejs"], "some": ["aws"]}` (one skill per entry, `|`
-  between spellings; matching ignores case, spaces, dots, dashes and underscores). No file → the block lists
+  between spellings; matching ignores case and drops spaces, dots, dashes and underscores, so "Dev-Ops" =
+  "devops"). The file must be a JSON object whose `have` / `some`, when present, are arrays of strings. No file → the block lists
   demand unmarked and says so. An unreadable or empty file fails the run (`BadSkillsProfile`) before anything
   is sent or saved.
 - A Gold from before the mart existed still makes the weekly report, without the block.
@@ -26,7 +27,7 @@ Builds on [jobs-weekly-report](jobs-weekly-report.md).
 ## Limits
 
 - Board tags are coarse ("cloud", "devops") and the boards are the keyword-driven sample of the weekly
-  report; the block shows direction, not market size. The top-100 cap makes long-tail counts lower bounds.
+  report; the block shows direction, not market size.
 - Weeks follow the boards' `posted_date`, as every jobs mart.
 
 ## Rollout

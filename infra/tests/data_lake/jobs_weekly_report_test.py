@@ -369,6 +369,12 @@ class SkillGapTest(unittest.TestCase):
         self.assertIsNone(report_mod.build(marts, meta, now=NOW + dt.timedelta(days=14))["skill_gap"])
         self.assertEqual(report_mod.render_skill_gap({"skill_gap": None}), [])
 
+    def test_separators_and_case_never_decide_a_match(self) -> None:
+        self.profile.write_text(json.dumps({"have": ["Dev-Ops", "NODE JS"]}), encoding="utf-8")
+        profile = report_mod.load_profile(str(self.profile))
+        self.assertEqual(profile, {"have": {"devops", "nodejs"}, "some": set()})
+        self.assertEqual(report_mod._norm("Node.js"), report_mod._norm("node_js"))
+
     def test_without_a_profile_demand_is_listed_unmarked(self) -> None:
         gap = self.report(14)["skill_gap"]
         self.assertFalse(gap["profile"])
@@ -376,7 +382,8 @@ class SkillGapTest(unittest.TestCase):
         self.assertIn("JOBS_SKILLS_PROFILE", "\n".join(report_mod.render_skill_gap({"skill_gap": gap})))
 
     def test_a_bad_profile_fails_closed(self) -> None:
-        for content in ("not json", "[]", json.dumps({"have": [], "some": []})):
+        for content in ("not json", "[]", json.dumps({"have": [], "some": []}), json.dumps({"have": "python"}),
+                        json.dumps({"have": None}), json.dumps({"have": [1]}), json.dumps({"have": [" ", "-|."]})):
             with self.subTest(content=content):
                 self.profile.write_text(content, encoding="utf-8")
                 with self.assertRaisesRegex(report_mod.ReportError, "BadSkillsProfile"):

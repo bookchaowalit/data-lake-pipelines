@@ -82,6 +82,7 @@ def _model_fingerprint() -> str:
         [
             *(DBT_PROJECT_DIR / "models" / "marts" / "jobs").glob("*"),
             DBT_PROJECT_DIR / "models" / "staging" / "stg_job_postings.sql",
+            DBT_PROJECT_DIR / "models" / "staging" / "stg_job_postings_access.sql",
             DBT_PROJECT_DIR / "macros" / "unique_combination.sql",
             DBT_PROJECT_DIR / "tests" / "jobs_marts_quality.sql",
         ]

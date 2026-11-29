@@ -185,7 +185,8 @@ def is_skill(tag: str) -> bool:
 
 
 def _norm(text: str) -> str:
-    return re.sub(r"[\s_.-]+", " ", text.casefold()).strip()
+    """Case, spaces, dots, dashes and underscores never decide a match: "Dev-Ops" = "devops", "Node.js" = "nodejs"."""
+    return re.sub(r"[\s_.-]+", "", text.casefold())
 
 
 def load_profile(path: str) -> dict[str, set[str]] | None:
@@ -195,12 +196,18 @@ def load_profile(path: str) -> dict[str, set[str]] | None:
         return None
     try:
         raw = json.loads(Path(path).read_text(encoding="utf-8"))
-        profile = {
-            level: {_norm(name) for entry in raw.get(level, []) for name in str(entry).split("|") if name.strip()}
-            for level in ("have", "some")
-        }
-    except (OSError, ValueError, AttributeError) as exc:
+    except (OSError, ValueError) as exc:
         raise ReportError("BadSkillsProfile") from exc
+    # An object whose levels, when given, are arrays of strings; anything else is refused, never guessed
+    # ({"have": "python"} would otherwise be read letter by letter).
+    if not isinstance(raw, dict):
+        raise ReportError("BadSkillsProfile")
+    profile: dict[str, set[str]] = {}
+    for level in ("have", "some"):
+        entries = raw.get(level, [])
+        if not isinstance(entries, list) or not all(isinstance(entry, str) for entry in entries):
+            raise ReportError("BadSkillsProfile")
+        profile[level] = {name for entry in entries for part in entry.split("|") if (name := _norm(part))}
     if not profile["have"] and not profile["some"]:
         raise ReportError("BadSkillsProfile")
     return profile
@@ -487,7 +494,7 @@ def render_skill_gap(report: dict[str, Any]) -> list[str]:
         lines.append("ใช้ปรับแผนเรียน 90 วัน: เพิ่มเฉพาะข้อที่ช่วยขายงานหรือ offer ที่ทำอยู่")
     else:
         lines.append("\nยังไม่ได้ตั้งไฟล์โปรไฟล์ทักษะ (JOBS_SKILLS_PROFILE) จึงยังเทียบไม่ได้")
-    lines.append("นับจาก tag ของบอร์ดงาน (สูงสุด 100 tag ต่อสัปดาห์) จึงเป็นตัวชี้ทิศ ไม่ใช่ตัวเลขทั้งตลาด")
+    lines.append("นับจาก tag ของบอร์ดงานที่ระบบดึง จึงเป็นตัวชี้ทิศ ไม่ใช่ตัวเลขทั้งตลาด")
     return split("\n".join(lines))
 
 
