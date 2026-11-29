@@ -2437,7 +2437,7 @@ sources:
       risk: 2
     verdict: ingest-now
     pipeline:
-      workflow: .github/workflows/gov-procurement.yml
+      workflow: deploy/homelab/gov-procurement/gov-procurement.service
       heartbeat: gov-procurement
       datasets: [egp_contracts]
     verdict_reason: tender tracker v0 (knowledge store plans/gov-tender-tracker/SPEC-001); keyword slices of signed contracts via govspending EGP-CONTRACT into Bronze (docs/specs/gov-procurement.md), individuals' ids and names dropped before landing; never scrape gprocurement.go.th

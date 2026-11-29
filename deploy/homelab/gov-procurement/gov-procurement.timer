@@ -1,0 +1,11 @@
+# Daily at 04:20 Asia/Bangkok (21:20 UTC). The API lags about a month, so once a day is enough.
+[Unit]
+Description=Daily e-GP capture into Bronze
+
+[Timer]
+OnCalendar=*-*-* 04:20:00 Asia/Bangkok
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

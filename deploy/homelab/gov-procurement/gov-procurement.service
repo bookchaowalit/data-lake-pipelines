@@ -1,0 +1,13 @@
+# systemd user unit (homelab Fedora, user bookchaowalit). Install: deploy/homelab/gov-procurement/README.md
+[Unit]
+Description=e-GP contracts (govspending API) into Bronze on R2
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/gov-procurement-run.sh
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin
+Nice=10
+NoNewPrivileges=yes
+TimeoutStartSec=45min

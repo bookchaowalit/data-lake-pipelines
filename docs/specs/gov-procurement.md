@@ -33,7 +33,7 @@ the source coverage registry.
   keywords (`DEFAULT_KEYWORDS`: ระบบสารสนเทศ, เว็บไซต์, แอปพลิเคชัน, ซอฟต์แวร์, ฐานข้อมูล,
   ปัญญาประดิษฐ์, คลาวด์, พัฒนาระบบ). A project found by several keywords is one row with a sorted
   `keywords` list. Not a full-year copy (millions of rows).
-- Daily, `workflow_dispatch` (to be scheduled by the jobs queue, `platform-jobs-worker`).
+- Daily from the homelab timer (see Runner).
 
 ## Contract
 
@@ -84,7 +84,7 @@ the source coverage registry.
 
 - `infra/scripts/data_lake/gov_procurement.py [--keywords a,b] [--years 2570,2569]
   [--max-requests 200] [--dry-run] [--require-cloud]`. Key from `DATA_GO_TH_API_KEY` (Infisical
-  `/data-go-th`, repository secret of the same name).
+  `/data-go-th`, written into the homelab env file).
 - One request at a time, 1 s pause, 90 s timeout. Stops at `--max-requests` (default 200, capped at
   900 to stay under the daily limit); see Completeness.
 - Output and errors print counts, manifest keys, an HTTP status or an exception type only: never
@@ -94,17 +94,14 @@ the source coverage registry.
 
 ## Runner
 
-- opend.data.go.th answers HTTP 403 to GitHub-hosted runners (2026-11-29) but works from a Thai IP,
-  so the capture job needs a runner in Thailand: `runs-on: [self-hosted, linux, x64,
-  gov-procurement-th]`, guarded to `workflow_dispatch` on `main`. Owner-approved exception to
-  "public repositories use GitHub-hosted runners".
-- The runner must be **isolated**: its own container and registration volume, ephemeral, with no
-  private-repo runner beside it (a public-repo job runs as root and could read other runners'
-  registrations in a shared container). The shared `ci-runner-local` containers must never carry
-  this label. Until that runner exists, a dispatched run waits in the queue.
-- The heartbeat job stays on a GitHub-hosted runner.
+- opend.data.go.th answers HTTP 403 to GitHub-hosted runners (2026-11-29) but works from a Thai IP.
+  A public repository must not reach a self-hosted Actions runner (a fork PR job could run there and
+  read other runners' registrations), so there is no Actions workflow for this lane.
+- It runs as a systemd **user** timer on the Fedora homelab (owner decision 2026-11-29): daily 04:20
+  Asia/Bangkok, latest `main` from a clean checkout, secrets from a mode-600 env file written from
+  Infisical, heartbeat `gov-procurement` (26 h). Files and install steps:
+  `deploy/homelab/gov-procurement/`.
 
 ## Not in this phase
 
 - Silver/Gold marts and the weekly Telegram digest (product SPEC Phase 2).
-- Scheduling from `platform-jobs-worker` and the heartbeat registration on the uptime Worker.
