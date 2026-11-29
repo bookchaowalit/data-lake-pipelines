@@ -2416,18 +2416,19 @@ sources:
     category: open-data
     popularity_rank: 16
     method: api
-    api_docs_url: https://data.go.th/en
+    api_docs_url: https://govspending.data.go.th/
     mcp_server: none found
-    auth_type: data.go.th developer token (for API); e-GP itself unknown
+    auth_type: data.go.th API key for opend.data.go.th/govspending (401 without it); e-GP Open Data download terms unknown
     rate_limit: unverified
     cost: free
     entities:
     - procurement_announcements
     - awards
-    bulk_or_webhook: CKAN dataset downloads
+    - contracts
+    bulk_or_webhook: e-GP Open Data machine-readable (OCDS) download announced 2026-11-16, URL not confirmed; data.go.th CKAN holds only per-agency PDF/CSV fragments, no national dump
     coverage_pct: 0
     current_status: missing
-    tos_notes: portal conditions PDF unreadable (unverified); award data names vendors and officials
+    tos_notes: gprocurement.go.th robots.txt is Disallow / for every agent (2026-11-29), so no crawling of e-GP pages; Open Data licence unread; award data names vendors and officials (drop person names)
     pii_level: medium
     scores:
       value: 3
@@ -2435,11 +2436,14 @@ sources:
       effort: 3
       risk: 2
     verdict: later
-    verdict_reason: leads for agency work (government tenders), but no confirmed API; never scrape gprocurement.go.th without reading its terms
-    owner_action: register a developer token at https://data.go.th/ and say whether tenders are a lead source
+    verdict_reason: picked 2026-11-29 as the tender tracker (knowledge store plans/gov-tender-tracker/SPEC-001); waits for the govspending API key and the e-GP Open Data download URL and terms; never scrape gprocurement.go.th
+    owner_action: store the key from https://opend.data.go.th/register_api in Infisical /data-go-th as DATA_GO_TH_API_KEY, and send the e-GP Open Data download and terms URLs
     evidence:
+    - https://www.gprocurement.go.th/robots.txt
+    - https://govspending.data.go.th/
+    - https://thestandard.co/mof-launches-egp-open-data/
     - https://data.go.th/en
-    checked_at: '2026-11-12'
+    checked_at: '2026-11-29'
   - id: dbd-datawarehouse
     name: DBD DataWarehouse+ / open data
     batch: 4
