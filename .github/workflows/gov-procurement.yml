@@ -2,8 +2,11 @@
 # Keyword slices of the current fiscal year; individuals' ids and names are dropped before landing.
 # Every run is idempotent: an unchanged answer writes nothing.
 #
-# Public repository: GitHub-hosted runner, and the log is public, so only counts and object keys
-# are printed (never the API key or a row). Failures and missed runs reach Telegram through the
+# Runner: opend.data.go.th answers HTTP 403 to GitHub-hosted IPs (runs 46236678406, 46236771333), so the
+# capture runs on the Fedora homelab runner in Thailand (labels self-hosted + local). Owner exception
+# 2026-11-29 to "public repos use GitHub-hosted runners": this workflow is workflow_dispatch only and is
+# the only one on the self-hosted runner. The log is public, so only counts and object keys are
+# printed (never the API key or a row). Failures and missed runs reach Telegram through the
 # uptime Worker heartbeat `gov-procurement`.
 name: Gov procurement (Bronze)
 
@@ -20,7 +23,7 @@ concurrency:
 
 jobs:
   capture:
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, linux, x64, local]
     timeout-minutes: 30
     outputs:
       exit_code: ${{ steps.capture.outputs.exit_code }}

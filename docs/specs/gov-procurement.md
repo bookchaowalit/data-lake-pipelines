@@ -92,6 +92,15 @@ the source coverage registry.
 - Batches are content-addressed: an unchanged answer writes nothing.
 - First live run: 37 requests, 24,510 projects, about 4.5 minutes (the API takes 2–8 s a page).
 
+## Runner
+
+- opend.data.go.th answers HTTP 403 to GitHub-hosted runners (2026-11-29) but works from a Thai IP,
+  so the capture job runs on the Fedora homelab runner (`runs-on: [self-hosted, linux, x64, local]`,
+  registered from platform-ops-cli `infra/ci-runner/local/runners.txt`). This is an owner-approved
+  exception to "public repositories use GitHub-hosted runners": the workflow is `workflow_dispatch`
+  only, no other workflow in this repository targets the self-hosted runner, and fork pull requests
+  from first-time contributors need approval. The heartbeat job stays on a GitHub-hosted runner.
+
 ## Not in this phase
 
 - Silver/Gold marts and the weekly Telegram digest (product SPEC Phase 2).
