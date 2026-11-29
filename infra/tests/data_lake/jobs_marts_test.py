@@ -268,6 +268,25 @@ class JobsMartsTests(unittest.TestCase):
             )
             self.assertEqual([tuple(row.values()) for row in rows], [("closed", 100), ("open", 130)])
 
+    def test_salary_bands_group_titles_and_keep_groups_of_ten(self):
+        with tempfile.TemporaryDirectory() as root:
+            _ingest(
+                root,
+                [_job(i, title=f"Senior Backend Engineer {i}", location="United States", salary=f"${100 + i}k")
+                 for i in range(1, 11)]
+                + [_job(i, title="Data Engineer", location="Worldwide", salary="$90k") for i in range(11, 20)]
+                + [_job(20, title="Senior Backend Engineer", location="Worldwide")],  # no salary
+            )
+            result = self._run(root)
+            rows = self._rows(
+                root, result, "jobs_salary_bands",
+                "SELECT CAST(as_of_date AS VARCHAR) d, role_family, level, with_salary, open_to_thailand, salary_p50 "
+                "FROM lake_table",
+            )
+            # 9 data engineer salaries stay under the 10-salary floor.
+            self.assertEqual([tuple(row.values()) for row in rows],
+                             [("2026-10-22", "backend", "senior+", 10, 0, 105500.0)])
+
     def test_skills_keep_at_most_50_tags_per_week_even_with_ties(self):
         with tempfile.TemporaryDirectory() as root:
             _ingest(root, [_job(i, tags=f"tag{i:03d}") for i in range(1, 61)])

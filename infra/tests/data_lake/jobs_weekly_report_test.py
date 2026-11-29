@@ -326,6 +326,16 @@ def _shifted(days: int) -> dict[str, tuple[str, list[tuple]]]:
         "posted_week DATE, access_group VARCHAR, tag VARCHAR, postings BIGINT, with_salary BIGINT, salary_p50 DOUBLE",
         [(*row, 0, None) for row in gap_rows],
     )
+    tables[report_mod.SALARY_MART] = (
+        "as_of_date DATE, role_family VARCHAR, level VARCHAR, with_salary BIGINT, open_to_thailand BIGINT, "
+        "salary_p25 DOUBLE, salary_p50 DOUBLE, salary_p75 DOUBLE",
+        [
+            (week + dt.timedelta(days=6), "backend", "senior+", 54, 1, 121000.0, 159000.0, 217000.0),
+            (week + dt.timedelta(days=6), "ai/ml", "senior+", 68, 0, 204000.0, 267000.0, 322000.0),
+            (week + dt.timedelta(days=6), "ai/ml", "mid", 34, 1, 115000.0, 167000.0, 255000.0),
+            (week + dt.timedelta(days=6), "other", "mid", 900, 10, 75000.0, 110000.0, 155000.0),
+        ],
+    )
     access = tables["jobs_remote_access_weekly"]
     for back in range(1, 4):  # open postings in the three earlier weeks of the window
         access[1].append((week - dt.timedelta(days=7 * back), "worldwide", 100, 0, None, None, None))
@@ -379,6 +389,22 @@ class SkillGapTest(unittest.TestCase):
         self.assertEqual(report_mod.render_skill_gap({"skill_gap": None}), [])
         empty = {"weeks": 4, "from": "2026-11-16", "open_postings": 0, "skills": []}
         self.assertIn("ไม่พบ tag ทักษะที่เข้าเกณฑ์", "\n".join(report_mod.render_skill_gap({"skill_gap": empty})))
+
+    def test_monthly_salary_bands_are_a_labelled_us_reference(self) -> None:
+        report = self.report(14)
+        bands = report["salary_bands"]
+        self.assertEqual((bands["as_of"], bands["with_salary"], bands["open_to_thailand"]), ("2026-12-13", 1056, 12))
+        self.assertEqual([(b["role_family"], b["level"]) for b in bands["bands"]],
+                         [("ai/ml", "senior+"), ("ai/ml", "mid"), ("backend", "senior+")])  # "other" left out
+        text = "\n".join(report_mod.render_salary_bands(report))
+        self.assertIn("ai/ml senior+: $204k–$322k มัธยฐาน $267k (68)", text)
+        self.assertIn("สมัครจากไทยได้แค่ 12", text)
+        self.assertIn("ไม่ใช่ราคางานในไทย", text)
+        self.assertIsNone(self.report(7)["salary_bands"])
+        with tempfile.TemporaryDirectory() as root:
+            marts, meta = report_mod.load_gold(publish(root, _shifted(14), drop=report_mod.SALARY_MART))
+        self.assertIsNone(report_mod.build(marts, meta, now=NOW + dt.timedelta(days=14))["salary_bands"])
+        self.assertEqual(report_mod.render_salary_bands({"salary_bands": None}), [])
 
     def test_separators_and_case_never_decide_a_match(self) -> None:
         self.profile.write_text(json.dumps({"have": ["Dev-Ops", "NODE JS"]}), encoding="utf-8")

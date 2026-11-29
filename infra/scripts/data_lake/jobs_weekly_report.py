@@ -91,6 +91,12 @@ THAI_MONTHS = (
 # 1-7), the tags most asked for in postings open to Thailand over the last GAP_WEEKS weeks, each marked against the
 # owner's skills profile (a private JSON file named by --skills-profile / JOBS_SKILLS_PROFILE, never in the repo).
 GAP_MART = "jobs_skills_by_access"
+# Monthly US-reference salary bands (docs/specs/jobs-salary-bands.md), sent with the skill-gap block.
+SALARY_MART = "jobs_salary_bands"
+BAND_FAMILIES = ("ai/ml", "devops/platform", "backend", "full stack", "frontend", "data engineer", "data science",
+                 "security", "software engineer")
+BAND_LEVELS = ("senior+", "mid", "junior")
+OPTIONAL_MARTS = (GAP_MART, SALARY_MART)
 GAP_WEEKS = 4
 GAP_TOP = 15
 GAP_LISTED = 8
@@ -126,7 +132,7 @@ def load_gold(
     manifest = json.loads(store.get_bytes(pointer["manifest_key"]))
     marts = {mart["dataset"]: mart for mart in manifest.get("marts", [])}
     # The skill-gap mart is optional: a Gold from before it existed still makes the weekly report.
-    if manifest.get("layer") != "gold" or not set(JOBS_MARTS) - {GAP_MART} <= set(marts):
+    if manifest.get("layer") != "gold" or not set(JOBS_MARTS) - set(OPTIONAL_MARTS) <= set(marts):
         raise ReportError("GoldLacksMarts")
     rows: dict[str, list[dict[str, Any]]] = {}
     with tempfile.TemporaryDirectory(prefix="jobs-weekly-report-") as temp:
@@ -239,6 +245,28 @@ def skill_gap(marts: dict[str, list[dict[str, Any]]], week: dt.date) -> dict[str
         "from": min(weeks).isoformat(),
         "open_postings": open_postings,
         "skills": [{"tag": tag, "postings": n} for tag, n in top],
+    }
+
+
+def salary_bands(marts: dict[str, list[dict[str, Any]]]) -> dict[str, Any] | None:
+    """The bands of the named role families, in BAND_FAMILIES then BAND_LEVELS order ("other" is left out)."""
+    if SALARY_MART not in marts or not marts[SALARY_MART]:
+        return None
+    rows = [r for r in marts[SALARY_MART] if r.get("role_family") in BAND_FAMILIES and r.get("level") in BAND_LEVELS]
+    rows.sort(key=lambda r: (BAND_FAMILIES.index(r["role_family"]), BAND_LEVELS.index(r["level"])))
+    every = marts[SALARY_MART]
+    as_of = _day(every[0].get("as_of_date"))
+    return {
+        "as_of": as_of.isoformat() if as_of else None,
+        "with_salary": sum(_int(r.get("with_salary")) for r in every),
+        "open_to_thailand": sum(_int(r.get("open_to_thailand")) for r in every),
+        "bands": [
+            {
+                "role_family": r["role_family"], "level": r["level"], "with_salary": _int(r.get("with_salary")),
+                "p25": float(r["salary_p25"]), "p50": float(r["salary_p50"]), "p75": float(r["salary_p75"]),
+            }
+            for r in rows
+        ],
     }
 
 
@@ -378,6 +406,7 @@ def build(
         ],
         # Once a month: the first report whose week starts on day 1-7.
         "skill_gap": skill_gap(marts, week) if week.day <= 7 else None,
+        "salary_bands": salary_bands(marts) if week.day <= 7 else None,
     }
 
 
@@ -499,6 +528,30 @@ def render_skill_gap(report: dict[str, Any], profile: dict[str, set[str]] | None
     else:
         lines.append("\nยังไม่ได้ตั้งไฟล์โปรไฟล์ทักษะ (JOBS_SKILLS_PROFILE) จึงยังเทียบไม่ได้")
     lines.append("นับจาก tag ของบอร์ดงานที่ระบบดึง จึงเป็นตัวชี้ทิศ ไม่ใช่ตัวเลขทั้งตลาด")
+    return split("\n".join(lines))
+
+
+def render_salary_bands(report: dict[str, Any]) -> list[str]:
+    """The monthly US-reference salary message; empty when this report has none."""
+    bands = report.get("salary_bands")
+    if not bands:
+        return []
+    lines = [
+        "💵 <b>เงินเดือนอ้างอิงตลาดสหรัฐฯ (USD ต่อปี, กลาง 50%)</b>",
+        f"ประกาศที่ระบุเงินเดือน 8 สัปดาห์ถึง {_e(thai_date(bands['as_of']))}: {bands['with_salary']:,} ตำแหน่ง "
+        f"สมัครจากไทยได้แค่ {bands['open_to_thailand']:,}" if bands.get("as_of") else
+        f"ประกาศที่ระบุเงินเดือน 8 สัปดาห์: {bands['with_salary']:,} ตำแหน่ง",
+        "",
+    ]
+    lines += [
+        f"• {_e(b['role_family'])} {_e(b['level'])}: {usd_k(b['p25'])}–{usd_k(b['p75'])} มัธยฐาน {usd_k(b['p50'])}"
+        f" ({b['with_salary']:,})"
+        for b in bands["bands"]
+    ] or ["ยังไม่มีกลุ่มที่มีเงินเดือนครบ 10 ตำแหน่ง"]
+    lines.append(
+        "\nเกือบทั้งหมดเป็นงานที่รับเฉพาะคนในประเทศอื่น ส่วนใหญ่สหรัฐฯ ใช้เป็นจุดอ้างอิงตั้งเรต contract ที่จ่ายเป็น USD "
+        "ไม่ใช่ราคางานในไทย · ตำแหน่งจัดกลุ่มจากชื่อตำแหน่ง"
+    )
     return split("\n".join(lines))
 
 
@@ -714,7 +767,7 @@ def _run_locked(
     # A draft already saved (inside report.json) is the one sent again, word for word.
     post = str(stored["post"]) if stored is not None and stored.get("post") else render_post(report)
     # The profile is read at every send (a resend of a saved report too); its marks are never saved.
-    gap = render_skill_gap(report, load_profile(args.skills_profile))
+    gap = render_skill_gap(report, load_profile(args.skills_profile)) + render_salary_bands(report)
     summary = render_summary(report)
     if args.dry_run:
         print("\n\n---\n\n".join([*summary, post, *gap]))
