@@ -165,6 +165,45 @@ class PrivacyTests(unittest.TestCase):
         self.assertNotIn(PERSON_NAME, blob)
         self.assertIn(COMPANY_TIN, blob)
 
+    def test_person_names_in_project_name_are_redacted(self):
+        cases = {
+            "จ้างเหมาบริการบุคคลภายนอก (นางสาวสมหญิง ใจดี) ปฏิบัติงานพัฒนาระบบ": "(<ชื่อบุคคล>)",
+            "จ้างเหมาบริการ นาย สมชาย ใจดี ดูแลเว็บไซต์": "<ชื่อบุคคล>",
+            "จ้างที่ปรึกษา ดร.สมศักดิ์ รักไทย พัฒนาฐานข้อมูล": "<ชื่อบุคคล>",
+            "จ้างเหมา น.ส.มาลี ดีงาม บันทึกข้อมูล": "<ชื่อบุคคล>",
+            "Hire Mr. John Smith for the website": "<ชื่อบุคคล>",
+            "จ้างเหมาบริการนางสาวสมหญิง ใจดี ปฏิบัติงาน": "บริการ<ชื่อบุคคล>",
+            "จ้างพัฒนาระบบ โดยนายสมชาย ใจดี": "โดย<ชื่อบุคคล>",
+            "จ้างเหมานายสมศักดิ์ รักไทย ดูแลระบบ": "จ้างเหมา<ชื่อบุคคล>",
+            "จ้างเหมาบุคคล เดือนมีนาคม 2569 รายนางวัลย์ ใจดี": "ราย<ชื่อบุคคล>",
+            "จ้างที่ปรึกษา ร.ต.อ.มาลี ดีงาม": "<ชื่อบุคคล>",
+            "จ้างที่ปรึกษา พล.ต.ท. สมชาย ใจดี": "<ชื่อบุคคล>",
+        }
+        for text, marker in cases.items():
+            out = gp.redact_person_names(text)
+            self.assertIn(marker, out, text)
+            for name in ("สมหญิง", "สมชาย", "สมศักดิ์", "มาลี", "วัลย์", "John", "ใจดี", "รักไทย", "ดีงาม", "Smith"):
+                self.assertNotIn(name, out, text)
+
+    def test_redaction_keeps_ordinary_words(self):
+        for text in (
+            "จ้างพัฒนาระบบประกันคุณภาพการศึกษา ประจำปีงบประมาณ พ.ศ. 2569",
+            "ซื้อระบบสารสนเทศ สำนักงานนายกรัฐมนตรี",
+            "จ้างปรับปรุงเว็บไซต์ อำเภอนางรอง",
+            "จ้างพัฒนาระบบงานทะเบียน (นายทะเบียน) เทศบาล",
+            "จ้างเหมาบริการพยาบาล (นางพยาบาล) โรงพยาบาลนาง",
+            "ซื้อโปรแกรมนายอำเภอออนไลน์",
+            "จ้างที่ปรึกษาการพัฒนางานสารสนเทศ ระหว่างเดือนมิถุนายน 2569",
+            "จ้างพัฒนายุทธศาสตร์ด้านข้อมูล",
+            "จ้างพัฒนาระบบ ปีงบประมาณ พ.ศ. 2569 (ส.ค. - ก.ย.)",
+        ):
+            self.assertEqual(gp.redact_person_names(text), text, text)
+
+    def test_trim_project_redacts_project_name(self):
+        item = project("p")
+        item["project_name"] = "จ้างเหมาบริการ นางสาวสมหญิง ใจดี ปฏิบัติงาน"
+        self.assertNotIn("สมหญิง", gp.trim_project(item)["project_name"])
+
     def test_trim_shape(self):
         row = gp.trim_project(project("p9"))
         self.assertEqual(row["id"], "p9")

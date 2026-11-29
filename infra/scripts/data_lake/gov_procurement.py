@@ -125,6 +125,31 @@ def _number(value: Any) -> float | None:
     )
 
 
+PERSON_PLACEHOLDER = "<ชื่อบุคคล>"
+_THAI = "\u0e01-\u0e59"
+# Words that start like a title but are roles, places or ordinary nouns (นายก, นายทะเบียน, นางรอง, ...).
+_NOT_A_NAME = (
+    "ก|อำเภอ|ทะเบียน|ช่าง|สิบ|ร้อย|ท้าย|ประกัน|จ้าง|หน้า|ทุน|ตรวจ|กอง|แบบ|ด่าน|"
+    "พยาบาล|ฟ้า|งาม|รอง|เลิ้ง|แล|พญา|ห้าง|กวัก|ไม้"
+)
+PERSON_NAME_RE = re.compile(
+    # นางสาว / น.ส. are never part of another word, so they match even when glued to the word before.
+    rf"(?:นางสาว|น\.ส\."
+    # นาย / นาง hide inside words (พัฒนางาน, มิถุนายน): only after a word boundary or a hiring word.
+    rf"|(?:(?<=บริการ)|(?<=จ้างเหมา)|(?<=รับจ้าง)|(?<=โดย)|(?<=ราย)|(?<![{_THAI}A-Za-z.]))(?:นาง|นาย)(?!{_NOT_A_NAME})"
+    rf"|(?<![{_THAI}A-Za-z.])(?:ด\.ช\.|ด\.ญ\.|(?:พล\.|[พรจส]\.)[ตทอ]\.(?:[ตทอ]\.)?|(?:ผศ\.|รศ\.|ศ\.)?ดร\.|ผศ\.|รศ\.|ศ\.|คุณ(?=\s)))"
+    rf"\s*[{_THAI}]+(?:\s+[{_THAI}]+)?"
+    rf"|(?<![A-Za-z])(?:Mrs|Mr|Ms|Miss|Dr)\.?\s+[A-Z][A-Za-z'-]+(?:\s+[A-Z][A-Za-z'-]+)?"
+)
+
+
+def redact_person_names(text: Any) -> Any:
+    """Replace a personal title and the name after it with a placeholder (privacy over precision)."""
+    if not isinstance(text, str):
+        return text
+    return PERSON_NAME_RE.sub(PERSON_PLACEHOLDER, text)
+
+
 def trim_contract(contract: dict[str, Any]) -> dict[str, Any]:
     tin = contract.get("winner_tin")
     name = contract.get("winner_name")
@@ -153,7 +178,7 @@ def trim_project(item: dict[str, Any]) -> dict[str, Any]:
     contracts: list[Any] = raw_contracts if isinstance(raw_contracts, list) else []
     return {
         "id": str(item.get("project_id") or ""),
-        "project_name": item.get("project_name"),
+        "project_name": redact_person_names(item.get("project_name")),
         "project_type_name": item.get("project_type_name"),
         "dept_name": item.get("dept_name"),
         "dept_sub_name": item.get("dept_sub_name"),
