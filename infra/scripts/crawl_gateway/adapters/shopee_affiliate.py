@@ -155,13 +155,15 @@ class ShopeeAffiliateClient:
         offer = (payload.get("data") or {}).get("productOfferV2") if isinstance(payload.get("data"), dict) else None
         if not isinstance(offer, dict) or not isinstance(offer.get("nodes"), list):
             return "api_bad_shape", None
+        nodes = offer["nodes"]
+        if not all(isinstance(n, dict) and str(n.get("itemId", "")).strip().isdigit() for n in nodes):
+            return "api_bad_shape", None
+        page_info = offer.get("pageInfo")
+        if not isinstance(page_info, dict) or not isinstance(page_info.get("hasNextPage"), bool):
+            return "api_bad_shape", None
         captured_at = datetime.fromtimestamp(fetched_at, tz=timezone.utc).isoformat()
-        records = [
-            self.gateway.minimise(LANE, to_record(node, captured_at))
-            for node in offer["nodes"]
-            if isinstance(node, dict)
-        ]
-        has_next = bool((offer.get("pageInfo") or {}).get("hasNextPage"))
+        records = [self.gateway.minimise(LANE, to_record(node, captured_at)) for node in nodes]
+        has_next = page_info["hasNextPage"]
         return "ok", {"records": records, "has_next": has_next}
 
     def _page(self, variables: dict[str, Any]) -> tuple[list[dict[str, Any]], bool]:

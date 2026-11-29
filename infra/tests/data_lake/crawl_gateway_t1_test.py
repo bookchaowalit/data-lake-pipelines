@@ -394,6 +394,67 @@ class T1Tests(unittest.TestCase):
             for secret in ("SECRET-XYZ", "APPID-123", "Signature="):
                 self.assertNotIn(secret, text)
 
+    # ---- Codex review round 2 (T1) -----------------------------------------------------------
+
+    def test_packet_revoked_during_throttle_wait_stops_call(self) -> None:
+        gw = self.gateway()
+        client = sa.ShopeeAffiliateClient(gw, CREDS)
+        self.respond(self.ok([_node(1)]))
+        client.search("a")
+
+        def sleeping(seconds: float) -> None:
+            self.clock.sleep(seconds)
+            self.write_packet(_packet(status="revoked"))
+
+        gw.sleep = sleeping
+        with self.assertRaises(PacketInvalid):
+            client.search("b")
+        self.assertEqual(len(self.requests), 1)
+
+    def test_new_packet_version_does_not_reuse_cache(self) -> None:
+        self.respond(self.ok([_node(1)]), self.ok([_node(1)]))
+        self.client().search("watch")
+        packet = _packet(version=3)
+        packet["fields_allowed"] = [f for f in packet["fields_allowed"] if f != "sold_count"]
+        self.write_packet(packet)
+        records = self.client().search("watch")
+        self.assertEqual(len(self.requests), 2)
+        self.assertNotIn("sold_count", records[0])
+
+    def test_html_challenge_with_200_suspends(self) -> None:
+        self.respond(lambda r: httpx.Response(200, text="<div class='g-recaptcha'></div>", request=r))
+        with self.assertRaises(LaneSuspended) as ctx:
+            self.client().search("watch")
+        self.assertEqual(ctx.exception.reason, "challenge_page")
+
+    def test_malformed_nodes_or_page_info_are_refused(self) -> None:
+        cases = {
+            "empty_node": {"data": {"productOfferV2": {"nodes": [{}], "pageInfo": {"hasNextPage": False}}}},
+            "page_info_str": {"data": {"productOfferV2": {"nodes": [_node(1)], "pageInfo": "x"}}},
+            "no_page_info": {"data": {"productOfferV2": {"nodes": [_node(1)]}}},
+        }
+        for name, body in cases.items():
+            with self.subTest(case=name):
+                self.respond(lambda r, b=body: httpx.Response(200, json=b, request=r))
+                with self.assertRaises(AccessRefused) as ctx:
+                    sa.ShopeeAffiliateClient(self.gateway(), CREDS).search(f"k-{name}")
+                self.assertEqual(ctx.exception.reason, "api_bad_shape")
+
+    def test_interval_counts_from_when_the_request_leaves(self) -> None:
+        gw = self.gateway()
+        client = sa.ShopeeAffiliateClient(gw, CREDS)
+        original = client._sign
+
+        def slow_sign(payload: bytes) -> dict[str, str]:
+            self.clock.now += 5  # e.g. a slow quota lock before the request leaves
+            return original(payload)
+
+        client._sign = slow_sign  # type: ignore[method-assign]
+        self.respond(self.ok([_node(1)], True), self.ok([_node(2)], False))
+        client.search("watch")
+        self.assertEqual(self.clock.sleeps, [2.0])  # measured from the send, not from before signing
+
+
 
 class RunnerTests(unittest.TestCase):
     def test_runner_refuses_cleanly_without_credentials_or_approval(self) -> None:

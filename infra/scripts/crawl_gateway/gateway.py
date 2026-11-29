@@ -210,6 +210,8 @@ class Gateway:
             raise PacketInvalid("packet_no_quota")
         key = hashlib.sha256(
             lane.encode() + b"\nPOST\n" + host.encode() + b"\n" + _cache_target(target) + b"\n" + body
+            # A new packet version or field rule never reuses data minimised under the old one.
+            + f"\nv{packet.version}|{sorted(packet.fields_allowed)}|{sorted(packet.personal_fields_kept)}".encode()
         ).hexdigest()
         cached = self.state.cache_get(key, now=self.clock(), ttl_seconds=packet.cache_ttl_hours * 3600)
         if cached is not None:
@@ -219,8 +221,14 @@ class Gateway:
         headers = {"User-Agent": policy.USER_AGENT, "Content-Type": "application/json", "Accept": "application/json"}
 
         def reserve_and_sign() -> dict[str, str]:
-            # Runs after the throttle wait: the quota day and the signed timestamp are both "now".
-            if not self.state.consume_quota(lane, self.today().isoformat(), packet.daily_call_quota):
+            # Runs after the throttle wait: packet, coverage and live state are checked again,
+            # and the quota day and the signed timestamp are both "now".
+            current, _ = self._precheck(lane, url, "T1")
+            if current.daily_call_quota < 1:
+                raise PacketInvalid("packet_no_quota")
+            if not self.state.consume_quota(
+                lane, lambda: self.today().isoformat(), current.daily_call_quota
+            ):
                 raise AccessRefused("daily_quota_reached")
             value = sign(body).get("Authorization")
             return {"Authorization": value} if value else {}
@@ -239,6 +247,8 @@ class Gateway:
                     raise AccessRefused(f"http_{response.status_code}")
                 payload = _json(response.text)
                 if payload is None:
+                    # Not JSON: an HTML challenge page from the API or its CDN stops the lane.
+                    self._stop_if_blocked(lane, host, response, scan_body=True)
                     raise AccessRefused("api_bad_json")
                 verdict, data = validate(payload, fetched_at)
             if verdict == "ok":
@@ -436,10 +446,11 @@ class Gateway:
                 self.sleep(wait)
                 self._check_live_state(lane, host)  # a takedown during the wait wins
         address = self._public_address(host)
-        self._run_requests[lane] = count + 1
-        self._last_request[host] = self.clock()
         # late_headers run after the wait, so a signed timestamp is fresh when the request leaves.
         signed = late_headers() if late_headers else {}
+        # Count and time the request as close to sending as possible (after quota and signing).
+        self._run_requests[lane] = count + 1
+        self._last_request[host] = self.clock()
         # One client (one connection pool) per host name: pools key on the pinned IP, so two
         # names on one IP would otherwise share a TLS connection verified for the other name.
         client = self._client_for(host)

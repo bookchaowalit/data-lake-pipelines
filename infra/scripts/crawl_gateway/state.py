@@ -13,7 +13,7 @@ import os
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 
 def _now_iso() -> str:
@@ -106,8 +106,9 @@ class StateStore:
         self.audit("host.denylisted", host=host, actor=actor, note=note)
 
     # Daily call quota for T1 lanes (R9). Reserved before the call; a refused call still counts.
-    def consume_quota(self, lane: str, day: str, limit: int) -> bool:
+    def consume_quota(self, lane: str, day_fn: Callable[[], str], limit: int) -> bool:
         with self._locked():
+            day = day_fn()  # decided inside the lock, so two processes agree on the day
             data = self._read("quota.json")
             used = data.get(lane, {})
             if not isinstance(used, dict) or day not in used:
