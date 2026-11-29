@@ -208,6 +208,8 @@ class JobsMartsTests(unittest.TestCase):
                     _job(15, location="Worldwide, US residents only"),  # restricted
                     _job(16, location="Thailand only"),  # thailand
                     _job(17, location="Remote only"),  # unknown
+                    _job(18, location="Bangkok time zone (US residents only)"),  # restricted
+                    _job(19, location="Germany", salary="$100K – $150K per year"),  # restricted, 125k
                 ],
             )
             result = self._run(root)
@@ -220,7 +222,7 @@ class JobsMartsTests(unittest.TestCase):
                 [tuple(row.values()) for row in rows],
                 [
                     ("2026-10-19", "apac", 2, 2, 137500.0),
-                    ("2026-10-19", "restricted", 8, 3, 100000.0),  # 130k, 100k, 100k (per year)
+                    ("2026-10-19", "restricted", 10, 4, 112500.0),  # 100k, 100k (per year), 125k (K, en dash), 130k
                     ("2026-10-19", "thailand", 3, 1, 102500.0),
                     ("2026-10-19", "unknown", 3, 0, None),
                     ("2026-10-19", "worldwide", 1, 0, None),

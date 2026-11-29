@@ -25,7 +25,8 @@ with base as (
             list_transform(regexp_split_to_array(lower(coalesce(location, '')), '[,;/|]'), lambda x: trim(x)),
             lambda x: x <> ''
         ) as places,
-        trim(coalesce(salary_text, '')) as salary_text
+        -- one spelling for the parser: lower case ("$100K" = "$100k"), en/em dashes as "-"
+        replace(replace(lower(trim(coalesce(salary_text, ''))), '–', '-'), '—', '-') as salary_text
     from {{ ref('stg_job_postings') }}
     where posted_date is not null
 ),
@@ -39,10 +40,11 @@ classified as (
             -- opens a posting to Thailand: such a posting is restricted.
             when len(list_filter(places, lambda x:
                 regexp_matches(x, '\b(exclud\w*|except|outside|not|no|without)\b')
-                -- "US residents only", "EU citizens", "based in Canada": limited to somewhere, unless the item
-                -- is Thailand itself or the whole Asian region ("Thailand only", "Asia only").
+                -- "US residents only", "EU citizens", "based in Canada": limited to somewhere, unless the whole
+                -- item is Thailand or the whole Asian region ("Thailand only", "Asia only"); a mention of Bangkok
+                -- does not lift a limit elsewhere ("Bangkok time zone (US residents only)").
                 or (regexp_matches(x, '\b(only|residents?|citizens?|based)\b')
-                    and not regexp_matches(x, 'thailand|bangkok|ไทย')
+                    and not regexp_matches(x, '^(thailand|bangkok|ไทย)( only)?$')
                     and x not in ('remote only', 'fully remote only')
                     and not regexp_matches(x, '^(apac|asia|asia[ -]pacific|asean|south[ -]?east asia)( only)?$'))
             )) > 0

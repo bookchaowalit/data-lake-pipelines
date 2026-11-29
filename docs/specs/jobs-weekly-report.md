@@ -29,14 +29,16 @@ the public page itself is Phase 2 below and waits for owner decisions.
 Access classes from the free-text location, split into items at commas, semicolons, slashes and "|"
 (case-insensitive, first match wins): `restricted` when an item excludes (excluding, except, outside,
 not, no, without: "APAC (no Thailand)") or limits to a place other than Thailand or the whole Asian region
-("US residents only", "EU citizens", "based in Canada"), `thailand` (an item names Thailand or Bangkok), `apac` (an item is
+("US residents only", "EU citizens", "based in Canada"; naming Bangkok does not lift it: "Bangkok time zone
+(US residents only)" is restricted), `thailand` (an item names Thailand or Bangkok), `apac` (an item is
 the whole region: APAC, Asia, Asia-Pacific, ASEAN, Southeast Asia, optionally "only"; "East Asia" or a note in
 brackets such as "Asia (Japan)" is not), `worldwide` (an item is anywhere / worldwide / global as a whole;
 "Anywhere in the US" or "Worldwide (US only)" is not), `unknown`
 (empty or only a bare "Remote", which boards also use for US-only roles), `restricted` (anything else).
 "May apply from Thailand" = thailand + apac + worldwide. Salary: only `$` text read as an annual amount
 between 20,000 and 600,000 USD (a range like `$92k - $113k` or `$90,000 - $110,000` → midpoint; `$175,000.0`;
-an optional "/yr", "per year", "a year" or "annually");
+an optional "/yr", "per year", "a year" or "annually"; "K" and "k", and "-", "–" or "—" between the two
+amounts, are read the same);
 monthly and hourly figures and other currencies are ignored. Quartiles are shown only for a class with at
 least 10 salaries. Skills drop job-family words (engineer, developer, remote, …) and non-tech roles (sales,
 marketing, business, account, customer, recruiter, hr, finance, legal, …); "rising" needs at least 10
@@ -47,15 +49,17 @@ absent last week is never called rising).
 
 1. The mart classifies the fixture locations and salaries as in §Design (`jobs_marts_test.py`).
 2. The report covers the Monday-to-Sunday week before the current Bangkok week; Sunday night still reports
-   the week before it.
+   the week before it. Postings fall into weeks by `posted_date`, the posting date as the board gives it
+   (mostly a date without a time, so there is no time to move to Bangkok), the same key every jobs mart and
+   the BI site use; the timer runs Monday 08:45 Bangkok (01:45 UTC), after that week is over in UTC too.
 3. Gold without the access mart, a part whose sha256 differs from the manifest, or no Gold → error, nothing
    sent, the week not marked.
 4. A week with no postings → `NoPostingsInWeek`; a Gold whose newest capture (`jobs_board_health.as_of_date`)
    is before the week's Sunday → `GoldNotCoveringWeek` (an outage never sends a short or empty week). Only a
    `.json` pointer with `pointer_version` "1" and `layer` gold is read. "Covering" means a capture ran after the
    week closed: the newest `jobs_board_health.last_seen_at` is at or after Monday 00:00 Asia/Bangkok. A board
-   that had postings in the week but was not read after that moment is named in the summary and the post as
-   possibly incomplete (`lagging_boards`); some boards (PeoplePerHour) lag often, so this does not stop the
+   that had postings in the week or the week before but was not read after that moment is named in the summary
+   and the post as possibly incomplete (`lagging_boards`); some boards (PeoplePerHour) lag often, so this does not stop the
    report.
 5. The summary escapes HTML, every part stays under 3,900 characters, and both messages state that the data
    is a sample and that nothing is posted; the post has no gendered first-person pronoun and makes no claim

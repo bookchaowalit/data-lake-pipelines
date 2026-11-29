@@ -211,10 +211,11 @@ def build(
     # would publish a short week as complete, and the saved report is never replaced.
     closed = dt.datetime.combine(end, dt.time(0, 0), tzinfo=BANGKOK)
     seen = {str(r.get("board")): t for r in marts["jobs_board_health"] if (t := _instant(r.get("last_seen_at")))}
-    # A board that had postings in the week but has not been read since the week closed may still be missing
-    # some of them: the report names it (summary and post) instead of presenting its count as complete.
+    # A board that had postings this week or last week but has not been read since the week closed may be
+    # missing postings: the report names it (summary and post) instead of presenting its count as complete.
     lagging = sorted(
-        board for board in {str(r.get("board")) for r in this_rows if _int(r.get("postings"))}
+        # boards with postings this week or last week: one that went silent all week is named too
+        board for board in {str(r.get("board")) for r in [*this_rows, *prev_rows] if _int(r.get("postings"))}
         if board not in seen or seen[board] < closed
     )
     if not seen or max(seen.values()) < closed:

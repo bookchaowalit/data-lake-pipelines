@@ -240,6 +240,16 @@ class BuildTest(unittest.TestCase):
         self.assertIn("ยอดอาจยังไม่ครบ: ยังไม่ได้อ่าน Jobicy", "\n".join(report_mod.render_summary(report)))
         self.assertIn("ยอดของ Jobicy อาจยังไม่ครบ", report_mod.render_post(report))
         self.assertEqual(self.build()["lagging_boards"], [])
+        # A board that posted last week and fell silent this week is named too.
+        tables = _tables()
+        columns, rows = tables["jobs_postings_daily"]
+        tables["jobs_postings_daily"] = (columns, [*rows, (PREV, "RemoteOK", 40, 5, 0)])
+        tables["jobs_board_health"] = (tables["jobs_board_health"][0], [
+            *tables["jobs_board_health"][1], ("RemoteOK", 40, dt.datetime(2026, 11, 20, 6, 0)),
+        ])
+        with tempfile.TemporaryDirectory() as root:
+            marts, meta = report_mod.load_gold(publish(root, tables))
+            self.assertEqual(report_mod.build(marts, meta, now=NOW)["lagging_boards"], ["RemoteOK"])
 
     def test_a_line_longer_than_a_message_is_split_without_losing_text(self) -> None:
         line = " ".join(f"tag{i}&amp;x" for i in range(900))
