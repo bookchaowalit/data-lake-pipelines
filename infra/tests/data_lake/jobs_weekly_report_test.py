@@ -328,12 +328,14 @@ def _shifted(days: int) -> dict[str, tuple[str, list[tuple]]]:
     )
     tables[report_mod.SALARY_MART] = (
         "as_of_date DATE, role_family VARCHAR, level VARCHAR, with_salary BIGINT, open_to_thailand BIGINT, "
-        "salary_p25 DOUBLE, salary_p50 DOUBLE, salary_p75 DOUBLE",
+        "us_based BIGINT, salary_p25 DOUBLE, salary_p50 DOUBLE, salary_p75 DOUBLE",
         [
-            (week + dt.timedelta(days=6), "backend", "senior+", 54, 1, 121000.0, 159000.0, 217000.0),
-            (week + dt.timedelta(days=6), "ai/ml", "senior+", 68, 0, 204000.0, 267000.0, 322000.0),
-            (week + dt.timedelta(days=6), "ai/ml", "mid", 34, 1, 115000.0, 167000.0, 255000.0),
-            (week + dt.timedelta(days=6), "other", "mid", 900, 10, 75000.0, 110000.0, 155000.0),
+            (week + dt.timedelta(days=6), "backend", "senior+", 54, 1, 50, 121000.0, 159000.0, 217000.0),
+            (week + dt.timedelta(days=6), "ai/ml", "senior+", 68, 0, 60, 204000.0, 267000.0, 322000.0),
+            (week + dt.timedelta(days=6), "ai/ml", "mid", 34, 1, 30, 115000.0, 167000.0, 255000.0),
+            (week + dt.timedelta(days=6), "other", "mid", 900, 10, 800, 75000.0, 110000.0, 155000.0),
+            # under the 10-salary floor: counted in the totals, never shown as a band
+            (week + dt.timedelta(days=6), "data science", "mid", 9, 9, 0, 90000.0, 95000.0, 99000.0),
         ],
     )
     access = tables["jobs_remote_access_weekly"]
@@ -393,13 +395,21 @@ class SkillGapTest(unittest.TestCase):
     def test_monthly_salary_bands_are_a_labelled_us_reference(self) -> None:
         report = self.report(14)
         bands = report["salary_bands"]
-        self.assertEqual((bands["as_of"], bands["with_salary"], bands["open_to_thailand"]), ("2026-12-13", 1056, 12))
+        self.assertEqual((bands["as_of"], bands["with_salary"], bands["open_to_thailand"], bands["us_based"]),
+                         ("2026-12-13", 1065, 21, 940))
         self.assertEqual([(b["role_family"], b["level"]) for b in bands["bands"]],
                          [("ai/ml", "senior+"), ("ai/ml", "mid"), ("backend", "senior+")])  # "other" left out
         text = "\n".join(report_mod.render_salary_bands(report))
         self.assertIn("ai/ml senior+: $204k–$322k มัธยฐาน $267k (68)", text)
-        self.assertIn("สมัครจากไทยได้แค่ 12", text)
+        self.assertIn("สมัครจากไทยได้แค่ 21", text)
         self.assertIn("ไม่ใช่ราคางานในไทย", text)
+        self.assertIn("เงินเดือนอ้างอิงตลาดสหรัฐฯ", text)
+        self.assertNotIn("data science", text)
+        # Mostly outside the US: the bands are not called US.
+        other = {**bands, "us_based": 100}
+        text = "\n".join(report_mod.render_salary_bands({"salary_bands": other}))
+        self.assertIn("เงินเดือนอ้างอิงงาน remote ที่ประกาศเป็น USD", text)
+        self.assertNotIn("ตลาดสหรัฐฯ", text)
         self.assertIsNone(self.report(7)["salary_bands"])
         with tempfile.TemporaryDirectory() as root:
             marts, meta = report_mod.load_gold(publish(root, _shifted(14), drop=report_mod.SALARY_MART))

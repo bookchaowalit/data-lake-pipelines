@@ -83,8 +83,8 @@ models:
   - name: jobs_salary_bands
     description: >-
       Advertised annual USD salary quartiles per role family (from the title) and level over the 56 dates ending
-      on the newest capture date; groups with 10+ salaries only. A US-market reference: almost every salaried
-      posting is limited to another country. Feeds the monthly block of the weekly Thai jobs report.
+      on the newest capture date, every group (the report shows bands from 10 salaries), with how many were open
+      to Thailand and how many name the US. Feeds the monthly block of the weekly Thai jobs report.
     tests:
       - unique_combination_of_columns:
           arguments:

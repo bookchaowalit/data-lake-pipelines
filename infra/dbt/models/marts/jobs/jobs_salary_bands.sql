@@ -8,13 +8,15 @@
 --   data science   data scientist, data analyst
 --   devops/platform devops, sre, site reliability, platform engineer, infrastructure
 --   security       security
---   frontend       frontend / front end / front-end, react
---   backend        backend / back end / back-end
 --   full stack     full stack / full-stack / fullstack
+--   backend        backend / back end / back-end
+--   frontend       frontend / front end / front-end, then (only when no role above is named) react
 --   software engineer  any other title with engineer or developer
 --   other          anything else
 -- level: senior+ (senior, sr, staff, lead, principal), junior (junior, jr, entry, intern), else mid.
--- Salary rules: stg_job_postings_access. Only groups with 10+ salaries are kept.
+-- Salary rules: stg_job_postings_access. Every group is kept (the report shows bands only from 10 salaries, but its
+-- totals count every salaried posting). us_based counts postings whose location names the United States, so the
+-- report calls the bands "US" only when they are.
 
 with as_of as (
     select cast(max(seen_at) as date) as as_of_date
@@ -24,6 +26,7 @@ with as_of as (
 salaried as (
     select
         lower(p.title) as title,
+        regexp_matches(lower(coalesce(p.location, '')), '(united states|\busa\b|\bu\.s\.|\bus\b)') as us_based,
         a.access,
         a.salary_usd
     from {{ ref('stg_job_postings_access') }} as a
@@ -43,9 +46,11 @@ classified as (
             when regexp_matches(title, '\b(devops|sre|site reliability|platform engineer|infrastructure)')
                 then 'devops/platform'
             when regexp_matches(title, '\bsecurity\b') then 'security'
-            when regexp_matches(title, '\b(front[ -]?end|react)') then 'frontend'
-            when regexp_matches(title, '\bback[ -]?end') then 'backend'
+            -- A named role wins over a technology: "Full Stack Engineer (React/Node.js)" is full stack.
             when regexp_matches(title, '\bfull[ -]?stack') then 'full stack'
+            when regexp_matches(title, '\bback[ -]?end') then 'backend'
+            when regexp_matches(title, '\bfront[ -]?end') then 'frontend'
+            when regexp_matches(title, '\breact\b') then 'frontend'
             when regexp_matches(title, '\b(engineer|developer)') then 'software engineer'
             else 'other'
         end as role_family,
@@ -55,6 +60,7 @@ classified as (
             else 'mid'
         end as level,
         access,
+        us_based,
         salary_usd
     from salaried
 )
@@ -65,10 +71,10 @@ select
     level,
     count(*) as with_salary,
     count(*) filter (where access in ('thailand', 'apac', 'worldwide')) as open_to_thailand,
+    count(*) filter (where us_based) as us_based,
     round(quantile_cont(salary_usd, 0.25)) as salary_p25,
     round(quantile_cont(salary_usd, 0.5)) as salary_p50,
     round(quantile_cont(salary_usd, 0.75)) as salary_p75
 from classified
 group by role_family, level
-having count(*) >= 10
 order by role_family, level

@@ -96,6 +96,8 @@ SALARY_MART = "jobs_salary_bands"
 BAND_FAMILIES = ("ai/ml", "devops/platform", "backend", "full stack", "frontend", "data engineer", "data science",
                  "security", "software engineer")
 BAND_LEVELS = ("senior+", "mid", "junior")
+BAND_MIN = 10  # a band is shown only from this many salaries; totals count every salaried posting
+US_LABEL_SHARE = 0.5  # the bands are called "US" only when at least this share of salaried postings name the US
 OPTIONAL_MARTS = (GAP_MART, SALARY_MART)
 GAP_WEEKS = 4
 GAP_TOP = 15
@@ -252,7 +254,8 @@ def salary_bands(marts: dict[str, list[dict[str, Any]]]) -> dict[str, Any] | Non
     """The bands of the named role families, in BAND_FAMILIES then BAND_LEVELS order ("other" is left out)."""
     if SALARY_MART not in marts or not marts[SALARY_MART]:
         return None
-    rows = [r for r in marts[SALARY_MART] if r.get("role_family") in BAND_FAMILIES and r.get("level") in BAND_LEVELS]
+    rows = [r for r in marts[SALARY_MART] if r.get("role_family") in BAND_FAMILIES and r.get("level") in BAND_LEVELS
+            and _int(r.get("with_salary")) >= BAND_MIN]
     rows.sort(key=lambda r: (BAND_FAMILIES.index(r["role_family"]), BAND_LEVELS.index(r["level"])))
     every = marts[SALARY_MART]
     as_of = _day(every[0].get("as_of_date"))
@@ -260,6 +263,7 @@ def salary_bands(marts: dict[str, list[dict[str, Any]]]) -> dict[str, Any] | Non
         "as_of": as_of.isoformat() if as_of else None,
         "with_salary": sum(_int(r.get("with_salary")) for r in every),
         "open_to_thailand": sum(_int(r.get("open_to_thailand")) for r in every),
+        "us_based": sum(_int(r.get("us_based")) for r in every),
         "bands": [
             {
                 "role_family": r["role_family"], "level": r["level"], "with_salary": _int(r.get("with_salary")),
@@ -536,8 +540,10 @@ def render_salary_bands(report: dict[str, Any]) -> list[str]:
     bands = report.get("salary_bands")
     if not bands:
         return []
+    us = bands.get("us_based", 0) >= US_LABEL_SHARE * bands["with_salary"] > 0
+    title = "เงินเดือนอ้างอิงตลาดสหรัฐฯ" if us else "เงินเดือนอ้างอิงงาน remote ที่ประกาศเป็น USD"
     lines = [
-        "💵 <b>เงินเดือนอ้างอิงตลาดสหรัฐฯ (USD ต่อปี, กลาง 50%)</b>",
+        f"💵 <b>{title} (USD ต่อปี, กลาง 50%)</b>",
         f"ประกาศที่ระบุเงินเดือน 8 สัปดาห์ถึง {_e(thai_date(bands['as_of']))}: {bands['with_salary']:,} ตำแหน่ง "
         f"สมัครจากไทยได้แค่ {bands['open_to_thailand']:,}" if bands.get("as_of") else
         f"ประกาศที่ระบุเงินเดือน 8 สัปดาห์: {bands['with_salary']:,} ตำแหน่ง",
@@ -547,10 +553,12 @@ def render_salary_bands(report: dict[str, Any]) -> list[str]:
         f"• {_e(b['role_family'])} {_e(b['level'])}: {usd_k(b['p25'])}–{usd_k(b['p75'])} มัธยฐาน {usd_k(b['p50'])}"
         f" ({b['with_salary']:,})"
         for b in bands["bands"]
-    ] or ["ยังไม่มีกลุ่มที่มีเงินเดือนครบ 10 ตำแหน่ง"]
+    ] or [f"ยังไม่มีกลุ่มที่มีเงินเดือนครบ {BAND_MIN} ตำแหน่ง"]
+    where = (f"ระบุที่ตั้งในสหรัฐฯ {pct(bands.get('us_based', 0), bands['with_salary'])}"
+             if bands["with_salary"] else "ไม่มีประกาศที่ระบุเงินเดือน")
     lines.append(
-        "\nเกือบทั้งหมดเป็นงานที่รับเฉพาะคนในประเทศอื่น ส่วนใหญ่สหรัฐฯ ใช้เป็นจุดอ้างอิงตั้งเรต contract ที่จ่ายเป็น USD "
-        "ไม่ใช่ราคางานในไทย · ตำแหน่งจัดกลุ่มจากชื่อตำแหน่ง"
+        f"\n{where} · ใช้เป็นจุดอ้างอิงตั้งเรต contract ที่จ่ายเป็น USD ไม่ใช่ราคางานในไทย · "
+        "ตำแหน่งจัดกลุ่มจากชื่อตำแหน่ง"
     )
     return split("\n".join(lines))
 
