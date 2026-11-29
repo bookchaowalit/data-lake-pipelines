@@ -24,6 +24,10 @@ set -a
 # shellcheck source=/dev/null
 . "$ENV_FILE"
 set +a
+# The skills profile has its own file, outside the env file rebuilt from Infisical: it is used whenever it
+# exists (docs/specs/jobs-skill-gap.md), unless the env file names another one.
+SKILLS_PROFILE="$HOME/.config/jobs-weekly-report/skills.json"
+if [ -z "${JOBS_SKILLS_PROFILE:-}" ] && [ -f "$SKILLS_PROFILE" ]; then export JOBS_SKILLS_PROFILE="$SKILLS_PROFILE"; fi
 
 EXPECTED_ORIGIN="https://github.com/bookchaowalit/data-lake-pipelines.git"
 fail() { log "failed: $1"; heartbeat '{"ok":false,"failed":["jobs-weekly-report"]}'; exit 1; }

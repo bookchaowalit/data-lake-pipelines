@@ -471,7 +471,7 @@ def render_summary(report: dict[str, Any]) -> list[str]:
 def render_skill_gap(report: dict[str, Any]) -> list[str]:
     """The monthly block as its own message; empty when this report has none."""
     gap = report.get("skill_gap")
-    if not gap or not gap["skills"]:
+    if not gap:
         return []
     mark = {"have": "✅", "some": "🟡", "gap": "❌", None: "•"}
     lines = [
@@ -479,6 +479,8 @@ def render_skill_gap(report: dict[str, Any]) -> list[str]:
         f"งานที่สมัครจากไทยได้ {gap['weeks']} สัปดาห์ตั้งแต่ {_e(thai_date(gap['from']))}: {gap['open_postings']:,} ตำแหน่ง",
         "",
     ]
+    if not gap["skills"]:
+        lines.append("ไม่พบ tag ทักษะที่เข้าเกณฑ์ในงานที่สมัครจากไทยได้ช่วงนี้")
     lines += [
         f"{mark[s['status']]} {_e(s['tag'])} {s['postings']:,} ({pct(s['postings'], gap['open_postings'])})"
         for s in gap["skills"]

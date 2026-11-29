@@ -33,6 +33,6 @@ Builds on [jobs-weekly-report](jobs-weekly-report.md).
 ## Rollout
 
 1. Merge; the next jobs-marts run publishes the new mart.
-2. Homelab: write the profile (mode 600) and add `JOBS_SKILLS_PROFILE=<path>` to
-   `~/.config/gov-procurement/env` (the env file the timer already reads).
+2. Homelab: upload the profile to `~/.config/jobs-weekly-report/skills.json` (mode 600) as the deploy README
+   says; the run script uses it whenever it exists, so nothing goes into the env file rebuilt from Infisical.
 3. First block: Monday 2026-12-14 (report week 2026-12-07).

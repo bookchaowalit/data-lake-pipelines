@@ -368,6 +368,8 @@ class SkillGapTest(unittest.TestCase):
             marts, meta = report_mod.load_gold(publish(root, _shifted(14), drop=report_mod.GAP_MART))
         self.assertIsNone(report_mod.build(marts, meta, now=NOW + dt.timedelta(days=14))["skill_gap"])
         self.assertEqual(report_mod.render_skill_gap({"skill_gap": None}), [])
+        empty = {"weeks": 4, "from": "2026-11-16", "open_postings": 0, "profile": False, "skills": []}
+        self.assertIn("ไม่พบ tag ทักษะที่เข้าเกณฑ์", "\n".join(report_mod.render_skill_gap({"skill_gap": empty})))
 
     def test_separators_and_case_never_decide_a_match(self) -> None:
         self.profile.write_text(json.dumps({"have": ["Dev-Ops", "NODE JS"]}), encoding="utf-8")

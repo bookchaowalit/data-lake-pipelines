@@ -40,16 +40,17 @@ tags asked for in jobs open to Thailand against the owner's skills profile. The 
 only on the homelab, never in this public repository:
 
 ```bash
-# Upload to a 600 temp file, check it, then replace the live file in one rename: a failed copy never leaves
-# the timer an empty or half-written profile.
+# The run script uses ~/.config/jobs-weekly-report/skills.json whenever it exists (nothing goes into the env file
+# rebuilt from Infisical). Upload to a 600 temp file, check it with the runner's own loader, and only then rename it
+# into place: a failed copy or a bad file never reaches the timer.
 ssh $H 'mkdir -p -m 700 ~/.config/jobs-weekly-report && install -m 600 /dev/null ~/.config/jobs-weekly-report/skills.json.new'
 scp -q <local profile.json> $H:.config/jobs-weekly-report/skills.json.new
-ssh $H 'cd ~/.config/jobs-weekly-report && python3 -c "import json; d=json.load(open(\"skills.json.new\")); assert isinstance(d, dict)" && chmod 600 skills.json.new && mv -f skills.json.new skills.json'
-ssh $H 'grep -q ^JOBS_SKILLS_PROFILE= ~/.config/gov-procurement/env || echo "JOBS_SKILLS_PROFILE=$HOME/.config/jobs-weekly-report/skills.json" >> ~/.config/gov-procurement/env'
+ssh $H 'cd ~/jobs/data-lake-pipelines && .venv/bin/python -c "import sys; sys.path[:0] = [\"infra/scripts\", \"infra/scripts/data_lake\"]; import jobs_weekly_report as r; r.load_profile(sys.argv[1])" ~/.config/jobs-weekly-report/skills.json.new && chmod 600 ~/.config/jobs-weekly-report/skills.json.new && mv -f ~/.config/jobs-weekly-report/skills.json.new ~/.config/jobs-weekly-report/skills.json'
 ```
 
-Format: `{"have": ["python", "node.js|nodejs"], "some": ["aws"]}`. Without the variable the block lists demand
-unmarked; a broken file fails the run (`BadSkillsProfile`, heartbeat `ok:false`) before anything is sent.
+Format: `{"have": ["python", "node.js|nodejs"], "some": ["aws"]}`. Without the file the block lists demand unmarked;
+`JOBS_SKILLS_PROFILE` in the env file overrides the path. A broken file fails the run (`BadSkillsProfile`, heartbeat
+`ok:false`) before anything is sent.
 
 ## Operate
 
