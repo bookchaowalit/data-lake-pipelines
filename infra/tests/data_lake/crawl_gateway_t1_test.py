@@ -1,0 +1,360 @@
+#!/usr/bin/env python3
+"""Tests for the T1 path (Gateway.call_api) and the Shopee Affiliate adapter. No network."""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import logging
+import sys
+import tempfile
+import unittest
+from datetime import date
+from pathlib import Path
+from typing import Any, Callable
+
+import httpx
+import yaml
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "infra" / "scripts"))
+
+from crawl_gateway import AccessRefused, Gateway, LaneSuspended, PacketInvalid  # noqa: E402
+from crawl_gateway.adapters import shopee_affiliate as sa  # noqa: E402
+from crawl_gateway.packet import REQUIRED_CHECKS  # noqa: E402
+
+LANE = sa.LANE
+HOST = "open-api.affiliate.shopee.co.th"
+TODAY = date(2026, 11, 29)
+CREDS = sa.Credentials("APPID-123", "SECRET-XYZ")
+
+
+def _packet(**overrides: Any) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "schema_version": "solo-empire.crawl-legal-packet.v1",
+        "lane": LANE,
+        "coverage_product": "marketplace",
+        "tier": "T1",
+        "status": "approved",
+        "version": 2,
+        "review_by": "2027-05-29",
+        "allowed_hosts": [HOST],
+        "limits": {"min_interval_seconds": 2, "max_requests_per_run": 50, "daily_call_quota": 10, "cache_ttl_hours": 20},
+        "fields_allowed": list(sa.to_record({}, "x").keys()),
+        "personal_fields_kept": [],
+        "checks": {name: {"result": "pass"} for name in REQUIRED_CHECKS},
+        "approval": {"approved_by": "owner", "approved_at": "2026-11-29"},
+    }
+    payload.update(overrides)
+    return payload
+
+
+def _node(i: int) -> dict[str, Any]:
+    return {
+        "itemId": 1000 + i,
+        "productName": f"Watch {i} captcha edition",
+        "priceMin": "1990",
+        "priceMax": "2490.5",
+        "priceDiscountRate": 20,
+        "sales": 15,
+        "ratingStar": "4.8",
+        "shopId": 77,
+        "shopName": "Somchai Watches",
+        "productLink": f"https://shopee.co.th/product/77/{1000 + i}",
+    }
+
+
+def _page(nodes: list[dict[str, Any]], has_next: bool) -> dict[str, Any]:
+    return {"data": {"productOfferV2": {"nodes": nodes, "pageInfo": {"page": 1, "limit": 50, "hasNextPage": has_next}}}}
+
+
+class FakeClock:
+    def __init__(self) -> None:
+        self.now = 1_764_400_000.0
+        self.sleeps: list[float] = []
+
+    def time(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+
+class T1Tests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        base = Path(self._tmp.name)
+        self.packets = base / "packets"
+        self.packets.mkdir()
+        self.coverage = base / "coverage.yaml"
+        self.coverage.write_text(
+            yaml.safe_dump({"products": [{"id": "marketplace", "permission": {"status": "bounded"}}]}),
+            encoding="utf-8",
+        )
+        self.state_dir = base / "state"
+        self.write_packet(_packet())
+        self.clock = FakeClock()
+        self.requests: list[httpx.Request] = []
+        self.responses: list[Callable[[httpx.Request], httpx.Response]] = []
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def write_packet(self, payload: dict[str, Any]) -> None:
+        (self.packets / f"{LANE}.yaml").write_text(yaml.safe_dump(payload), encoding="utf-8")
+
+    def respond(self, *makers: Callable[[httpx.Request], httpx.Response]) -> None:
+        self.responses.extend(makers)
+
+    def _handler(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        maker = self.responses.pop(0) if self.responses else (lambda r: httpx.Response(200, json=_page([], False), request=r))
+        return maker(request)
+
+    def gateway(self) -> Gateway:
+        return Gateway(
+            coverage_path=self.coverage,
+            packets_dir=self.packets,
+            state_dir=self.state_dir,
+            transport=httpx.MockTransport(self._handler),
+            resolver=lambda host: ["8.8.8.8"],
+            clock=self.clock.time,
+            sleep=self.clock.sleep,
+            today=lambda: TODAY,
+            hmac_key=b"k",
+        )
+
+    def client(self) -> sa.ShopeeAffiliateClient:
+        return sa.ShopeeAffiliateClient(self.gateway(), CREDS)
+
+    @staticmethod
+    def ok(nodes: list[dict[str, Any]], has_next: bool = False) -> Callable[[httpx.Request], httpx.Response]:
+        return lambda r: httpx.Response(200, json=_page(nodes, has_next), request=r)
+
+    # ---- signing -----------------------------------------------------------------------------
+
+    def test_signature_formula_and_header(self) -> None:
+        payload = b'{"query":"q"}'
+        expected = hashlib.sha256(b"APPID-123" + b"1700000000" + payload + b"SECRET-XYZ").hexdigest()
+        self.assertEqual(sa.signature("APPID-123", 1700000000, payload, "SECRET-XYZ"), expected)
+        self.assertEqual(
+            sa.authorization(CREDS, payload, 1700000000),
+            f"SHA256 Credential=APPID-123, Timestamp=1700000000, Signature={expected}",
+        )
+
+    def test_request_is_signed_over_the_exact_body_sent(self) -> None:
+        self.respond(self.ok([_node(1)]))
+        self.client().search("watch")
+        sent = self.requests[0]
+        self.assertEqual(sent.method, "POST")
+        auth = sent.headers["authorization"]
+        ts = int(auth.split("Timestamp=")[1].split(",")[0])
+        self.assertEqual(auth, sa.authorization(CREDS, sent.content, ts))
+        body = json.loads(sent.content)
+        self.assertEqual(body["variables"], {"keyword": "watch", "page": 1, "limit": 50})
+        self.assertIn("productOfferV2", body["query"])
+
+    def test_timestamp_is_taken_after_the_throttle_wait(self) -> None:
+        self.respond(self.ok([_node(1)], True), self.ok([_node(2)], False))
+        self.client().search("watch")
+        t1 = int(self.requests[0].headers["authorization"].split("Timestamp=")[1].split(",")[0])
+        t2 = int(self.requests[1].headers["authorization"].split("Timestamp=")[1].split(",")[0])
+        self.assertEqual(self.clock.sleeps, [2.0])
+        self.assertEqual(t2 - t1, 2)
+
+    def test_transport_rules_hold_for_t1(self) -> None:
+        self.respond(lambda r: httpx.Response(200, json=_page([_node(1)], False), headers={"set-cookie": "s=1"}, request=r))
+        self.client().search("watch")
+        self.client().search("other")
+        for sent in self.requests:
+            self.assertNotIn("cookie", sent.headers)
+            self.assertEqual(sent.url.host, "8.8.8.8")
+            self.assertEqual(sent.headers["host"], HOST)
+            self.assertEqual(sent.extensions.get("sni_hostname"), HOST)
+            self.assertTrue(sent.headers["user-agent"].startswith("bookchaowalit-crawler/"))
+
+    # ---- mapping and minimisation ------------------------------------------------------------
+
+    def test_records_are_mapped_and_minimised(self) -> None:
+        self.respond(self.ok([_node(1)]))
+        records = self.client().search("watch")
+        self.assertEqual(len(records), 1)
+        rec = records[0]
+        self.assertEqual(rec["offer_id"], "1001")
+        self.assertEqual(rec["price"], "1990.00")
+        self.assertEqual(rec["price_max"], "2490.50")
+        self.assertEqual(rec["rating"], "4.80")
+        self.assertEqual(rec["discount_pct"], 20)
+        self.assertEqual(rec["currency"], "THB")
+        self.assertNotIn("shopName", json.dumps(rec))
+        self.assertNotIn("Somchai", json.dumps(rec))
+
+    def test_pagination_stops_at_last_page_and_cap(self) -> None:
+        self.respond(self.ok([_node(1)], True), self.ok([_node(2)], False))
+        self.assertEqual(len(self.client().search("watch")), 2)
+        self.requests.clear()
+        self.respond(*[self.ok([_node(i)], True) for i in range(10)])
+        self.assertEqual(len(self.client().search("many", max_pages=99)), sa.MAX_PAGES)
+        self.assertEqual(len(self.requests), sa.MAX_PAGES)
+
+    def test_product_title_with_challenge_word_is_not_a_block(self) -> None:
+        self.respond(self.ok([_node(1)]))
+        self.assertEqual(len(self.client().search("watch")), 1)
+
+    # ---- gates -------------------------------------------------------------------------------
+
+    def test_draft_packet_or_unapproved_coverage_sends_nothing(self) -> None:
+        self.write_packet(_packet(status="draft"))
+        with self.assertRaises(PacketInvalid):
+            self.client().search("watch")
+        self.write_packet(_packet())
+        self.coverage.write_text(
+            yaml.safe_dump({"products": [{"id": "marketplace", "permission": {"status": "conditional"}}]}),
+            encoding="utf-8",
+        )
+        with self.assertRaises(Exception) as ctx:
+            self.client().search("watch")
+        self.assertEqual(type(ctx.exception).__name__, "PermissionDenied")
+        self.assertEqual(self.requests, [])
+
+    def test_t2_packet_cannot_be_used_for_api_calls(self) -> None:
+        self.write_packet(_packet(tier="T2"))
+        with self.assertRaises(PacketInvalid):
+            self.client().search("watch")
+        self.assertEqual(self.requests, [])
+
+    def test_packet_without_quota_is_refused(self) -> None:
+        packet = _packet()
+        packet["limits"]["daily_call_quota"] = 0
+        self.write_packet(packet)
+        with self.assertRaises(PacketInvalid) as ctx:
+            self.client().search("watch")
+        self.assertEqual(ctx.exception.reason, "packet_no_quota")
+
+    def test_daily_quota_survives_new_gateway_and_resets_next_day(self) -> None:
+        packet = _packet()
+        packet["limits"]["daily_call_quota"] = 2
+        self.write_packet(packet)
+        self.client().search("a")
+        self.client().search("b")
+        with self.assertRaises(AccessRefused) as ctx:
+            self.client().search("c")
+        self.assertEqual(ctx.exception.reason, "daily_quota_reached")
+        self.assertEqual(len(self.requests), 2)
+        gw = self.gateway()
+        gw.today = lambda: date(2026, 11, 30)
+        sa.ShopeeAffiliateClient(gw, CREDS).search("c")
+        self.assertEqual(len(self.requests), 3)
+
+    def test_cache_hit_sends_nothing_and_spends_no_quota(self) -> None:
+        self.respond(self.ok([_node(1)]))
+        first = self.client().search("watch")
+        second = self.client().search("watch")
+        self.assertEqual(first, second)
+        self.assertEqual(len(self.requests), 1)
+
+    # ---- stop rules --------------------------------------------------------------------------
+
+    def test_401_suspends_lane(self) -> None:
+        self.respond(lambda r: httpx.Response(401, request=r))
+        with self.assertRaises(LaneSuspended):
+            self.client().search("watch")
+        with self.assertRaises(LaneSuspended):
+            self.client().search("other")
+        self.assertEqual(len(self.requests), 1)
+
+    def test_429_retries_once_then_suspends(self) -> None:
+        self.respond(
+            lambda r: httpx.Response(429, headers={"retry-after": "90"}, request=r),
+            self.ok([_node(1)]),
+        )
+        self.assertEqual(len(self.client().search("watch")), 1)
+        self.assertIn(90.0, self.clock.sleeps)
+        self.requests.clear()
+        self.respond(*[lambda r: httpx.Response(429, request=r)] * 3)
+        with self.assertRaises(LaneSuspended):
+            self.client().search("other")
+
+    def test_graphql_error_codes(self) -> None:
+        def err(code: int) -> Callable[[httpx.Request], httpx.Response]:
+            return lambda r: httpx.Response(
+                200, json={"errors": [{"message": "x", "extensions": {"code": code}}]}, request=r
+            )
+
+        for code, reason in ((10020, "api_auth_error"), (10030, "api_rate_limited"), (11001, "api_error:11001")):
+            with self.subTest(code=code):
+                self.respond(err(code))
+                with self.assertRaises(AccessRefused) as ctx:
+                    sa.ShopeeAffiliateClient(self.gateway(), CREDS).search(f"k{code}")
+                self.assertEqual(ctx.exception.reason, reason)
+
+    def test_bad_json_is_refused(self) -> None:
+        self.respond(lambda r: httpx.Response(200, text="<html>oops</html>", request=r))
+        with self.assertRaises(AccessRefused) as ctx:
+            self.client().search("watch")
+        self.assertEqual(ctx.exception.reason, "api_bad_json")
+
+    # ---- secrets -----------------------------------------------------------------------------
+
+    def test_credentials_from_env_and_repr(self) -> None:
+        with self.assertRaises(AccessRefused) as ctx:
+            sa.Credentials.from_env({})
+        self.assertEqual(ctx.exception.reason, "credentials_missing")
+        creds = sa.Credentials.from_env({"SHOPEE_AFFILIATE_APP_ID": "A", "SHOPEE_AFFILIATE_SECRET": "S"})
+        self.assertNotIn("S", repr(creds).replace("Credentials", "").replace("secret", ""))
+
+    def test_logs_and_audit_never_carry_credentials(self) -> None:
+        stream = io.StringIO()
+        handler = logging.StreamHandler(stream)
+        root = logging.getLogger()
+        old = root.level
+        root.addHandler(handler)
+        root.setLevel(logging.DEBUG)
+        try:
+            self.respond(self.ok([_node(1)]), lambda r: httpx.Response(401, request=r))
+            self.client().search("watch")
+            with self.assertRaises(LaneSuspended):
+                self.client().search("other")
+        finally:
+            root.removeHandler(handler)
+            root.setLevel(old)
+        audit = (self.state_dir / "audit.jsonl").read_text(encoding="utf-8")
+        for text in (stream.getvalue(), audit):
+            for secret in ("SECRET-XYZ", "APPID-123", "Signature="):
+                self.assertNotIn(secret, text)
+
+
+class RunnerTests(unittest.TestCase):
+    def test_runner_refuses_cleanly_without_credentials_or_approval(self) -> None:
+        import os
+        import subprocess
+
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {k: v for k, v in os.environ.items() if not k.startswith("SHOPEE_")}
+            env["CRAWL_STATE_DIR"] = tmp
+            proc = subprocess.run(
+                [sys.executable, str(ROOT / "infra/scripts/crawl_gateway/run_marketplace_prices.py"),
+                 "--keyword", "watch", "--out", str(Path(tmp) / "out.jsonl")],
+                capture_output=True, text=True, env=env, timeout=60,
+            )
+        self.assertEqual(proc.returncode, 2, proc.stderr)
+        self.assertIn("refused:", proc.stdout)
+        self.assertNotIn("Traceback", proc.stderr)
+
+
+class RepositoryT1PacketTests(unittest.TestCase):
+    def test_repo_packet_is_draft_t1_with_quota(self) -> None:
+        from crawl_gateway.packet import load_packet
+
+        packet = load_packet(ROOT / "systems" / "ai-data" / "crawl-legal-packets", LANE, today=TODAY, require_approved=False)
+        self.assertEqual(packet.tier, "T1")
+        self.assertEqual(packet.status, "draft")
+        self.assertIn(HOST, packet.allowed_hosts)
+        self.assertGreater(packet.daily_call_quota, 0)
+        self.assertEqual(set(packet.fields_allowed), set(sa.to_record({}, "x").keys()))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)

@@ -1,0 +1,167 @@
+"""Shopee Affiliate Open API (Thailand), lane `marketplace-th-prices`, tier T1.
+
+GraphQL endpoint and signing as described for the affiliate Open API:
+
+    Authorization: SHA256 Credential=<AppId>, Timestamp=<unix seconds>, Signature=<hex>
+    Signature = sha256(AppId + Timestamp + Payload + Secret)   (plain SHA-256, not HMAC)
+
+Confirm both against the Open API page in the affiliate dashboard during the Phase 1 live test
+(knowledge store SPEC-001 v2, AC13); the official document is behind the affiliate login.
+
+Credentials come from the environment (`SHOPEE_AFFILIATE_APP_ID`, `SHOPEE_AFFILIATE_SECRET`),
+loaded by `infisical run --path /crawl-gateway/shopee`. They are never logged or stored.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
+from typing import Any, Callable
+
+from ..errors import AccessRefused
+from ..gateway import Gateway
+
+LANE = "marketplace-th-prices"
+ENDPOINT = "https://open-api.affiliate.shopee.co.th/graphql"
+PAGE_LIMIT = 50
+MAX_PAGES = 5
+
+PRODUCT_OFFER_QUERY = """
+query ProductOffers($keyword: String, $shopId: Int64, $itemId: Int64, $sortType: Int, $page: Int, $limit: Int) {
+  productOfferV2(keyword: $keyword, shopId: $shopId, itemId: $itemId, sortType: $sortType, page: $page, limit: $limit) {
+    nodes {
+      itemId
+      productName
+      priceMin
+      priceMax
+      priceDiscountRate
+      sales
+      ratingStar
+      shopId
+      productLink
+    }
+    pageInfo { page limit hasNextPage }
+  }
+}
+""".strip()
+
+# Affiliate API error codes that mean "stop and get a human" vs "slow down".
+AUTH_ERROR_CODES = frozenset({10020})
+RATE_LIMIT_CODES = frozenset({10030})
+
+
+@dataclass(frozen=True)
+class Credentials:
+    app_id: str
+    secret: str
+
+    @classmethod
+    def from_env(cls, env: dict[str, str] | None = None) -> Credentials:
+        source = os.environ if env is None else env
+        app_id = source.get("SHOPEE_AFFILIATE_APP_ID", "").strip()
+        secret = source.get("SHOPEE_AFFILIATE_SECRET", "").strip()
+        if not app_id or not secret:
+            raise AccessRefused("credentials_missing")
+        return cls(app_id, secret)
+
+    def __repr__(self) -> str:  # never print the secret
+        return "Credentials(app_id=***, secret=***)"
+
+
+def signature(app_id: str, timestamp: int, payload: bytes, secret: str) -> str:
+    material = app_id.encode() + str(timestamp).encode() + payload + secret.encode()
+    return hashlib.sha256(material).hexdigest()
+
+
+def authorization(creds: Credentials, payload: bytes, timestamp: int) -> str:
+    sig = signature(creds.app_id, timestamp, payload, creds.secret)
+    return f"SHA256 Credential={creds.app_id}, Timestamp={timestamp}, Signature={sig}"
+
+
+def _decimal(value: Any) -> str | None:
+    if value is None or value == "":
+        return None
+    try:
+        number = Decimal(str(value))
+    except InvalidOperation:
+        return None
+    return str(number.quantize(Decimal("0.01"))) if number.is_finite() else None
+
+
+def to_record(node: dict[str, Any], captured_at: str) -> dict[str, Any]:
+    """Map one productOfferV2 node to the lane's fields (packet fields_allowed)."""
+    rate = node.get("priceDiscountRate")
+    return {
+        "offer_id": str(node.get("itemId", "")),
+        "platform": "shopee",
+        "title": node.get("productName"),
+        "price": _decimal(node.get("priceMin")),
+        "price_max": _decimal(node.get("priceMax")),
+        "currency": "THB",
+        "discount_pct": int(rate) if isinstance(rate, (int, float)) else None,
+        "sold_count": node.get("sales"),
+        "rating": _decimal(node.get("ratingStar")),
+        "shop_id": str(node.get("shopId", "")) or None,
+        "url": node.get("productLink"),
+        "captured_at": captured_at,
+    }
+
+
+class ShopeeAffiliateClient:
+    def __init__(
+        self,
+        gateway: Gateway,
+        creds: Credentials,
+        *,
+        clock: Callable[[], float] | None = None,
+    ) -> None:
+        self.gateway = gateway
+        self.creds = creds
+        self.clock = clock or gateway.clock
+
+    def _payload(self, variables: dict[str, Any]) -> bytes:
+        return json.dumps(
+            {"query": PRODUCT_OFFER_QUERY, "variables": variables},
+            separators=(",", ":"),
+            sort_keys=True,
+            ensure_ascii=False,
+        ).encode("utf-8")
+
+    def _sign(self, payload: bytes) -> dict[str, str]:
+        return {"Authorization": authorization(self.creds, payload, int(self.clock()))}
+
+    def _page(self, variables: dict[str, Any]) -> tuple[list[dict[str, Any]], bool]:
+        payload = self._payload(variables)
+        result = self.gateway.call_api(LANE, ENDPOINT, body=payload, sign=self._sign)
+        data = result.payload if isinstance(result.payload, dict) else {}
+        errors = data.get("errors") or []
+        if errors:
+            codes = {
+                int(e.get("extensions", {}).get("code", 0))
+                for e in errors
+                if isinstance(e, dict) and str(e.get("extensions", {}).get("code", "0")).isdigit()
+            }
+            if codes & AUTH_ERROR_CODES:
+                raise AccessRefused("api_auth_error")
+            if codes & RATE_LIMIT_CODES:
+                raise AccessRefused("api_rate_limited")
+            raise AccessRefused(f"api_error:{min(codes) if codes else 0}")
+        offer = (data.get("data") or {}).get("productOfferV2") or {}
+        nodes = [n for n in offer.get("nodes") or [] if isinstance(n, dict)]
+        has_next = bool((offer.get("pageInfo") or {}).get("hasNextPage"))
+        return nodes, has_next
+
+    def search(self, keyword: str, *, max_pages: int = MAX_PAGES) -> list[dict[str, Any]]:
+        """Offers for a watchlist keyword, minimised to the packet's allowed fields."""
+        captured_at = datetime.fromtimestamp(self.clock(), tz=timezone.utc).isoformat()
+        records: list[dict[str, Any]] = []
+        for page in range(1, max(1, min(max_pages, MAX_PAGES)) + 1):
+            nodes, has_next = self._page({"keyword": keyword, "page": page, "limit": PAGE_LIMIT})
+            records.extend(self.gateway.minimise(LANE, to_record(n, captured_at)) for n in nodes)
+            if not has_next:
+                break
+        return records

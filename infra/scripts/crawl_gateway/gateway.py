@@ -17,6 +17,7 @@ fetches with a lock.
 from __future__ import annotations
 
 import hashlib
+import json
 import ipaddress
 import logging
 import socket
@@ -53,6 +54,21 @@ class FetchResult:
     status_code: int
     text: str
     cache_hit: bool
+
+
+@dataclass(frozen=True)
+class ApiResult:
+    lane: str
+    status_code: int
+    payload: Any
+    cache_hit: bool
+
+
+def _json(text: str) -> Any:
+    try:
+        return json.loads(text)
+    except ValueError:
+        return None
 
 
 @dataclass
@@ -129,10 +145,31 @@ class Gateway:
     def fetch(
         self, lane: str, url: str, *, tier: str, headers: dict[str, str] | None = None
     ) -> FetchResult:
+        """T2: GET a public page through every check."""
+        return self._guarded(lane, lambda: self._fetch(lane, url, tier=tier, headers=headers))
+
+    def call_api(
+        self,
+        lane: str,
+        url: str,
+        *,
+        body: bytes,
+        sign: Callable[[bytes], dict[str, str]],
+    ) -> ApiResult:
+        """T1: POST a JSON body to an official or partner API under its contract.
+
+        `sign(body)` returns the auth headers; only `Authorization` is used, and it is computed
+        after the throttle wait so a signed timestamp is fresh. No robots check (the API terms
+        govern), but packet, permission, host scope, denylist, suspension, daily quota, rate,
+        run cap, block statuses and 429 rules all apply.
+        """
+        return self._guarded(lane, lambda: self._call_api(lane, url, body=body, sign=sign))
+
+    def _guarded(self, lane: str, run: Callable[[], Any]) -> Any:
         with self._lock:
             self._suspended_now = False
             try:
-                return self._fetch(lane, url, tier=tier, headers=headers)
+                return run()
             except CrawlRefusal as refusal:
                 if isinstance(refusal, LaneSuspended) and self._suspended_now:
                     raise  # lane.suspended was just recorded
@@ -149,6 +186,54 @@ class Gateway:
                     refusal.reason,
                 )
                 raise
+
+    def _call_api(
+        self, lane: str, url: str, *, body: bytes, sign: Callable[[bytes], dict[str, str]]
+    ) -> ApiResult:
+        packet, target = self._precheck(lane, url, "T1")
+        host = target.host.lower()
+        if packet.daily_call_quota < 1:
+            raise PacketInvalid("packet_no_quota")
+        key = hashlib.sha256(
+            lane.encode() + b"\nPOST\n" + host.encode() + b"\n" + _cache_target(target) + b"\n" + body
+        ).hexdigest()
+        cached = self.state.cache_get(key, now=self.clock(), ttl_seconds=packet.cache_ttl_hours * 3600)
+        if cached is not None:
+            log.info("crawl api cache hit lane=%s host=%s", lane, host)
+            return ApiResult(lane, int(cached["status_code"]), _json(str(cached["text"])), True)
+        interval = max(packet.min_interval_seconds, policy.T1_MIN_INTERVAL_SECONDS)
+        headers = {"User-Agent": policy.USER_AGENT, "Content-Type": "application/json", "Accept": "application/json"}
+
+        def auth() -> dict[str, str]:
+            value = sign(body).get("Authorization")
+            return {"Authorization": value} if value else {}
+
+        response: httpx.Response | None = None
+        for attempt in range(2):
+            if not self.state.consume_quota(lane, self.today().isoformat(), packet.daily_call_quota):
+                raise AccessRefused("daily_quota_reached")
+            response = self._send(
+                lane, host, target, packet, interval, headers, method="POST", content=body, late_headers=auth
+            )
+            self._stop_if_blocked(lane, host, response, scan_body=False)
+            if response.status_code != 429:
+                break
+            self._count_429(lane, host)
+            wait = policy.retry_after_seconds(response, now=self.clock())
+            if wait > policy.RETRY_AFTER_CEILING_SECONDS:
+                self._suspend(lane, host, "retry_after_too_long")
+            self.sleep(wait)
+            packet, target = self._precheck(lane, url, "T1")
+            interval = max(packet.min_interval_seconds, policy.T1_MIN_INTERVAL_SECONDS)
+        assert response is not None
+        if not 200 <= response.status_code < 300:
+            raise AccessRefused(f"http_{response.status_code}")
+        payload = _json(response.text)
+        if payload is None:
+            raise AccessRefused("api_bad_json")
+        self.state.cache_put(key, now=self.clock(), status_code=response.status_code, text=response.text)
+        log.info("crawl api ok lane=%s host=%s status=%s", lane, host, response.status_code)
+        return ApiResult(lane, response.status_code, payload, False)
 
     def minimise(self, lane: str, record: dict[str, Any]) -> dict[str, Any]:
         packet = load_packet(self.packets_dir, lane, today=self.today())
@@ -218,7 +303,7 @@ class Gateway:
         packet, target = self._precheck(lane, url, tier)
         if tier != "T2":
             # T1/T3 adapters (Phase 1) call provider APIs under their own contracts.
-            raise AccessRefused("tier_adapter_not_built")
+            raise AccessRefused("t1_uses_call_api" if tier == "T1" else "tier_adapter_not_built")
         host = target.host.lower()
         sent_headers = policy.filter_headers(headers)
 
@@ -310,6 +395,10 @@ class Gateway:
         packet: LanePacket,
         interval: float,
         headers: dict[str, str],
+        *,
+        method: str = "GET",
+        content: bytes | None = None,
+        late_headers: Callable[[], dict[str, str]] | None = None,
     ) -> httpx.Response:
         count = self._run_requests.get(lane, 0)
         if count >= packet.max_requests_per_run:
@@ -323,10 +412,13 @@ class Gateway:
         address = self._public_address(host)
         self._run_requests[lane] = count + 1
         self._last_request[host] = self.clock()
+        # late_headers run after the wait, so a signed timestamp is fresh when the request leaves.
+        signed = late_headers() if late_headers else {}
         request = self.client.build_request(
-            "GET",
+            method,
             target.copy_with(host=address),
-            headers={**headers, "Host": host},
+            headers={**headers, **signed, "Host": host},
+            content=content,
             extensions={"sni_hostname": host},
         )
         self.client.cookies.clear()
@@ -385,8 +477,10 @@ class Gateway:
         if self._run_429[lane] >= 2:
             self._suspend(lane, host, "http_429_repeated")
 
-    def _stop_if_blocked(self, lane: str, host: str, response: httpx.Response) -> None:
-        block = policy.detect_block(response)
+    def _stop_if_blocked(
+        self, lane: str, host: str, response: httpx.Response, *, scan_body: bool = True
+    ) -> None:
+        block = policy.detect_block(response, scan_body=scan_body)
         if block:
             self._suspend(lane, host, block)
 

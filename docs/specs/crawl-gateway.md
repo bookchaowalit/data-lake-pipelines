@@ -24,7 +24,40 @@ A 401, 403, 407 or 451, a CAPTCHA or challenge page, a login redirect, or a seco
 the lane until a human clears it. There is no proxy, no user-agent rotation and no CAPTCHA
 solving, and none will be added (ADR-0017).
 
-Phase 0 status: both packets are `draft`, so every lane is refused. No collection runs yet.
+## T1: official and partner APIs (Phase 1)
+
+`Gateway.call_api()` POSTs a JSON body under the API's contract. Robots does not apply to T1.
+Everything else does:
+
+- the packet must have tier T1, and its coverage product must be approved
+- the URL host must be in scope, and the denylist and suspension checks apply
+- a `daily_call_quota` from the packet is reserved before each call and kept in `state/quota.json`
+- the rate limit (1 s floor), run cap, IP pinning and cookie clearing apply as for T2
+- 401/403/407/451 suspend the lane; one 429 backs off and retries, a second suspends it
+- block checks read the status code only; the body is not scanned for challenge markers,
+  because a product title may contain "captcha"
+
+The signer runs after the throttle wait, so the signed timestamp is fresh.
+
+Adapter: `adapters/shopee_affiliate.py` covers the Shopee Affiliate Open API (TH), GraphQL
+`productOfferV2`. It signs with `SHA256 Credential=<AppId>, Timestamp=<s>,
+Signature=sha256(AppId+Timestamp+Payload+Secret)`. Records are mapped to the packet's fields
+and minimised. `shopName` is never requested.
+
+The signing scheme and error codes come from third-party descriptions, because the official
+document sits behind the affiliate login. Confirm both in the first live trial.
+
+Trial runner (credentials from Infisical `/crawl-gateway/shopee`):
+
+```bash
+infisical run --projectId "$INFISICAL_PROJECT_ID" --env dev --path /crawl-gateway/shopee --silent -- \
+  uv run python infra/scripts/crawl_gateway/run_marketplace_prices.py --keyword "watch" --out /tmp/prices.jsonl
+```
+
+## Status
+
+Both packets are `draft`, and the `marketplace` coverage product is `conditional`, so every lane
+is refused. No collection runs yet.
 
 ## Known gaps (Phase 0)
 

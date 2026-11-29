@@ -105,6 +105,20 @@ class StateStore:
             self._write(self.root / "denylist.json", data)
         self.audit("host.denylisted", host=host, actor=actor, note=note)
 
+    # Daily call quota for T1 lanes (R9). Reserved before the call; a refused call still counts.
+    def consume_quota(self, lane: str, day: str, limit: int) -> bool:
+        with self._locked():
+            data = self._read("quota.json")
+            used = data.get(lane, {})
+            if not isinstance(used, dict) or day not in used:
+                used = {day: 0}  # a new day drops older counts
+            if int(used[day]) >= limit:
+                return False
+            used[day] = int(used[day]) + 1
+            data[lane] = used
+            self._write(self.root / "quota.json", data)
+            return True
+
     # Cache (R8): keyed by a hash, so file names never reveal the URL.
     def cache_get(self, key: str, *, now: float, ttl_seconds: float) -> dict[str, Any] | None:
         path = self.root / "cache" / f"{key}.json"

@@ -1004,7 +1004,7 @@ class RepositoryPacketsTests(unittest.TestCase):
         """R2/R4: the package has no proxy, user-agent rotation or CAPTCHA-solving code path."""
         source = "\n".join(
             p.read_text(encoding="utf-8").lower()
-            for p in (ROOT / "infra" / "scripts" / "crawl_gateway").glob("*.py")
+            for p in (ROOT / "infra" / "scripts" / "crawl_gateway").rglob("*.py")
         )
         for forbidden in (
             "proxies=",

@@ -19,6 +19,7 @@ ROBOTS_AGENT = "bookchaowalit-crawler"
 USER_AGENT = f"{ROBOTS_AGENT}/{CRAWLER_VERSION} (+https://bookchaowalit.com/crawler)"
 
 T2_MIN_INTERVAL_SECONDS = 2.0
+T1_MIN_INTERVAL_SECONDS = 1.0
 REQUEST_TIMEOUT_SECONDS = 20.0
 ROBOTS_TTL_SECONDS = 24 * 3600
 RETRY_AFTER_FLOOR_SECONDS = 60.0
@@ -60,7 +61,7 @@ def filter_headers(headers: dict[str, str] | None) -> dict[str, str]:
     return kept
 
 
-def detect_block(response: httpx.Response) -> str | None:
+def detect_block(response: httpx.Response, *, scan_body: bool = True) -> str | None:
     """Return a reason code when the response is a block signal, else None."""
     code = response.status_code
     if code in BLOCK_STATUSES:
@@ -74,6 +75,8 @@ def detect_block(response: httpx.Response) -> str | None:
         resolved = urljoin(base, location)
         if _LOGIN_PATH.search(urlsplit(resolved).path + "?"):
             return "login_redirect"
+    if not scan_body:  # API JSON: product titles may contain the word "captcha"
+        return None
     body = response.content[:_BODY_SCAN_BYTES].decode("utf-8", errors="ignore").lower()
     if any(marker in body for marker in CHALLENGE_MARKERS):
         return "challenge_page"
