@@ -22,7 +22,8 @@ logs counts only and posts heartbeat `gov-procurement` (uptime Worker, 26 h).
 `nso-lfs.timer` (daily 05:10 Asia/Bangkok) runs `nso-lfs-run.sh`: the same checkout and env file, then
 `nso_labour.py`, which refreshes the two NSO tables in Bronze (at most one request a day each; the NSO refuses
 GitHub-hosted runners too, so the jobs marts workflow only reads these copies). Its own unit and 10-minute timeout
-keep it apart from the e-GP run. Spec: `docs/specs/jobs-thai-pay-growth.md`. Install with the files below, then
+keep it apart from the e-GP run. It posts heartbeat `nso-lfs` (uptime Worker, 26 h): ok:false when the NSO
+answered badly and the old Bronze copy was used, or when there is no copy. Spec: `docs/specs/jobs-thai-pay-growth.md`. Install with the files below, then
 `systemctl --user enable --now nso-lfs.timer`; a manual refresh inside 24 h:
 `ssh $H 'cd ~/jobs/data-lake-pipelines && set -a && . ~/.config/gov-procurement/env && .venv/bin/python infra/scripts/data_lake/nso_labour.py --force'`.
 

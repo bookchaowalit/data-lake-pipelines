@@ -30,7 +30,9 @@ occupation, so the unit is the industry (21 ISIC sections), not the job.
 The NSO answers GitHub-hosted runners with errors (first deploy run 46346278522, 2026-11-30), so the
 homelab refreshes Bronze: its own systemd user timer `nso-lfs.timer` (05:10 Asia/Bangkok, 10-minute timeout) runs
 `infra/scripts/data_lake/nso_labour.py` (`deploy/homelab/gov-procurement`). Each new file gets a Bronze manifest
-(`control/manifests/bronze/source=nso-lfs/...`, field `key`) before a check points at it. The jobs marts workflow sets `SOLO_EMPIRE_NSO_FETCH=0` and only
+(`control/manifests/bronze/source=nso-lfs/...`, field `key`) before a check points at it. The run posts heartbeat `nso-lfs` to the
+uptime Worker (26 h; ok:false when a table fell back to its old copy or has none), so a stuck refresh reaches
+Telegram. The jobs marts workflow sets `SOLO_EMPIRE_NSO_FETCH=0` and only
 reads the Bronze copies; `jobs_marts.py` calls the same code (`nso_labour.resolve`) before dbt:
 
 - At most one request per table per 24 h, failed ones included: a good file writes
