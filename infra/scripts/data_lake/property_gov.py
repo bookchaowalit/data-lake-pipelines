@@ -48,6 +48,7 @@ USER_AGENT = f"{ROBOTS_AGENT}/1.0 (+https://bookchaowalit.com/crawler)"
 TIMEOUT_SECONDS = 120
 MAX_BYTES = 64 * 1024 * 1024  # the condo appraisal file is about 19 MB
 REFRESH = timedelta(days=7)
+RETRY_AFTER_FAILURE = timedelta(days=1)  # a failed or interrupted attempt is tried again the next day
 DEFAULT_PAUSE_SECONDS = 10.0  # data.go.th and catalog.treasury.go.th ask for Crawl-Delay: 10
 CKAN_API = "https://data.go.th/api/3/action/package_show"
 ALLOWED_HOSTS = frozenset({"data.go.th", "catalog.treasury.go.th", "nhicservices.nha.co.th"})
@@ -137,6 +138,9 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def read_complete(response: Any) -> bytes:
     """The whole body, refused when larger than MAX_BYTES or shorter than its Content-Length."""
+    status = getattr(response, "status", 200)
+    if status != 200:  # 206 Partial Content (or any other 2xx) is never the whole file
+        raise PropertyGovError(f"HTTP {status}")
     declared = response.headers.get("Content-Length")
     data: bytes = response.read(MAX_BYTES + 1)
     if len(data) > MAX_BYTES:
@@ -180,7 +184,7 @@ class Polite:
             url = f"https://{host}/robots.txt"
             for _ in range(MAX_REDIRECTS + 1):  # RFC 9309: follow up to five redirects; we allow three
                 try:
-                    text = self._fetch(url).decode("utf-8", errors="replace")
+                    text = self._paced(url).decode("utf-8", errors="replace")
                     break
                 except Redirect as hop:
                     url = urllib.parse.urljoin(url, hop.location)
@@ -197,7 +201,6 @@ class Polite:
                 raise PropertyGovError("robots unreadable")
             parser = Robots(text, ROBOTS_AGENT)
             self._robots[host] = None if parser.too_large else parser  # too large: fail closed
-            self._last[host] = self._clock()
         rules = self._robots[host]
         if rules is None:
             raise PropertyGovError("robots unreadable")
@@ -217,7 +220,13 @@ class Polite:
         parts = urllib.parse.urlsplit(url)
         if not rules.can_fetch((parts.path or "/") + (f"?{parts.query}" if parts.query else "")):
             raise PropertyGovError("robots disallow")
-        delay = max(DEFAULT_PAUSE_SECONDS, rules.crawl_delay)
+        return self._paced(url)
+
+    def _paced(self, url: str) -> bytes:
+        """Every request, robots.txt and its redirect hops included: wait out the host's delay, then send."""
+        host = _check_url(url).hostname or ""
+        known = self._robots.get(host)
+        delay = max(DEFAULT_PAUSE_SECONDS, known.crawl_delay if known is not None else 0.0)
         if host in self._last:
             wait = self._last[host] + delay - self._clock()
             if wait > 0:
@@ -281,6 +290,9 @@ def validate_csv(raw: bytes, dataset: Dataset) -> int:
     except csv.Error:
         raise PropertyGovError("malformed CSV") from None
     for row in all_rows:
+        # DictReader keeps extra fields under the key None and fills missing ones with None.
+        if None in row or any(value is None for value in row.values()):
+            raise PropertyGovError("malformed CSV")
         rows += 1
         if dataset.numeric:
             value = (row.get(dataset.numeric) or "").strip().replace(",", "")
@@ -433,9 +445,10 @@ def _run_one(store: ObjectStore, polite: Polite, name: str, dataset: Dataset, no
              force: bool) -> dict[str, Any]:
     latest = _latest_check(store, name)
     attempted = _latest_attempt(store, name)
+    failed = _last_attempt_failed(store, name)
+    wait = RETRY_AFTER_FAILURE if failed else REFRESH
     entry: dict[str, Any]
-    if not force and attempted is not None and now - attempted < REFRESH:
-        failed = _last_attempt_failed(store, name)
+    if not force and attempted is not None and now - attempted < wait:
         entry = {"status": ("fallback" if latest else "missing") if failed else ("cached" if latest else "missing")}
         if failed:
             entry["error"] = failed

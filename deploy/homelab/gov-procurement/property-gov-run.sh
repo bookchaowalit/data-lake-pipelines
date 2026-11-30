@@ -20,7 +20,8 @@ set -a
 set +a
 
 # One run at a time: a second run (a catch-up after downtime, or a manual start) waits for the first.
-LOCK_DIR="${XDG_RUNTIME_DIR:-$HOME/.cache}"
+# A fixed path, not $XDG_RUNTIME_DIR: an SSH shell and the systemd user service must share one lock file.
+LOCK_DIR="$HOME/.cache"
 mkdir -p "$LOCK_DIR"
 exec 9>"$LOCK_DIR/property-gov.lock"
 flock -w 1200 9 || fail "another property-gov run holds the lock"

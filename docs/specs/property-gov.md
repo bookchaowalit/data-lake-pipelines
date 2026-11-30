@@ -62,14 +62,15 @@ government hosts refuse GitHub-hosted runners: opend.data.go.th and the NSO alre
   Crawl-delay). A disallow, an unreadable file or an oversized file stops that host, and a 404 means
   everything is allowed. The
   file's Crawl-Delay is kept between requests to one host, with a 10 s floor. Timeout 120 s, body cap
-  64 MB. A body shorter than its `Content-Length`, or a cut connection, is refused, so a truncated
-  file never lands.
-- **Cadence**: each dataset is asked at most once every 7 days. An `attempted_at` marker is written
-  before the first request, so a failed or killed run counts too. A run inside the week reports
-  `fallback` (with the error, or `interrupted`) when the last attempt did not end in a good check,
-  never `cached`. The marker is a write-once object with a random token. If another process already
+  64 MB. Only a 200 answer is read: a 206 Partial Content, a body shorter than its
+  `Content-Length` or a cut connection is refused, so a truncated file never lands. robots.txt and
+  its redirect hops are paced like every other request.
+- **Cadence**: after a good check, a dataset is asked again after 7 days. After a failed or killed
+  attempt it is asked again after 1 day, because the hosts answer HTTP 500 now and then. An
+  `attempted_at` marker is written before the first request, so a killed run counts as an attempt.
+  Until the retry, the dataset reports `fallback` (with the error, or `interrupted`), never `cached`. The marker is a write-once object with a random token. If another process already
   wrote the marker for that second, this run stands down (`busy`). On the homelab the wrapper also
-  takes a `flock` (a manual `--force` goes through the wrapper too), so runs in different seconds
+  takes a `flock` on `~/.cache/property-gov.lock`, the same file for an SSH shell and for systemd (a manual `--force` goes through the wrapper too), so runs in different seconds
   never overlap either. The wrapper uses its own checkout and venv, `~/jobs/data-lake-pipelines-property`,
   so it never changes the revision under the e-GP and NSO jobs. Each dataset's 7 days are counted from
   the time that dataset itself was reached in the run, not from when the process started. If the state
@@ -80,7 +81,8 @@ government hosts refuse GitHub-hosted runners: opend.data.go.th and the NSO alre
   copy, the file is not downloaded again (status `unchanged`). Without `last_modified` the file is
   always downloaded; `created` is only used to pick the newest resource.
 - **Checks before landing**: the file decodes in its encoding and has the required columns. The CSV is parsed
-  strictly: an unclosed quote fails the file. The NHIC answer must be UTF-8 JSON. The
+  strictly: an unclosed quote, or a row with more or fewer fields than the header (an unquoted
+  `12,500`, say), fails the file. The NHIC answer must be UTF-8 JSON. The
   price column holds a finite number in at least 99 % of rows; blank, missing, NaN and infinite values
   count as bad (the 2026-11-30 files have none). Minimum rows: condo 10,000, building 500, NHIC 500
   non-blank items, because the API pads its list with blank rows. A file that fails is not landed, and

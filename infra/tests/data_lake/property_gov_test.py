@@ -306,13 +306,13 @@ class PropertyGovTests(unittest.TestCase):
                 self.assertEqual(entry["status"], "fallback")
                 self.assertEqual(entry["key"], first["treasury-condo-valuation"]["key"])
 
-    def test_failure_is_not_retried_inside_the_week(self) -> None:
+    def test_failure_is_not_retried_inside_a_day(self) -> None:
         pages = default_pages(**{NHIC_URL: pg.PropertyGovError("HTTP 500")})
         self.assertEqual(
             self.run_once(FakeWeb(pages))["nhic-house-transfer"]["status"], "missing"
         )
         web = FakeWeb(default_pages())
-        self.run_once(web, NOW + timedelta(days=1), only=["nhic-house-transfer"])
+        self.run_once(web, NOW + timedelta(hours=12), only=["nhic-house-transfer"])
         self.assertEqual(web.calls, [])
 
     def test_json_shape_change_is_refused(self) -> None:
@@ -352,12 +352,12 @@ class PropertyGovTests(unittest.TestCase):
         self.assertIn(CONDO_URL, web.calls)
         self.assertEqual(report["treasury-condo-valuation"]["rows"], 10_002)
 
-    def test_failed_last_attempt_stays_fallback_inside_the_week(self) -> None:
+    def test_failed_last_attempt_stays_fallback_until_the_retry(self) -> None:
         self.run_once(FakeWeb(default_pages()))
         pages = default_pages(**{NHIC_URL: pg.PropertyGovError("HTTP 500")})
         self.run_once(FakeWeb(pages), NOW + timedelta(days=8))
         web = FakeWeb(default_pages())
-        report = self.run_once(web, NOW + timedelta(days=9))
+        report = self.run_once(web, NOW + timedelta(days=8, hours=12))
         self.assertEqual(web.calls, [])
         self.assertEqual(report["nhic-house-transfer"]["status"], "fallback")
         self.assertEqual(report["nhic-house-transfer"]["error"], "HTTP 500")
@@ -376,7 +376,7 @@ class PropertyGovTests(unittest.TestCase):
             self.run_once(killer, NOW + timedelta(days=8), only=["nhic-house-transfer"])  # type: ignore[arg-type]
         web = FakeWeb(default_pages())
         report = self.run_once(
-            web, NOW + timedelta(days=9), only=["nhic-house-transfer"]
+            web, NOW + timedelta(days=8, hours=12), only=["nhic-house-transfer"]
         )
         self.assertEqual(web.calls, [])
         self.assertEqual(
@@ -508,6 +508,41 @@ class PropertyGovTests(unittest.TestCase):
         off = default_pages(**{"https://catalog.treasury.go.th/robots.txt": pg.Redirect("https://evil.example/r")})
         report = self.run_once(FakeWeb(off), NOW + timedelta(minutes=1), force=True)
         self.assertEqual(report["treasury-condo-valuation"]["error"], "robots unreadable")
+
+    def test_rows_with_wrong_field_count_are_malformed(self) -> None:
+        dataset = pg.DATASETS["treasury-building-valuation"]
+        for extra in (b"999,x,90,y,12,500\n", b"999,x,90\n"):
+            with self.subTest(extra), self.assertRaises(pg.PropertyGovError):
+                pg.validate_csv(building_csv(rows=600) + extra, dataset)
+
+    def test_partial_content_is_refused(self) -> None:
+        class Response:
+            status = 206
+            headers = {"Content-Length": "4"}
+
+            def read(self, limit: int) -> bytes:
+                return b"abcd"
+
+        with self.assertRaises(pg.PropertyGovError):
+            pg.read_complete(Response())
+
+    def test_robots_redirect_hops_are_paced(self) -> None:
+        moved = "https://catalog.treasury.go.th/static/robots.txt"
+        clock = iter(range(0, 1000))
+        web = FakeWeb(default_pages(**{"https://catalog.treasury.go.th/robots.txt": pg.Redirect(moved),
+                                       moved: b"User-agent: *\nAllow: /\n", CONDO_URL: b"ok"}))
+        polite = pg.Polite(web, sleep=self.sleeps.append, clock=lambda: float(next(clock)))
+        polite.get(CONDO_URL)
+        self.assertEqual(web.calls, ["https://catalog.treasury.go.th/robots.txt", moved, CONDO_URL])
+        self.assertEqual(len(self.sleeps), 2)  # before the robots hop and before the file
+        self.assertTrue(all(s >= 8 for s in self.sleeps))
+
+    def test_a_failed_source_is_tried_again_the_next_day(self) -> None:
+        self.run_once(FakeWeb(default_pages(**{NHIC_URL: pg.PropertyGovError("HTTP 500")})))
+        web = FakeWeb(default_pages())
+        report = self.run_once(web, NOW + timedelta(days=1, minutes=1), only=["nhic-house-transfer"])
+        self.assertIn(NHIC_URL, web.calls)
+        self.assertEqual(report["nhic-house-transfer"]["status"], "fresh")
 
     def test_only_allowed_hosts_and_https(self) -> None:
         fetch = pg.http_fetch()
