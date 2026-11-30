@@ -177,7 +177,9 @@ def _refresh(store: ObjectStore, fetch: Fetch, table: str, columns: tuple[str, .
     return check
 
 
-def resolve(store: ObjectStore, fetch: Fetch | None, workdir: Path, now: datetime) -> dict[str, Any]:
+def resolve(
+    store: ObjectStore, fetch: Fetch | None, workdir: Path, now: datetime, *, force: bool = False
+) -> dict[str, Any]:
     """Local normalised CSVs for dbt plus what was used, per logical table.
 
     Returns ``{"employment": {...}, "wages": {...}}`` where each entry has ``path`` (local file), ``bronze_key``,
@@ -191,7 +193,7 @@ def resolve(store: ObjectStore, fetch: Fetch | None, workdir: Path, now: datetim
         status, error = "cached", None
         # At most one request a day, counting failed ones (a failure leaves an attempted_at marker).
         attempted = _latest_attempt(store, table)
-        due = attempted is None or now - attempted >= REFRESH
+        due = force or attempted is None or now - attempted >= REFRESH
         if not due or fetch is None:
             status = "cached" if latest else "missing"
         else:
@@ -232,12 +234,15 @@ def main() -> int:
     runs on the homelab (deploy/homelab/gov-procurement); the jobs marts run then reads the Bronze copies."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-lake-uri", default=os.environ.get("SOLO_EMPIRE_DATA_LAKE_URI", ""))
+    parser.add_argument("--force", action="store_true", help="ask the NSO now, even within 24 h of the last request")
     args = parser.parse_args()
     if not args.data_lake_uri:
         print(json.dumps({"status": "failed", "error": "no data lake URI"}))
         return 2
     with tempfile.TemporaryDirectory(prefix="nso-lfs-") as temp_dir:
-        used = resolve(ObjectStore(args.data_lake_uri), http_fetch(), Path(temp_dir), datetime.now(timezone.utc))
+        used = resolve(
+            ObjectStore(args.data_lake_uri), http_fetch(), Path(temp_dir), datetime.now(timezone.utc), force=args.force
+        )
     # Statuses, keys and error classes only (the log may be public).
     tables = {
         name: {"status": entry["status"], "key": entry.get("bronze_key"),
