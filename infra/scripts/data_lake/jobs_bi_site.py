@@ -29,7 +29,7 @@ DEFAULT_OUT = SITE_DIR / "build"
 SITE_NAME = "Jobs insights"
 NAV = [
     ("/", "Overview"), ("/boards/", "Boards"), ("/skills/", "Skills"), ("/companies/", "Companies"),
-    ("/pay-growth/", "Pay × growth"),
+    ("/pay-growth/", "Pay × growth"), ("/thai-pay-growth/", "Thai pay × growth"),
 ]
 STYLESHEETS = ["/assets/design-floor/tokens.css", "/assets/app-theme.css", "/assets/site.css"]
 DAILY_WINDOW_DAYS = 90
@@ -37,6 +37,31 @@ QUIET_DAYS = 14
 GROWTH_MIN_PREV = 20  # a family needs this many postings in the earlier 28 days to get a growth figure
 SALARY_MIN = 10  # and this many salaries to get a median on the pay × growth chart
 OPEN_SHARE = 0.10  # dots of families with at least this share of recent postings open to Thailand are green
+THAI_MIN_PREV_K = 50  # an industry needs this many thousand employed in the earlier 4 quarters to be plotted
+# Short chart labels for the NSO industry names (the table shows the full name); others keep the full name.
+THAI_SHORT = {
+    "การก่อสร้าง": "ก่อสร้าง",
+    "การขนส่ง และสถานที่เก็บสินค้า": "ขนส่ง/คลังสินค้า",
+    "การขายส่ง และการขายปลีก การซ่อมยานยนต์": "ค้าส่ง/ค้าปลีก",
+    "การจัดหาน้ำ การจัดการและการบำบัดน้ำเสียของเสีย และสิ่งปฏิกูล": "น้ำ/ของเสีย",
+    "การทำเหมืองแร่ และเหมืองหิน": "เหมืองแร่",
+    "การบริหารราชการ การป้องกันประเทศ การประกันสังคม": "ราชการ/กลาโหม",
+    "การผลิต": "การผลิต",
+    "การศึกษา": "การศึกษา",
+    "กิจกรรมการจ้างงานในครัวเรือนส่วนบุคคล การผลิตสินค้าและบริการที่ทำขึ้นเองเพื่อใช้ในครัวเรือน": "งานในครัวเรือน",
+    "กิจกรรมการบริหารและการบริการสนับสนุน": "บริการสนับสนุน",
+    "กิจกรรมขององค์การระหว่างประเทศ": "องค์การระหว่างประเทศ",
+    "กิจกรรมด้านสุขภาพและงานสังคมสงเคราะห์": "สุขภาพ/สังคมสงเคราะห์",
+    "กิจกรรมทางการเงินและการประกันภัย": "การเงิน/ประกันภัย",
+    "กิจกรรมทางวิชาชีพ วิทยาศาสตร์ และเทคนิค": "วิชาชีพ/วิทยาศาสตร์",
+    "กิจกรรมบริการด้านอื่นๆ": "บริการอื่นๆ",
+    "กิจกรรมอสังหาริมทรัพย์": "อสังหาริมทรัพย์",
+    "ข้อมูลข่าวสารและการสื่อสาร": "ไอที/สื่อสาร",
+    "ที่พักแรมและบริการด้านอาหาร": "โรงแรม/อาหาร",
+    "ศิลปะ ความบันเทิง และนันทนาการ": "บันเทิง/นันทนาการ",
+    "เกษตรกรรม การป่าไม้ และการประมง": "เกษตร/ประมง",
+    "ไฟฟ้า ก๊าซ ไอน้ำและระบบปรับอากาศ": "ไฟฟ้า/ก๊าซ",
+}
 SERIES_COLORS = 6  # boards beyond the top 6 in the window share "Other" (.s6)
 HEADERS = """/*
   Content-Security-Policy: default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
@@ -54,6 +79,7 @@ class Snapshot:
     skills: list[dict[str, Any]]
     companies: list[dict[str, Any]]
     pay_growth: list[dict[str, Any]] | None = None  # None: a Gold from before jobs_pay_growth existed
+    thai_pay_growth: list[dict[str, Any]] | None = None  # None: a Gold from before jobs_thai_pay_growth existed
 
 
 def _rows(con: Any, sql: str, params: list[Any] | None = None) -> list[dict[str, Any]]:
@@ -92,9 +118,12 @@ def load_snapshot(database: Path) -> Snapshot:
             "select company, postings_30d, postings_total, boards, last_posted_date "
             "from jobs_company_hiring order by postings_30d desc, postings_total desc, company_key",
         )
-        has_pay_growth = (con.execute(
-            "select count(*) from information_schema.tables where table_name = 'jobs_pay_growth'"
-        ).fetchone() or (0,))[0]
+        def has(table: str) -> bool:
+            return bool((con.execute(
+                "select count(*) from information_schema.tables where table_name = ?", [table]
+            ).fetchone() or (0,))[0])
+
+        has_pay_growth = has("jobs_pay_growth")
         pay_growth = (
             _rows(
                 con,
@@ -104,9 +133,18 @@ def load_snapshot(database: Path) -> Snapshot:
             if has_pay_growth
             else None
         )
+        thai_pay_growth = (
+            _rows(
+                con,
+                "select as_of_year, as_of_quarter, industry, employed_k_4q, employed_k_prev_4q, quarters_4q, "
+                "quarters_prev_4q, wage_baht, wage_year, wage_quarter from jobs_thai_pay_growth order by industry",
+            )
+            if has("jobs_thai_pay_growth")
+            else None
+        )
     finally:
         con.close()
-    return Snapshot(meta, daily, boards, skills, companies, pay_growth)
+    return Snapshot(meta, daily, boards, skills, companies, pay_growth, thai_pay_growth)
 
 
 # ---------------------------------------------------------------- rendering
@@ -454,19 +492,51 @@ def _fmt_pct(value: float | None) -> str:
     return "—" if value is None else f"{value:+.0f}%"
 
 
+def _glyphs(text: str) -> int:
+    """Characters that take width: Thai vowel and tone marks above or below a letter take none."""
+    return sum(1 for ch in text if not ("\u0e31" == ch or "\u0e34" <= ch <= "\u0e3a" or "\u0e47" <= ch <= "\u0e4e"))
+
+
 def _fmt_usd(value: Any) -> str:
     return "—" if value is None else f"${float(value) / 1000:,.0f}K"
 
 
-def _pay_growth_chart(overall: float | None, points: list[dict[str, Any]]) -> str:
-    width, height, left, right, top, bottom = 900, 520, 64, 24, 28, 44
+@dataclass(frozen=True)
+class QuadrantText:
+    """What a pay × growth chart says: money format, axis step floor and every label."""
+
+    money: Any  # value -> label text
+    min_step: int
+    whole: str  # the reference group, as in "All postings (+5%)"
+    mid: str  # as in "Median of families $120K"
+    share: str  # corner wording: "gaining share" / "losing share" (of this)
+    x_caption: str
+    title: str
+    unit: str  # plural noun for the description, "role families"
+    noun: str  # what the table lists, "family"
+    pct: Any = None  # growth label format; None: whole percent
+    height: int = 520
+    max_shift: int = 12  # how many 30px steps a label may move from its dot before it is left off the chart
+
+
+US_TEXT = QuadrantText(
+    money=lambda v: _fmt_usd(v), min_step=5000, whole="All postings", mid="Median of families", share="share",
+    x_caption="Growth against all postings: last 28 days vs the 28 before",
+    title="Median advertised salary against growth in postings, per role family",
+    unit="role families", noun="family",
+)
+
+
+def _pay_growth_chart(overall: float | None, points: list[dict[str, Any]], words: QuadrantText = US_TEXT) -> str:
+    pct = words.pct or _fmt_pct
+    width, height, left, right, top, bottom = 900, words.height, 64, 24, 28, 44
     plot_w, plot_h = width - left - right, height - top - bottom
     xs = [p["growth"] for p in points] + [0.0]
     x_step = _nice_step((max(xs) - min(xs)) / 6 or 1)
     x_lo = x_step * ((min(xs) // x_step) - (1 if min(xs) % x_step == 0 else 0))
     x_hi = x_step * (-(-max(xs) // x_step) + (1 if max(xs) % x_step == 0 else 0))
     ys = [p["salary"] for p in points]
-    y_step = max(_nice_step((max(ys) - min(ys)) / 5 or 10000), 5000)  # labels are whole $K
+    y_step = max(_nice_step((max(ys) - min(ys)) / 5 or 10000), words.min_step)  # labels are whole thousands
     y_lo = y_step * (min(ys) // y_step - 1)
     y_hi = y_step * (-(-max(ys) // y_step) + 1)
 
@@ -487,24 +557,24 @@ def _pay_growth_chart(overall: float | None, points: list[dict[str, Any]]) -> st
     while value <= y_hi:
         y = y_of(value)
         parts.append(f'<line class="grid" x1="{left}" x2="{width - right}" y1="{y:.1f}" y2="{y:.1f}"/>')
-        parts.append(f'<text x="{left - 6}" y="{y + 4:.1f}" text-anchor="end">{_fmt_usd(value)}</text>')
+        parts.append(f'<text x="{left - 6}" y="{y + 4:.1f}" text-anchor="end">{words.money(value)}</text>')
         value += y_step
     mid_pay = sorted(ys)[len(ys) // 2] if len(ys) % 2 else sum(sorted(ys)[len(ys) // 2 - 1:len(ys) // 2 + 1]) / 2
     parts.append(f'<line class="ref" x1="{x_of(0):.1f}" x2="{x_of(0):.1f}" y1="{top}" y2="{top + plot_h}"/>')
     parts.append(
-        f'<text class="ref-label" x="{x_of(0) + 4:.1f}" y="{top + plot_h - 6}">All postings ({_fmt_pct(overall)})</text>'
+        f'<text class="ref-label" x="{x_of(0) + 4:.1f}" y="{top + plot_h - 6}">{words.whole} ({pct(overall)})</text>'
     )
     parts.append(
         f'<line class="ref" x1="{left}" x2="{width - right}" y1="{y_of(mid_pay):.1f}" y2="{y_of(mid_pay):.1f}"/>'
     )
     parts.append(
-        f'<text class="ref-label" x="{left + 4}" y="{y_of(mid_pay) + 16:.1f}">Median of families {_fmt_usd(mid_pay)}</text>'
+        f'<text class="ref-label" x="{left + 4}" y="{y_of(mid_pay) + 16:.1f}">{words.mid} {words.money(mid_pay)}</text>'
     )
     corners = (
-        (left + 6, top + 14, "start", "High pay · losing share"),
-        (width - right - 6, top + 14, "end", "High pay · gaining share"),
-        (left + 6, top + plot_h - 22, "start", "Lower pay · losing share"),
-        (width - right - 6, top + plot_h - 22, "end", "Lower pay · gaining share"),
+        (left + 6, top + 14, "start", f"High pay · losing {words.share}"),
+        (width - right - 6, top + 14, "end", f"High pay · gaining {words.share}"),
+        (left + 6, top + plot_h - 22, "start", f"Lower pay · losing {words.share}"),
+        (width - right - 6, top + plot_h - 22, "end", f"Lower pay · gaining {words.share}"),
     )
     parts += [f'<text class="corner" x="{x}" y="{y}" text-anchor="{anchor}">{label}</text>' for x, y, anchor, label in corners]
     # Labels: right of the dot (left near the right edge); a label that would overlap one already placed tries
@@ -514,40 +584,99 @@ def _pay_growth_chart(overall: float | None, points: list[dict[str, Any]]) -> st
     spots = {p["family"]: (x_of(p["growth"]), y_of(p["salary"])) for p in points}
     # Every dot is an obstacle from the start, so no label is drawn over another family's dot.
     placed: list[tuple[float, float, float, float]] = [(x - 9, y - 9, x + 9, y + 9) for x, y in spots.values()]
-    # So are the reference and corner labels drawn above (text bottom-left at x, y; estimated widths).
+    # The reference and corner labels drawn above are fixed obstacles too (text bottom-left at x, y; estimated
+    # widths).
+    fixed: list[tuple[float, float, float, float]] = []
     for x0, y0, text, size in (
-        (left + 4, y_of(mid_pay) + 16, f"Median of families {_fmt_usd(mid_pay)}", 7.0),
-        (x_of(0) + 4, top + plot_h - 6, f"All postings ({_fmt_pct(overall)})", 7.0),
+        (left + 4, y_of(mid_pay) + 16, f"{words.mid} {words.money(mid_pay)}", 7.0),
+        (x_of(0) + 4, top + plot_h - 6, f"{words.whole} ({pct(overall)})", 7.0),
         *((cx if anchor == "start" else cx - 8.5 * len(label), cy, label, 8.5) for cx, cy, anchor, label in corners),
     ):
-        placed.append((x0, y0 - 13, x0 + size * len(text), y0 + 3))
+        fixed.append((x0, y0 - 13, x0 + size * len(text), y0 + 3))
+    # And the two dashed reference lines, so no label sits on one. A leader may cross these fixed texts and lines,
+    # never a dot or another dot's label.
+    fixed += [
+        (x_of(0) - 1, top, x_of(0) + 1, top + plot_h),
+        (left, y_of(mid_pay) - 1, width - right, y_of(mid_pay) + 1),
+    ]
 
-    def clear(box: tuple[float, float, float, float]) -> bool:
+    # Points along every leader line drawn so far: a later label must not cover one. Leaders never cross each other.
+    leader_points: list[tuple[float, float]] = []
+    leader_lines: list[tuple[float, float, float, float]] = []
+
+    def crosses_leader(x1: float, y1: float, x2: float, y2: float) -> bool:
+        def turn(ax: float, ay: float, bx: float, by: float, cx: float, cy: float) -> float:
+            return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+
+        for x3, y3, x4, y4 in leader_lines:
+            d1, d2 = turn(x3, y3, x4, y4, x1, y1), turn(x3, y3, x4, y4, x2, y2)
+            d3, d4 = turn(x1, y1, x2, y2, x3, y3), turn(x1, y1, x2, y2, x4, y4)
+            if d1 * d2 < 0 and d3 * d4 < 0:
+                return True
+        return False
+
+    def inside(px: float, py: float, b: tuple[float, float, float, float]) -> bool:
+        return b[0] < px < b[2] and b[1] < py < b[3]
+
+    def leader(x: float, y: float, tx: float, ty: float) -> list[tuple[float, float]]:
+        """Points every 2px along a leader, leaving out the part on its own dot (any other dot still counts)."""
+        length = ((tx - x) ** 2 + (ty - y) ** 2) ** 0.5
+        own = (x - 9, y - 9, x + 9, y + 9)
+        points = [(x + (tx - x) * i * 2 / length, y + (ty - y) * i * 2 / length) for i in range(int(length // 2) + 1)]
+        return [p for p in points if not inside(p[0], p[1], own)]
+
+    def clear(box: tuple[float, float, float, float], line: list[tuple[float, float]]) -> bool:
         if box[0] < left or box[2] > width - right or box[1] < top or box[3] > top + plot_h:
             return False
-        return all(box[2] <= b[0] or box[0] >= b[2] or box[3] <= b[1] or box[1] >= b[3] for b in placed)
+        if any(inside(px, py, box) for px, py in leader_points):
+            return False
+        if any(inside(px, py, b) for px, py in line for b in placed):  # its leader crosses no label or dot
+            return False
+        return all(box[2] <= b[0] or box[0] >= b[2] or box[3] <= b[1] or box[1] >= b[3] for b in placed + fixed)
 
     unlabelled: list[str] = []
     diamonds: list[str] = []
     circles: list[str] = []
     labels: list[str] = []
-    for point in sorted(points, key=lambda p: (-p["salary"], p["growth"], p["family"])):
+    def neighbours(point: dict[str, Any]) -> int:
+        px, py = spots[point["family"]]
+        return sum(1 for qx, qy in spots.values() if abs(qx - px) < 120 and abs(qy - py) < 60)
+
+    # Dots in a crowd pick their spot first, while there is still room near them; then by salary.
+    for point in sorted(points, key=lambda p: (-neighbours(p), -p["salary"], p["growth"], p["family"])):
         x, y = spots[point["family"]]
-        detail = f'{_fmt_usd(point["salary"])} · {_fmt_pct(point["growth"])}'
-        label_w = max(8.5 * len(point["family"]), 7.0 * len(detail))
+        detail = f'{words.money(point["salary"])} · {pct(point["growth"])}'
+        label_w = max(8.5 * _glyphs(point["family"]), 7.0 * len(detail))
         first = "end" if x > width - right - 160 else "start"
         sides = [first, "start" if first == "end" else "end"]
 
-        def box(side: str, dy: float) -> tuple[float, float, float, float]:
-            x0 = x + 11 if side == "start" else x - 11 - label_w
+        def anchor_x(side: str, dx: float) -> float:
+            return x + 11 + dx if side == "start" else x - 11 - dx
+
+        def box(side: str, dy: float, dx: float = 0.0) -> tuple[float, float, float, float]:
+            x0 = anchor_x(side, dx) if side == "start" else anchor_x(side, dx) - label_w
             return (x0, y - 14 + dy, x0 + label_w, y + 16 + dy)
 
-        found = None
-        for shift in range(12):
-            candidates = [(s, 30.0 * shift) for s in sides] + ([(s, -30.0 * shift) for s in sides] if shift else [])
-            found = next((c for c in candidates if clear(box(*c))), None)
-            if found:
-                break
+        # The nearest free spot wins: beside the dot, else the shortest leader up, down or further out sideways.
+        candidates = sorted(
+            (
+                (s, 30.0 * shift * sign, dx)
+                for shift in range(words.max_shift)
+                for sign in ((1, -1) if shift else (1,))
+                for dx in (0.0, 40.0, 80.0, 120.0, 160.0)
+                for s in sides
+            ),
+            key=lambda c: (c[1] ** 2 + c[2] ** 2, sides.index(c[0]), -c[1]),
+        )
+        found = next(
+            (c for c in candidates
+             if not (c[1] or c[2])
+             and clear(box(*c), [])
+             or (c[1] or c[2])
+             and not crosses_leader(x, y, anchor_x(c[0], c[2]), y + c[1])
+             and clear(box(*c), leader(x, y, anchor_x(c[0], c[2]), y + c[1]))),
+            None,
+        )
         tip = f"<title>{escape(point['family'])}: {detail}</title>"
         # Open to Thailand: a diamond as well as green, so the state does not rest on colour alone.
         if point["open"]:
@@ -560,10 +689,12 @@ def _pay_growth_chart(overall: float | None, points: list[dict[str, Any]]) -> st
         if found is None:
             unlabelled.append(point["family"])
             continue
-        side, dy = found
-        placed.append(box(side, dy))
-        tx = x + (11 if side == "start" else -11)
-        if dy:
+        side, dy, dx = found
+        placed.append(box(side, dy, dx))
+        tx = anchor_x(side, dx)
+        if dy or dx:
+            leader_points.extend(leader(x, y, tx, y + dy))
+            leader_lines.append((x, y, tx, y + dy))
             labels.append(f'<line class="leader" x1="{x:.1f}" y1="{y:.1f}" x2="{tx:.1f}" y2="{y + dy:.1f}"/>')
         labels.append(
             f'<text class="dot-label" x="{tx:.1f}" y="{y - 2 + dy:.1f}" text-anchor="{side}">'
@@ -571,17 +702,16 @@ def _pay_growth_chart(overall: float | None, points: list[dict[str, Any]]) -> st
             f'<text x="{tx:.1f}" y="{y + 12 + dy:.1f}" text-anchor="{side}">{detail}</text>'
         )
     parts += diamonds + circles + labels
-    parts.append(f'<text x="{left + plot_w / 2:.1f}" y="{height - 4}" text-anchor="middle">'
-                 "Growth against all postings: last 28 days vs the 28 before</text>")
+    parts.append(f'<text x="{left + plot_w / 2:.1f}" y="{height - 4}" text-anchor="middle">{words.x_caption}</text>')
     return (
         '<div class="chart-wrap" tabindex="0" role="region" aria-label="Pay and growth chart, scrolls sideways">'
         f'<svg class="chart scatter" viewBox="0 0 {width} {height}" role="img" aria-labelledby="pg-title pg-desc">'
-        '<title id="pg-title">Median advertised salary against growth in postings, per role family</title>'
-        f'<desc id="pg-desc">{len(points)} role families; the table below lists every family and its numbers.</desc>'
+        f'<title id="pg-title">{words.title}</title>'
+        f'<desc id="pg-desc">{len(points)} {words.unit}; the table below lists every {words.noun} and its numbers.</desc>'
         f"{''.join(parts)}</svg></div>"
         + (
             f'<p class="muted">No room for the label of {escape(", ".join(sorted(unlabelled)))} on the chart; '
-            "the table lists every family.</p>"
+            f"the table lists every {words.noun}.</p>"
             if unlabelled else ""
         )
     )
@@ -650,6 +780,132 @@ def render_pay_growth(snapshot: Snapshot) -> str:
     return _page("Pay × growth", "/pay-growth/", "".join(body), snapshot.meta)
 
 
+def _fmt_baht(value: Any) -> str:
+    return "—" if value is None else f"฿{float(value):,.0f}"
+
+
+def _fmt_thousand(value: Any) -> str:
+    """Employed persons in thousands; "—" when the survey has no figure for the window (0 is a real zero)."""
+    return "—" if value is None else f"{float(value):,.0f}"
+
+
+def _fmt_quarter(year_be: Any, quarter: Any) -> str:
+    """Quarter as the NSO writes it (Buddhist era) and in the common era: "Q3 2026 (ไตรมาส 3/2569)"."""
+    if year_be is None or quarter is None:
+        return "—"
+    return f"Q{int(quarter)} {int(year_be) - 543} (ไตรมาส {int(quarter)}/{int(year_be)})"
+
+
+def _fmt_baht_k(value: Any) -> str:
+    """Chart form: thousands with one decimal (฿28.1K); the table shows whole baht."""
+    return "—" if value is None else f"฿{float(value) / 1000:,.1f}K".replace(".0K", "K")
+
+
+def _fmt_pct1(value: float | None) -> str:
+    """Growth with one decimal; a figure that rounds to zero reads 0.0%, never -0.0%."""
+    if value is None:
+        return "—"
+    return "0.0%" if round(value, 1) == 0 else f"{value:+.1f}%"
+
+
+THAI_TEXT = QuadrantText(
+    money=_fmt_baht_k, min_step=2000, pct=_fmt_pct1, height=680, max_shift=6, whole="All industries",
+    mid="Median of industries", share="share",
+    x_caption="Growth in employment against all industries: last 4 quarters vs the 4 before",
+    title="Average monthly wage against growth in employment, per industry in Thailand",
+    unit="industries", noun="industry",
+)
+
+
+def _thai_complete(row: dict[str, Any]) -> bool:
+    return int(row["quarters_4q"]) == 4 and int(row["quarters_prev_4q"]) == 4
+
+
+def thai_pay_growth_points(snapshot: Snapshot) -> tuple[float | None, list[dict[str, Any]]]:
+    """Growth of all industries together, and the industries the chart plots, labelled with their short names.
+
+    A point's ``growth`` is relative to all industries together, so a survey-wide shift (a new population base lifts every
+    industry at once) cancels out. Only industries with four quarters in both windows count, in the total too.
+    """
+    rows = [r for r in (snapshot.thai_pay_growth or []) if _thai_complete(r)]
+    before = sum(float(r["employed_k_prev_4q"]) for r in rows)
+    overall = 100.0 * (sum(float(r["employed_k_4q"]) for r in rows) - before) / before if before > 0 else None
+    points = []
+    for row in rows:
+        prev = float(row["employed_k_prev_4q"])
+        if prev < THAI_MIN_PREV_K or row["wage_baht"] is None:
+            continue
+        growth = _relative(100.0 * (float(row["employed_k_4q"]) - prev) / prev, overall)
+        if growth is None:
+            continue
+        name = str(row["industry"])
+        points.append({"family": THAI_SHORT.get(name, name), "growth": growth, "salary": float(row["wage_baht"]),
+                       "open": False})
+    return overall, points
+
+
+def render_thai_pay_growth(snapshot: Snapshot) -> str:
+    rows = snapshot.thai_pay_growth
+    first = (rows or [{}])[0]
+    as_of = _fmt_quarter(first.get("as_of_year"), first.get("as_of_quarter"))
+    wage_at = _fmt_quarter(first.get("wage_year"), first.get("wage_quarter"))
+    body = [
+        "<h1>Thai pay × growth</h1>",
+        '<p class="lede">Industries in Thailand from the Labour Force Survey of the National Statistical Office, '
+        f"up to {escape(as_of)}.</p>"
+        '<ul class="notes">'
+        f"<li><strong>Up</strong>: higher average monthly wage of employees, in baht, {escape(wage_at)}.</li>"
+        "<li><strong>Right</strong>: employment growing faster than in all industries together, last 4 quarters against the 4 "
+        "before. 0% keeps its share.</li>"
+        "</ul>",
+    ]
+    if rows is None:
+        body.append("<p>This Gold run has no Thai pay × growth mart yet; the next run adds it.</p>")
+        return _page("Thai pay × growth", "/thai-pay-growth/", "".join(body), snapshot.meta)
+    if not rows:
+        body.append("<p>The NSO tables have not been read yet; the next run that reaches the NSO fills this page.</p>")
+        return _page("Thai pay × growth", "/thai-pay-growth/", "".join(body), snapshot.meta)
+    overall, points = thai_pay_growth_points(snapshot)
+    if len(points) >= 2:
+        body.append('<p class="muted chart-hint">Swipe the chart sideways to see all of it.</p>')
+        body.append(_pay_growth_chart(overall, points, THAI_TEXT))
+    else:
+        body.append("<p>Too few industries pass the floors to draw the chart; the table lists them all.</p>")
+    table_rows = []
+    for row in sorted(rows, key=lambda r: (-(r["wage_baht"] or 0), str(r["industry"]))):
+        complete = _thai_complete(row)
+        prev, now = row["employed_k_prev_4q"], row["employed_k_4q"]
+        growth = 100.0 * (float(now) - float(prev)) / float(prev) if complete and prev and now is not None else None
+        name = str(row["industry"])
+        table_rows.append(
+            f"<tr><th scope=\"row\">{escape(name)}</th>"
+            f"<td class=\"num\">{_fmt_baht(row['wage_baht'])}</td>"
+            f"<td class=\"num\">{_fmt_pct1(_relative(growth, overall))}</td><td class=\"num\">{_fmt_pct1(growth)}</td>"
+            f"<td class=\"num\">{_fmt_thousand(now)}</td><td class=\"num\">{_fmt_thousand(prev)}</td></tr>"
+        )
+    body.append(
+        _table(
+            "thai-pay-growth", "Industries: average monthly wage and growth in employment",
+            [("Industry", False), ("Wage / month", True), ("Vs all industries", True), ("Growth", True),
+             ("Employed, last 4 quarters (thousand)", True), ("4 quarters before", True)],
+            table_rows, "Thai pay and growth table",
+        )
+    )
+    body.append(
+        '<ul class="notes muted">'
+        f"<li>Plotted: industries with {THAI_MIN_PREV_K} thousand or more employed in the earlier 4 quarters and "
+        "four quarters in both windows; “—” when a window is not complete.</li>"
+        "<li>Employed is the mean of four quarters, summed over every region. The wage is the survey's average "
+        "for employees in one quarter, not a median, and an industry mixes many jobs.</li>"
+        f"<li>All industries: every industry with four quarters in both windows; together they grew "
+        f"{_fmt_pct1(overall)}. From 2026 Q1 the survey's counts rose in every region at once, so each industry is "
+        "compared with all industries together. One year against the year before, not a projection."
+        "</li>"
+        '<li>Source: สำนักงานสถิติแห่งชาติ, NSO catalog tables OS_02_0002_05 and LFS_02_20545_18, CC BY.</li></ul>'
+    )
+    return _page("Thai pay × growth", "/thai-pay-growth/", "".join(body), snapshot.meta)
+
+
 def render_not_found(snapshot: Snapshot) -> str:
     body = '<h1>Page not found</h1><p>That page does not exist. <a href="/">Back to the overview</a>.</p>'
     return _page("Page not found", "", body, snapshot.meta)
@@ -663,6 +919,7 @@ def build_site(database: Path, out_dir: Path) -> dict[str, Any]:
         "skills/index.html": render_skills(snapshot),
         "companies/index.html": render_companies(snapshot),
         "pay-growth/index.html": render_pay_growth(snapshot),
+        "thai-pay-growth/index.html": render_thai_pay_growth(snapshot),
         "404.html": render_not_found(snapshot),
     }
     if out_dir.exists():

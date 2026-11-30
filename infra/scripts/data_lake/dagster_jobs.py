@@ -49,6 +49,7 @@ from data_lake.jobs_marts import (  # noqa: E402
     JOBS_MARTS,
     run_jobs_marts,
 )
+from data_lake import nso_labour  # noqa: E402
 from data_lake.product_adapter import default_data_lake_uri  # noqa: E402
 from data_lake.silver import _canonical_json  # noqa: E402
 from data_lake.storage import ObjectStore  # noqa: E402
@@ -71,6 +72,9 @@ def _key(layer: str, name: str) -> dg.AssetKey:
 
 
 BRONZE_KEYS = {name: _key("bronze", name) for name in (MAIN_DATASET, *SIDE_DATASETS)}
+# NSO Labour Force Survey tables (Bronze CSV, nso_labour.py): the only input of the Thai pay × growth mart.
+NSO_MART = "jobs_thai_pay_growth"
+NSO_KEYS = {name: _key("bronze", f"nso_{name}") for name in nso_labour.TABLES}
 SILVER_KEY = _key("silver", MAIN_DATASET)
 SIDE_SILVER_KEYS = {name: _key("silver", name) for name in SIDE_DATASETS}
 MART_KEYS = {mart: _key("gold", mart) for mart in JOBS_MARTS}
@@ -87,6 +91,16 @@ bronze_specs = [
         metadata={"layer": "bronze", "privacy_class": "internal"},
     )
     for name, key in BRONZE_KEYS.items()
+] + [
+    dg.AssetSpec(
+        key,
+        group_name=GROUP,
+        description=f"NSO table {nso_labour.TABLES[name][0]} as raw CSV in Bronze (fetched by the jobs marts run).",
+        kinds={"r2", "csv"},
+        owners=["team:nso"],
+        metadata={"layer": "bronze", "privacy_class": "public"},
+    )
+    for name, key in NSO_KEYS.items()
 ]
 
 lake_specs = [
@@ -115,7 +129,7 @@ lake_specs = [
     *[
         dg.AssetSpec(
             key,
-            deps=[SILVER_KEY],
+            deps=list(NSO_KEYS.values()) if mart == NSO_MART else [SILVER_KEY],
             group_name=GROUP,
             description=f"Gold mart {mart} (dbt-duckdb model marts/jobs/{mart}).",
             kinds={"dbt", "duckdb", "parquet"},
@@ -293,6 +307,7 @@ def jobs_lake(
         max_invalid_ratio=config.max_invalid_ratio,
         stale_hours=config.stale_hours,
         now=datetime.fromisoformat(config.now) if config.now else None,
+        nso_fetch=nso_labour.entrypoint_fetch(),
     )
     context.log.info(
         f"jobs marts {result['status']} gold_run_id={result['gold_run_id']}"

@@ -19,6 +19,9 @@ from data_lake.ingest import ingest_payload  # noqa: E402
 from data_lake.query import query_parquet  # noqa: E402
 from data_lake.storage import ObjectStore  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from nso_fixture import MANUFACTURING, PROFESSIONAL, fixture_fetch  # noqa: E402
+
 NOW = datetime(2026, 10, 22, 12, 0, tzinfo=timezone.utc)
 
 
@@ -89,6 +92,7 @@ class JobsMartsTests(unittest.TestCase):
         # The fixture quarantines 1 of 5 rows on purpose; the real default
         # (0.02) is covered by test_quality_gate_failure_writes_no_gold.
         kwargs.setdefault("max_invalid_ratio", 0.25)
+        kwargs.setdefault("nso_fetch", fixture_fetch())
         return run_jobs_marts(data_lake_uri=root, **kwargs)
 
     def _rows(self, root, result, mart, sql):
@@ -320,6 +324,135 @@ class JobsMartsTests(unittest.TestCase):
                 ("2026-10-22", "backend", 3, 1, 1, 3, 120000.0),
                 ("2026-10-22", "data engineer", 0, 1, 0, 0, None),
             ])
+
+    def test_thai_pay_growth_averages_four_quarters_per_industry(self):
+        with tempfile.TemporaryDirectory() as root:
+            _ingest(root, FIXTURE_JOBS)
+            result = self._run(root)
+            self.assertEqual({e["status"] for e in result["nso_lfs"].values()}, {"fresh"})
+            rows = self._rows(
+                root, result, "jobs_thai_pay_growth",
+                "SELECT as_of_year, as_of_quarter, industry, employed_k_4q, employed_k_prev_4q, quarters_4q, "
+                "quarters_prev_4q, wage_baht, wage_year, wage_quarter FROM lake_table ORDER BY industry",
+            )
+            by_name = {row["industry"]: row for row in rows}
+            # "ไม่ทราบ" is dropped; "อื่น ๆ" and the cut wage name meet their employment rows.
+            self.assertNotIn("ไม่ทราบ", by_name)
+            self.assertEqual(len(rows), 6)
+            # Two regions summed, the ninth (oldest) quarter left out; the wage is the newest national quarter
+            # (regional and NOT IN CASE rows ignored).
+            self.assertEqual(
+                tuple(by_name[MANUFACTURING].values()),
+                (2569, 3, MANUFACTURING, 220.0, 200.0, 4, 4, 16000.0, 2569, 3),
+            )
+            self.assertEqual(by_name[PROFESSIONAL]["wage_baht"], 30000.0)
+            self.assertEqual(by_name["กิจกรรมบริการด้านอื่นๆ"]["wage_baht"], 9000.0)
+            store = ObjectStore(root)
+            manifest = json.loads(store.get_bytes(result["manifest_key"]))
+            self.assertEqual(
+                manifest["input"]["nso_lfs"]["wages"]["bronze_key"],
+                result["nso_lfs"]["wages"]["bronze_key"],
+            )
+            # The raw bytes are in Bronze unchanged (byte-order marks and all).
+            raw = store.get_bytes(result["nso_lfs"]["employment"]["bronze_key"])
+            self.assertTrue(raw.startswith("\ufeff\ufeff".encode("utf-8")))
+
+    def test_thai_wage_falls_back_to_the_newest_quarter_with_national_rows(self):
+        with tempfile.TemporaryDirectory() as root:
+            _ingest(root, FIXTURE_JOBS)
+            result = self._run(root, nso_fetch=fixture_fetch(newest_national=False))
+            rows = self._rows(
+                root, result, "jobs_thai_pay_growth",
+                "SELECT as_of_year, as_of_quarter, wage_baht, wage_year, wage_quarter FROM lake_table "
+                f"WHERE industry = '{MANUFACTURING}'",
+            )
+            self.assertEqual(tuple(rows[0].values()), (2569, 3, 14000.0, 2569, 2))
+
+    def test_thai_mart_skips_partial_quarters_repeats_and_zero_wages(self):
+        from nso_fixture import employment_csv, wages_csv
+
+        employment = employment_csv().decode("utf-8").splitlines()
+        # The newest quarter loses its northern manufacturing row; a southern-only quarter would read as a fall.
+        employment = [
+            line for line in employment
+            if not (line.startswith('2569,"ไตรมาส 3",ภาคเหนือ') and f'"{MANUFACTURING}"' in line)
+        ]
+        # Professional services appear twice in one quarter: averaged, not added.
+        repeat = next(line for line in employment if line.startswith('2569,"ไตรมาส 2",กรุงเทพมหานคร')
+                      and f'"{PROFESSIONAL}"' in line)
+        employment.append(repeat)
+        wages = wages_csv().replace(",30000.00,".encode("utf-8"), b",0.00,")  # every professional wage row
+        tables = {"OS_02_0002_05": ("\n".join(employment) + "\n").encode("utf-8"), "LFS_02_20545_18": wages}
+        with tempfile.TemporaryDirectory() as root:
+            _ingest(root, FIXTURE_JOBS)
+            result = self._run(root, nso_fetch=lambda table: tables[table])
+            rows = {
+                row["industry"]: row
+                for row in self._rows(
+                    root, result, "jobs_thai_pay_growth",
+                    "SELECT industry, employed_k_4q, quarters_4q, wage_baht FROM lake_table",
+                )
+            }
+            self.assertEqual(rows[MANUFACTURING]["quarters_4q"], 3)
+            self.assertEqual(rows[MANUFACTURING]["employed_k_4q"], 220.0)  # the three complete quarters
+            self.assertEqual(rows[PROFESSIONAL]["employed_k_4q"], 100.0)
+            self.assertIsNone(rows[PROFESSIONAL]["wage_baht"])
+            self.assertEqual(result["status"] in ("success", "stale"), True)
+
+    def test_nso_is_fetched_once_a_day_and_its_outage_never_stops_gold(self):
+        from data_lake.nso_labour import NsoError
+
+        calls: list[str] = []
+
+        def down(table):
+            calls.append(table)
+            raise NsoError("HTTP 503")
+
+        with tempfile.TemporaryDirectory() as root:
+            _ingest(root, FIXTURE_JOBS)
+            # Never fetched and the NSO is down: Gold is still written, the Thai mart is empty.
+            empty = self._run(root, nso_fetch=down)
+            self.assertEqual({e["status"] for e in empty["nso_lfs"].values()}, {"missing"})
+            self.assertIn("HTTP 503", empty["nso_lfs"]["employment"]["error"])
+            self.assertEqual(empty["marts"]["jobs_thai_pay_growth"]["rows"], 0)
+            self.assertEqual(len(calls), 2)
+            # A failed request counts too: no second request within 24 h.
+            self._run(root, nso_fetch=down, now=NOW.replace(hour=20))
+            self.assertEqual(len(calls), 2)
+
+            day = NOW.replace(day=23)
+            first = self._run(root, nso_fetch=fixture_fetch(calls), now=day)
+            self.assertEqual(len(calls), 4)
+            self.assertNotEqual(first["gold_run_id"], empty["gold_run_id"])
+            # Within 24 h: no fetch, same Gold run.
+            again = self._run(root, nso_fetch=fixture_fetch(calls), now=day.replace(hour=20))
+            self.assertEqual(len(calls), 4)
+            self.assertEqual({e["status"] for e in again["nso_lfs"].values()}, {"cached"})
+            self.assertEqual(again["gold_run_id"], first["gold_run_id"])
+            # A day later the NSO is down: the Bronze copy is used.
+            fallback = self._run(root, nso_fetch=down, now=NOW.replace(day=24, hour=13))
+            self.assertEqual({e["status"] for e in fallback["nso_lfs"].values()}, {"fallback"})
+            self.assertEqual(fallback["gold_run_id"], first["gold_run_id"])
+
+    def test_a_broken_or_out_of_range_nso_file_keeps_the_last_good_copy(self):
+        from nso_fixture import employment_csv, wages_csv
+
+        with tempfile.TemporaryDirectory() as root:
+            _ingest(root, FIXTURE_JOBS)
+            first = self._run(root)
+            bad_wage = wages_csv().replace(b",30000.00,", b",-1.00,", 1)
+            bad = {"OS_02_0002_05": employment_csv(), "LFS_02_20545_18": bad_wage}
+            for day, fetch in (
+                (24, lambda table: b"<html>maintenance</html>"),
+                (26, lambda table: bad[table]),
+                (28, lambda table: bad[table].replace(b",-1.00,", b",inf,", 1)),
+            ):
+                result = self._run(root, nso_fetch=fetch, now=NOW.replace(day=day))
+                self.assertEqual(result["nso_lfs"]["wages"]["status"], "fallback", day)
+                self.assertEqual(result["marts"]["jobs_thai_pay_growth"]["rows"], 6)
+                self.assertEqual(
+                    result["nso_lfs"]["wages"]["bronze_key"], first["nso_lfs"]["wages"]["bronze_key"]
+                )
 
     def test_skills_keep_at_most_50_tags_per_week_even_with_ties(self):
         with tempfile.TemporaryDirectory() as root:

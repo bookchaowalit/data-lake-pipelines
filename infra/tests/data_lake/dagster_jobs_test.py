@@ -21,6 +21,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from data_lake.storage import ObjectStore  # noqa: E402
 from jobs_marts_test import FIXTURE_JOBS, NOW, _dbt_available, _ingest, _job  # noqa: E402
 
+# The Dagster asset and CLI fetch the NSO tables; tests stay offline (the Thai mart is then empty).
+os.environ["SOLO_EMPIRE_NSO_FETCH"] = "0"
+
 
 def _require_runtime(test: unittest.TestCase, *, dbt: bool) -> None:
     missing = []
@@ -59,10 +62,14 @@ class JobsAssetGraphTests(unittest.TestCase):
             assets["jobs/silver/job_postings"]["upstream"], ["jobs/bronze/job_postings"]
         )
         self.assertTrue(assets["jobs/bronze/job_postings"]["external"])
+        self.assertTrue(assets["jobs/bronze/nso_wages"]["external"])
         self.assertFalse(assets["jobs/silver/job_postings"]["external"])
         for mart in JOBS_MARTS:
             self.assertEqual(
-                assets[f"jobs/gold/{mart}"]["upstream"], ["jobs/silver/job_postings"]
+                assets[f"jobs/gold/{mart}"]["upstream"],
+                ["jobs/bronze/nso_employment", "jobs/bronze/nso_wages"]
+                if mart == "jobs_thai_pay_growth"
+                else ["jobs/silver/job_postings"],
             )
             self.assertEqual(assets[f"jobs/gold/{mart}"]["checks"], ["has_rows"])
         self.assertEqual(

@@ -36,3 +36,9 @@ job growth on the other), built from our own jobs Gold instead of BLS projection
 - Salaries are mostly US-restricted postings (see `jobs-salary-bands.md`): the y axis is a USD market reference,
   not Thai pay.
 - Titles are a rough role signal and the keyword-driven boards are a sample.
+
+## Thai version
+
+`/thai-pay-growth/` draws the same chart from the NSO Labour Force Survey (industries, baht):
+see `jobs-thai-pay-growth.md`. Both pages share the chart code; since 2026-11-30 a label never sits on a
+reference line, a leader never crosses a dot, another label or another leader, and the nearest free spot wins.

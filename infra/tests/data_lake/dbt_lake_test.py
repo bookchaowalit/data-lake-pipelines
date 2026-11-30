@@ -267,6 +267,18 @@ def build_jobs_silver_fixture(lake_root: Path) -> Path:
     return lake_root / result["silver_key"]
 
 
+def build_nso_fixtures(lake_root: Path) -> tuple[Path, Path]:
+    """The two NSO tables as jobs_marts.py hands them to dbt (normalised), from the offline fixture."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from data_lake.nso_labour import normalise
+    from nso_fixture import employment_csv, wages_csv
+
+    employment, wages = lake_root / "nso_employment.csv", lake_root / "nso_wages.csv"
+    employment.write_bytes(normalise(employment_csv()))
+    wages.write_bytes(normalise(wages_csv()))
+    return employment, wages
+
+
 def build_egp_fixtures(lake_root: Path) -> tuple[Path, Path]:
     """One small e-GP Silver part and its first-seen part, built by the real code
     (docs/specs/gov-procurement.md, Silver and Gold)."""
@@ -576,6 +588,7 @@ def run() -> bool:
         egp_silver_part, egp_first_seen_part = build_egp_fixtures(Path(tmp))
         build_synthetic_x_feed(Path(tmp))
         build_synthetic_commerce_events(Path(tmp))
+        nso_employment_csv, nso_wages_csv = build_nso_fixtures(Path(tmp))
         target_dir = Path(tmp) / "target"
         # dbt-duckdb does not create the target directory itself before
         # opening the database file there.
@@ -602,6 +615,8 @@ def run() -> bool:
                         "news_silver_part": str(news_silver_part),
                         "egp_silver_part": str(egp_silver_part),
                         "egp_first_seen_part": str(egp_first_seen_part),
+                        "nso_employment_csv": str(nso_employment_csv),
+                        "nso_wages_csv": str(nso_wages_csv),
                     }
                 ),
             ],
@@ -641,6 +656,8 @@ def run() -> bool:
                         "news_silver_part": str(news_silver_part),
                         "egp_silver_part": str(egp_silver_part),
                         "egp_first_seen_part": str(egp_first_seen_part),
+                        "nso_employment_csv": str(nso_employment_csv),
+                        "nso_wages_csv": str(nso_wages_csv),
                     }
                 ),
             ],

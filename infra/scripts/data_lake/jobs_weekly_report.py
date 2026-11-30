@@ -99,8 +99,8 @@ BAND_LEVELS = ("senior+", "mid", "junior")
 BAND_MIN = 10  # a band is shown only from this many salaries; totals count every salaried posting
 US_LABEL_SHARE = 0.5  # the bands are called "US" only when at least this share of salaried postings name the US
 OPTIONAL_MARTS = (GAP_MART, SALARY_MART)
-# Marts for other readers (the BI site's pay × growth page): never required, never downloaded.
-NOT_READ_MARTS = ("jobs_pay_growth",)
+# Marts for other readers (the BI site's pay × growth pages): never required, never downloaded.
+NOT_READ_MARTS = ("jobs_pay_growth", "jobs_thai_pay_growth")
 GAP_WEEKS = 4
 GAP_TOP = 15
 GAP_LISTED = 8

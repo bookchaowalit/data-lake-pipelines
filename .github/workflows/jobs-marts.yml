@@ -8,6 +8,9 @@
 # to Cloudflare Pages (jobs-insights.pages.dev, behind Cloudflare Access) when the Gold run is
 # not the one already live.
 #
+# The run also reads two NSO Labour Force Survey tables (at most once a day, Bronze copy when the NSO is down) for
+# the Thai pay × growth mart (docs/specs/jobs-thai-pay-growth.md).
+#
 # Public repository: GitHub-hosted runner, and the log is public, so only counts and object
 # keys are printed. Failures and stale data reach Telegram through the uptime Worker
 # heartbeat `jobs-marts`.
@@ -82,6 +85,8 @@ jobs:
                silver: (.silver // {} | {record_count, invalid_count, excluded_count, existed}),
                marts: (.marts // {} | map_values({rows, existed})),
                envelope_silver: (.envelope_silver // {} | map_values({record_count,
+                 error: (if .error then (.error | split(":")[0]) else null end)})),
+               nso_lfs: (.nso_lfs // {} | map_values({status,
                  error: (if .error then (.error | split(":")[0]) else null end)})),
                dbt: .dbt.statuses, freshness,
                checks_failed: (.checks // {} | to_entries | map(select(.value == false) | .key)),

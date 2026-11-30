@@ -113,3 +113,16 @@ models:
         tests: [not_null]
       - name: role_family
         tests: [not_null, unique]
+
+  - name: jobs_thai_pay_growth
+    description: >-
+      Thai pay × growth per industry from the NSO Labour Force Survey: employed persons (thousand, all regions)
+      as the mean of the last 4 quarters and of the 4 before, and the national average monthly wage of employees
+      (baht) of the newest quarter with national rows per industry. Feeds the /thai-pay-growth/ page of the jobs BI site.
+    columns:
+      - name: industry
+        tests: [not_null, unique]
+      - name: as_of_year
+        tests: [not_null]
+      - name: as_of_quarter
+        tests: [not_null]

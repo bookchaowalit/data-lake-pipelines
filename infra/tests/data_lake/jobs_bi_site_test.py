@@ -14,11 +14,14 @@ sys.path.insert(0, str(ROOT / "infra" / "scripts"))
 
 HOSTILE = '<script>alert(1)</script>"&\''
 PAGES = [
-    "index.html", "boards/index.html", "skills/index.html", "companies/index.html", "pay-growth/index.html", "404.html",
+    "index.html", "boards/index.html", "skills/index.html", "companies/index.html", "pay-growth/index.html",
+    "thai-pay-growth/index.html", "404.html",
 ]
 
 
-def _snapshot(path: Path, *, as_of: str = "2026-10-22", empty: bool = False, pay_growth: bool = True) -> None:
+def _snapshot(
+    path: Path, *, as_of: str = "2026-10-22", empty: bool = False, pay_growth: bool = True, thai: bool = True
+) -> None:
     """A snapshot with the same tables and columns jobs_bi_snapshot.py writes."""
     import duckdb
 
@@ -43,6 +46,12 @@ def _snapshot(path: Path, *, as_of: str = "2026-10-22", empty: bool = False, pay
             con.execute(
                 "create table jobs_pay_growth (as_of_date date, role_family varchar, postings_28d bigint, "
                 "postings_prev_28d bigint, open_to_thailand_28d bigint, with_salary bigint, salary_p50 double)"
+            )
+        if thai:
+            con.execute(
+                "create table jobs_thai_pay_growth (as_of_year integer, as_of_quarter integer, industry varchar, "
+                "employed_k_4q double, employed_k_prev_4q double, quarters_4q bigint, quarters_prev_4q bigint, "
+                "wage_baht double, wage_year integer, wage_quarter integer)"
             )
         con.execute(
             "create table gold_meta as select 'gold-abc' as gold_run_id, 'silver-def' as silver_run_id, "
@@ -100,6 +109,20 @@ def _snapshot(path: Path, *, as_of: str = "2026-10-22", empty: bool = False, pay
                     (date '{as_of}', 'security', 40, 19, 0, 30, 170000),      -- prev under the floor
                     (date '{as_of}', 'frontend', 50, 40, 0, 9, 110000),       -- salaries under the floor
                     (date '{as_of}', 'other', 400, 200, 0, 99, 80000)         -- never plotted
+                """,
+                [HOSTILE],
+            )
+        if thai:
+            con.execute(
+                """
+                insert into jobs_thai_pay_growth values
+                    (2569, 3, 'ข้อมูลข่าวสารและการสื่อสาร', 180, 200, 4, 4, 28000, 2569, 3), -- -10%
+                    (2569, 3, 'การผลิต', 660, 600, 4, 4, 14000, 2569, 3),                    -- +10%
+                    (2569, 3, ?, 120, 100, 4, 4, 9000, 2569, 3),                             -- +20%
+                    (2569, 3, 'กิจกรรมขององค์การระหว่างประเทศ', 3, 2, 4, 4, 28000, 2569, 3), -- under the floor
+                    (2569, 3, 'การศึกษา', 100, 100, 3, 4, 25000, 2569, 3),                   -- a quarter missing
+                    (2569, 3, 'การก่อสร้าง', 80, 80, 4, 4, null, 2569, 3),                   -- no wage
+                    (2569, 3, 'การทำเหมืองแร่ และเหมืองหิน', 70, null, 4, 0, 16000, 2569, 3)  -- no earlier window
                 """,
                 [HOSTILE],
             )
@@ -247,7 +270,12 @@ class JobsBiSiteTests(unittest.TestCase):
         labels = re.findall(
             r'<text class="dot-label" x="([-\d.]+)" y="[-\d.]+" text-anchor="(start|end)">([^<]+)</text>', svg
         )
-        self.assertEqual(len(labels), 3)
+        # The families at either edge get their label inside the plot; one that finds no free spot (backend sits
+        # on the median line beside software engineer) is named under the chart instead.
+        drawn = {text for _, _, text in labels}
+        self.assertLessEqual({"software engineer", "frontend"}, drawn)
+        for family in {"software engineer", "backend", "frontend"} - drawn:
+            self.assertIn(family, re.search(r"No room for the label of ([^<]+) on the chart", svg).group(1))
         for x, anchor, text in labels:
             width = 8.0 * len(text)
             x0 = float(x) if anchor == "start" else float(x) - width
@@ -313,6 +341,62 @@ class JobsBiSiteTests(unittest.TestCase):
         for i, a in enumerate(boxes):
             for b in boxes[i + 1:]:
                 self.assertTrue(a[2] <= b[0] or a[0] >= b[2] or a[3] <= b[1] or a[1] >= b[3], (a, b))
+
+    def test_thai_pay_growth_plots_industries_past_the_floors(self):
+        from data_lake.jobs_bi_site import load_snapshot, thai_pay_growth_points
+
+        out, _ = self._build()
+        overall, points = thai_pay_growth_points(load_snapshot(out.parent / "jobs.duckdb"))
+        # Complete industries only: 1,043 thousand now vs 982 before (education's missing quarter is left out).
+        self.assertEqual(round(overall, 2), 6.21)
+        self.assertEqual(
+            [(p["family"], round(p["growth"], 1), p["salary"]) for p in points],
+            [(HOSTILE, 13.0, 9000.0), ("การผลิต", 3.6, 14000.0), ("ไอที/สื่อสาร", -15.3, 28000.0)],
+        )
+        page = self._read(out, "thai-pay-growth/index.html")
+        self.assertIn("Q3 2026 (ไตรมาส 3/2569)", page)
+        self.assertIn("All industries (+6.2%)", page)
+        self.assertIn("฿28K · -15.3%", page)  # short label on the chart, compact baht
+        education = re.search(r'<tr><th scope="row">การศึกษา</th>.*?</tr>', page).group(0)
+        self.assertIn('<td class="num">฿25,000</td><td class="num">—</td><td class="num">—</td>', education)
+        construction = re.search(r'<tr><th scope="row">การก่อสร้าง</th>.*?</tr>', page).group(0)
+        self.assertIn('<td class="num">—</td><td class="num">-5.8%</td><td class="num">0.0%</td>', construction)
+        self.assertNotIn("-0.0%", page)
+        # A window the survey has no figure for reads "—", not 0 thousand.
+        mining = re.search(r'<tr><th scope="row">การทำเหมืองแร่ และเหมืองหิน</th>.*?</tr>', page).group(0)
+        self.assertIn('<td class="num">70</td><td class="num">—</td>', mining)
+
+    def test_thai_page_without_or_with_an_empty_mart_still_builds(self):
+        out, result = self._build(thai=False)
+        self.assertIn("no Thai pay × growth mart yet", self._read(out, "thai-pay-growth/index.html"))
+        self.assertEqual(result["pages"], len(PAGES))
+        out, _ = self._build(empty=True)
+        self.assertIn("have not been read yet", self._read(out, "thai-pay-growth/index.html"))
+
+    def test_leaders_cross_no_label_and_labels_cover_no_leader(self):
+        from data_lake.jobs_bi_site import THAI_TEXT, _glyphs, _pay_growth_chart
+
+        # 20 dots in a tight cluster, so many labels need a leader.
+        points = [{"family": f"อุตสาหกรรม {i:02d}", "growth": (i % 5) * 0.6, "salary": 15000.0 + 400 * i,
+                   "open": False} for i in range(20)]
+        svg = _pay_growth_chart(0.0, points, THAI_TEXT)
+        boxes = []
+        for x, y, anchor, text in re.findall(
+            r'<text class="dot-label" x="([-\d.]+)" y="([-\d.]+)" text-anchor="(start|end)">([^<]+)</text>', svg
+        ):
+            w = 8.0 * _glyphs(text)
+            x0 = float(x) if anchor == "start" else float(x) - w
+            boxes.append((x0 + 1, float(y) - 10, x0 + w - 1, float(y) + 12))
+        leaders = re.findall(r'<line class="leader" x1="([-\d.]+)" y1="([-\d.]+)" x2="([-\d.]+)" y2="([-\d.]+)"/>', svg)
+        self.assertTrue(leaders)
+        for x1, y1, x2, y2 in (tuple(map(float, line)) for line in leaders):
+            length = ((x2 - x1) ** 2 + (y2 - y1) ** 2) ** 0.5
+            for i in range(4, int(length // 4)):  # past its own dot, short of its own label
+                px, py = x1 + (x2 - x1) * i * 4 / length, y1 + (y2 - y1) * i * 4 / length
+                if ((px - x2) ** 2 + (py - y2) ** 2) ** 0.5 < 6:
+                    continue
+                for b in boxes:
+                    self.assertFalse(b[0] < px < b[2] and b[1] < py < b[3], ((x1, y1, x2, y2), b))
 
     def test_gold_without_the_pay_growth_mart_still_builds(self):
         out, result = self._build(pay_growth=False)

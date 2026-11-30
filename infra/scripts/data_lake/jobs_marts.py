@@ -38,6 +38,7 @@ from data_lake.silver import (  # noqa: E402
     transform_bronze_to_silver,
 )
 from data_lake.storage import ObjectStore  # noqa: E402
+from data_lake import nso_labour  # noqa: E402
 
 DBT_PROJECT_DIR = ROOT / "infra" / "dbt"
 GOLD_SCHEMA_VERSION = "1"
@@ -59,6 +60,7 @@ JOBS_MARTS: dict[str, tuple[str, ...]] = {
     "jobs_skills_by_access": ("posted_week", "access_group", "tag"),
     "jobs_salary_bands": ("role_family", "level"),
     "jobs_pay_growth": ("role_family",),
+    "jobs_thai_pay_growth": ("industry",),
 }
 DBT_SELECTOR = "+path:models/marts/jobs"
 
@@ -86,6 +88,7 @@ def _model_fingerprint() -> str:
             DBT_PROJECT_DIR / "models" / "staging" / "stg_job_postings.sql",
             DBT_PROJECT_DIR / "models" / "staging" / "stg_job_postings_access.sql",
             DBT_PROJECT_DIR / "models" / "staging" / "stg_job_postings_role.sql",
+            DBT_PROJECT_DIR / "models" / "staging" / "stg_nso_lfs_industry.sql",
             DBT_PROJECT_DIR / "macros" / "unique_combination.sql",
             DBT_PROJECT_DIR / "tests" / "jobs_marts_quality.sql",
         ]
@@ -198,8 +201,13 @@ def run_jobs_marts(
     max_invalid_ratio: float = 0.02,
     stale_hours: float = 24.0,
     now: datetime | None = None,
+    nso_fetch: nso_labour.Fetch | None = None,
 ) -> dict[str, Any]:
-    """Build Silver for the current Bronze, then the jobs marts, then Gold."""
+    """Build Silver for the current Bronze, then the jobs marts, then Gold.
+
+    ``nso_fetch`` reads one NSO table; None (the default) uses only NSO copies already in Bronze. See
+    nso_labour.resolve.
+    """
     now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     uri = default_data_lake_uri(data_lake_uri=data_lake_uri)
     silver = transform_bronze_to_silver(
@@ -207,21 +215,37 @@ def run_jobs_marts(
         data_lake_uri=uri,
     )
     store = ObjectStore(uri)
-    gold_run_id = "gold-" + hashlib.sha256(
-        _canonical_json(
-            {
-                "silver_run_id": silver["silver_run_id"],
-                "models": _model_fingerprint(),
-                "writers": _writer_versions(),
-            }
-        ).encode("utf-8")
-    ).hexdigest()[:24]
 
     with tempfile.TemporaryDirectory(prefix="solo-empire-jobs-marts-") as temp_dir:
         workdir = Path(temp_dir)
+        nso = nso_labour.resolve(store, nso_fetch, workdir, now)
+        nso_input = {
+            name: {k: entry[k] for k in ("table", "status", "error", "bronze_key", "sha256") if k in entry}
+            for name, entry in nso.items()
+        }
+        gold_run_id = "gold-" + hashlib.sha256(
+            _canonical_json(
+                {
+                    "silver_run_id": silver["silver_run_id"],
+                    "models": _model_fingerprint(),
+                    "writers": _writer_versions(),
+                    "nso_lfs": {
+                        "normalise": nso_labour.NORMALISE_VERSION,
+                        **{name: entry.get("sha256") for name, entry in nso.items()},
+                    },
+                }
+            ).encode("utf-8")
+        ).hexdigest()[:24]
         silver_part = workdir / "silver.parquet"
         silver_part.write_bytes(store.get_bytes(silver["silver_key"]))
-        dbt_result = _run_dbt(silver_part, workdir)
+        dbt_result = _run_dbt(
+            silver_part,
+            workdir,
+            extra_vars={
+                "nso_employment_csv": str(nso["employment"]["path"]),
+                "nso_wages_csv": str(nso["wages"]["path"]),
+            },
+        )
         database = dbt_result["database"]
         freshness = _freshness(database, now, stale_hours)
 
@@ -248,6 +272,10 @@ def run_jobs_marts(
             "silver_run_id": silver["silver_run_id"],
             "silver_key": silver["silver_key"],
             "record_count": silver["record_count"],
+            "nso_lfs": {
+                name: {k: v for k, v in entry.items() if k in ("table", "bronze_key", "sha256")}
+                for name, entry in nso_input.items()
+            },
         },
         "marts": [
             {"dataset": name, "key": mart["key"], "sha256": mart["sha256"], "rows": mart["rows"]}
@@ -346,6 +374,7 @@ def run_jobs_marts(
         "envelope_silver": envelope_silver,
         "dbt": manifest["dbt"],
         "freshness": freshness,
+        "nso_lfs": nso_input,
     }
 
 
@@ -365,6 +394,7 @@ def main() -> int:
             data_lake_uri=args.data_lake_uri,
             max_invalid_ratio=args.max_invalid_ratio,
             stale_hours=args.stale_hours,
+            nso_fetch=nso_labour.entrypoint_fetch(),
         )
     except Exception as exc:  # noqa: BLE001 - concise fail-closed CLI boundary
         payload = {"status": "failed", "error": f"{type(exc).__name__}: {exc}"}
@@ -382,6 +412,8 @@ def main() -> int:
             print(f"  {name}: {mart['rows']} rows → {mart['key']}")
         for name, built in result["envelope_silver"].items():
             print(f"  {name} Silver: {built.get('record_count', built.get('error'))}")
+        for name, entry in result["nso_lfs"].items():
+            print(f"  NSO {name}: {entry['status']}{' — ' + entry['error'] if entry.get('error') else ''}")
         print(f"  manifest: {result['manifest_key']}")
         print(f"  freshness: {result['freshness']}")
     # Stale data is still published (it is correct for its input), but the
