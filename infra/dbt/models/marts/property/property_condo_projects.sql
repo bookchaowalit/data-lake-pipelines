@@ -1,19 +1,36 @@
 -- One row per condo project with its Treasury appraisal (baht per sqm). Residential prices cover living units only;
 -- commercial_price_median covers commercial units. Medians are rounded to whole baht.
+-- Name, province and district must agree across a project's rows (the quality test fails the build otherwise), so
+-- min() never has to choose. The source sometimes gives one row another subdistrict (2026-11-30: 1 project, 1 of
+-- 18 rows), so the subdistrict is the one most rows carry, ties broken by name: the same answer on every run.
+with rows as (
+    select * from {{ ref('stg_property_condo_valuation') }}
+),
+
+subdistricts as (
+    select
+        condo_id,
+        subdistrict,
+        row_number() over (partition by condo_id order by count(*) desc, subdistrict) as rank
+    from rows
+    group by condo_id, subdistrict
+)
+
 select
-    condo_id,
-    any_value(condo_name) as condo_name,
-    any_value(province) as province,
-    any_value(district) as district,
-    any_value(subdistrict) as subdistrict,
-    count(distinct building) as buildings,
-    count(*) filter (where is_residential) as residential_rows,
-    bool_or(is_resort) as has_resort_units,
-    cast(min(price_per_sqm) filter (where is_residential) as bigint) as residential_price_min,
-    cast(round(median(cast(price_per_sqm as double)) filter (where is_residential)) as bigint)
+    r.condo_id,
+    min(r.condo_name) as condo_name,
+    min(r.province) as province,
+    min(r.district) as district,
+    min(s.subdistrict) as subdistrict,
+    count(distinct r.building) as buildings,
+    count(*) filter (where r.is_residential) as residential_rows,
+    bool_or(r.is_resort) as has_resort_units,
+    cast(min(r.price_per_sqm) filter (where r.is_residential) as bigint) as residential_price_min,
+    cast(round(median(cast(r.price_per_sqm as double)) filter (where r.is_residential)) as bigint)
         as residential_price_median,
-    cast(max(price_per_sqm) filter (where is_residential) as bigint) as residential_price_max,
-    cast(round(median(cast(price_per_sqm as double)) filter (where contains(use_category, 'พาณิชย'))) as bigint)
+    cast(max(r.price_per_sqm) filter (where r.is_residential) as bigint) as residential_price_max,
+    cast(round(median(cast(r.price_per_sqm as double)) filter (where contains(r.use_category, 'พาณิชย'))) as bigint)
         as commercial_price_median
-from {{ ref('stg_property_condo_valuation') }}
-group by condo_id
+from rows as r
+inner join subdistricts as s on s.condo_id = r.condo_id and s.rank = 1
+group by r.condo_id

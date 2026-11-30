@@ -26,7 +26,9 @@ properties only: no person, no contact.
   also has `commercial_price_median` for commercial units. A residential row has a use category that
   contains "พักอาศัย" and not "พาณิชย". Balcony-only rows, parking rows and commercial rows are left out
   of the residential prices. Medians are rounded to whole baht. 107 projects have no residential price,
-  because they are commercial only.
+  because they are commercial only. Name, province and district must agree across a project's rows. The
+  subdistrict is the one most rows carry (ties broken by name): one project on 2026-11-30 gave one of
+  its 18 rows another subdistrict.
 - **`property_condo_by_district`**: the 25th, 50th and 75th percentile and the maximum of the project
   medians in a district. Each project counts once, however many floors it has. Projects without a
   residential price are left out.
@@ -34,7 +36,7 @@ properties only: no person, no contact.
   province, for pricing a house or townhouse. The land is priced separately.
 - **`property_house_transfers`**: `transfers` (ownership transfers) and `new_registered` (newly
   registered completed homes) per year (`year_be`, `year_ce`), province and housing type. A source
-  value of `-` is null, not zero.
+  value of `-` is null, not zero; a 0 (string or JSON number) stays 0.
 
 Example (Bangkok, 2566–2569 appraisal round): the highest district medians are Pathum Wan at 111,900
 baht/sqm (65 projects), Bang Rak at 100,550 and Ratchathewi at 100,200.
@@ -42,6 +44,7 @@ baht/sqm (65 projects), Bang Rak at 100,550 and Ratchathewi at 100,200.
 ## Run
 
 `infra/scripts/data_lake/property_marts.py` runs right after `property_gov.py` in `property-gov-run.sh`
+(a `--data-lake-uri` given to the wrapper goes to both steps; collector flags such as `--force` do not)
 (homelab, daily 05:40 Asia/Bangkok). It also runs when the capture was degraded, because the marts use
 the newest good copy of each dataset.
 
@@ -53,10 +56,13 @@ the newest good copy of each dataset.
    rows are dropped.
 3. It runs `dbt build --select +path:models/marts/property` in a scratch DuckDB file, with the three
    CSVs as vars (`prop_condo_csv`, `prop_building_csv`, `prop_transfer_csv`). The schema tests and
-   `tests/property_marts_quality.sql` must pass: prices are positive and ordered, the district spread
-   is ordered, and counts are not negative.
+   `tests/property_marts_quality.sql` must pass: prices are positive and ordered (commercial medians
+   too), the district spread is ordered, and counts are not negative. A source change the marts cannot
+   read also fails the build, so the last good pointer stays current: an unknown NHIC `dataset_type`,
+   two different figures for one NHIC key (equal repeats are fine), or a condo project whose rows
+   disagree on name, province or district.
 4. It exports each mart in a fixed row order to Parquet (zstd) and writes it write-once to Gold, then
-   writes one Gold manifest (inputs with keys, SHA-256 and licence, mart keys and rows, dbt statuses,
+   writes one Gold manifest (inputs with `key`, the field the lake audit follows, plus SHA-256 and licence, mart keys and rows, dbt statuses,
    licence attribution, `privacy_class: public`) and one publish pointer under
    `control/pointers/gold/source=property-gov/domain=property/`.
 

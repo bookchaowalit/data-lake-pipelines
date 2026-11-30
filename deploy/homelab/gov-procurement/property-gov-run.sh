@@ -43,7 +43,18 @@ log "property-gov ${out:-none} exit $code"
 
 # Bronze → dbt marts → Gold (docs/specs/property-marts.md). It runs after a degraded capture too: the marts use
 # the newest good copy of each dataset, and a replay of unchanged copies writes nothing.
-marts="$(.venv/bin/python infra/scripts/data_lake/property_marts.py 2>/dev/null)"
+# Only the lake URI is shared with the collector (a test run on another lake must build Gold there too);
+# collector flags such as --force are not passed on.
+lake_args=()
+prev=""
+for arg in "$@"; do
+  case "$arg" in
+    --data-lake-uri=*) lake_args=("$arg") ;;
+  esac
+  [ "$prev" = "--data-lake-uri" ] && lake_args=(--data-lake-uri "$arg")
+  prev="$arg"
+done
+marts="$(.venv/bin/python infra/scripts/data_lake/property_marts.py "${lake_args[@]}" 2>/dev/null)"
 marts_code=$?
 log "property-marts ${marts:-none} exit $marts_code"
 [ "$marts_code" -eq 0 ] || exit "$marts_code"

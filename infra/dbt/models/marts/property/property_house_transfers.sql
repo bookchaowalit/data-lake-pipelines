@@ -1,4 +1,5 @@
--- NHIC ownership transfers and newly registered completed homes per year, province and housing type.
+-- NHIC ownership transfers and newly registered completed homes per year, province and housing type. Repeated rows
+-- carry the same figure (the quality test fails the build otherwise), so max() only removes duplicates.
 select
     year_be,
     year_be - 543 as year_ce,

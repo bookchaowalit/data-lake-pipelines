@@ -206,6 +206,60 @@ class PropertyMartsTests(unittest.TestCase):
         with self.assertRaises(pm.PropertyMartsError):
             pm.run_property_marts(empty, now=NOW)
 
+    def lake_with(self, *, condo: bytes | None = None, transfer: bytes | None = None) -> ObjectStore:
+        store = ObjectStore(tempfile.mkdtemp(dir=self.tmp.name))
+        land(store, "treasury-condo-valuation", condo or condo_csv(), "csv")
+        land(store, "treasury-building-valuation", building_csv(), "csv")
+        land(store, "nhic-house-transfer", transfer or transfer_json(), "json")
+        return store
+
+    def transfers_with(self, *extra: dict) -> bytes:
+        body = json.loads(transfer_json())
+        body["result"]["items"].extend(extra)
+        return json.dumps(body, ensure_ascii=False).encode("utf-8")
+
+    def test_source_changes_the_marts_cannot_read_fail_the_build(self) -> None:
+        row = {"year": "2567", "province_name": "นนทบุรี", "house_type": "อาคารชุด"}
+        bad_lakes = {
+            "unknown dataset_type": self.lake_with(transfer=self.transfers_with(
+                {**row, "dataset_type": "ข้อมูลใหม่", "unit": "5"})),
+            "figures disagree": self.lake_with(transfer=self.transfers_with(
+                {**row, "dataset_type": "ข้อมูลโอนกรรมสิทธิ์", "unit": "100"},
+                {**row, "dataset_type": "ข้อมูลโอนกรรมสิทธิ์", "unit": "120"})),
+            "condo rows disagree": self.lake_with(condo=condo_csv() + (
+                "1,เดอะ วัน,ซี,10,กรุงเทพมหานคร,4,บางรัก,1,สีลม,1,สนง,9,ห้องชุดพักอาศัย,130000\n").encode("cp874")),
+            "commercial price not positive": self.lake_with(condo=condo_csv() + (
+                "5,ไฟว์,เอ,10,กรุงเทพมหานคร,4,บางรัก,1,สีลม,1,สนง,1,ห้องชุดเพื่อประกอบการค้า(ห้องชุดพาณิชยกรรม),0\n"
+            ).encode("cp874")),
+        }
+        for label, store in bad_lakes.items():
+            with self.subTest(label), self.assertRaisesRegex(Exception, "property_marts_quality"):
+                pm.run_property_marts(store, now=NOW)
+            self.assertEqual(store.list_keys(pm.GOLD_POINTER_PREFIX), [], label)  # nothing published
+
+    def test_subdistrict_is_the_one_most_rows_carry(self) -> None:
+        extra = "1,เดอะ วัน,ซี,10,กรุงเทพมหานคร,7,ปทุมวัน,2,วังใหม่,1,สนง,9,ห้องชุดพักอาศัย,130000\n"
+        store = self.lake_with(condo=condo_csv() + extra.encode("cp874"))
+        pm.run_property_marts(store, now=NOW)
+        self.store = store
+        one = [r for r in self.rows("property_condo_projects") if r["condo_id"] == "1"][0]
+        self.assertEqual(one["subdistrict"], "ลุมพินี")  # 5 rows against 1
+
+    def test_equal_duplicates_and_json_zero_are_kept(self) -> None:
+        row = {"year": "2567", "province_name": "นนทบุรี", "house_type": "อาคารชุด",
+               "dataset_type": "ข้อมูลโอนกรรมสิทธิ์"}
+        store = self.lake_with(transfer=self.transfers_with({**row, "unit": 0}, {**row, "unit": 0}))
+        pm.run_property_marts(store, now=NOW)
+        self.store = store
+        nonthaburi = [r for r in self.rows("property_house_transfers") if r["province"] == "นนทบุรี"]
+        self.assertEqual([r["transfers"] for r in nonthaburi], [0])  # zero, not missing
+
+    def test_manifest_names_bronze_inputs_by_key(self) -> None:
+        result = pm.run_property_marts(self.store, now=NOW)
+        manifest = json.loads(self.store.get_bytes(result["manifest_key"]))
+        for entry in manifest["input"]["datasets"].values():
+            self.assertTrue(entry["key"].startswith("bronze/source=property-gov/"))
+
     def test_tampered_bronze_copy_is_refused(self) -> None:
         check_key = [
             k

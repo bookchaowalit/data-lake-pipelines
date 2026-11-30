@@ -92,7 +92,8 @@ def normalise_transfer(raw: bytes) -> bytes:
     except (ValueError, KeyError, TypeError):
         raise PropertyMartsError("transfer answer not understood") from None
     keys = ("year", "province_name", "dataset_type", "house_type", "unit")
-    rows = [[str(item.get(k) or "").strip() for k in keys] for item in items
+    # A JSON 0 stays "0"; only an absent value becomes blank (and "-" stays "-", read as missing by staging).
+    rows = [["" if item.get(k) is None else str(item.get(k)).strip() for k in keys] for item in items
             if isinstance(item, dict) and str(item.get("year") or "").strip()]
     return _write_csv(("year", "province", "dataset_type", "house_type", "units"), rows)
 
@@ -172,8 +173,9 @@ def run_property_marts(store: ObjectStore, *, now: datetime | None = None) -> di
         "domain": DOMAIN,
         "schema_version": GOLD_SCHEMA_VERSION,
         "gold_run_id": gold_run_id,
-        "input": {"layer": "bronze", "datasets": {e["dataset"]: {k: e[k] for k in ("bronze_key", "sha256", "rows",
-                                                                                   "licence")}
+        # "key" names each Bronze file, the field the lake audit (maintenance.py) follows for lineage.
+        "input": {"layer": "bronze", "datasets": {e["dataset"]: {"key": e["bronze_key"], "sha256": e["sha256"],
+                                                                 "rows": e["rows"], "licence": e["licence"]}
                                                   for e in inputs.values()},
                   "normalise": NORMALISE_VERSION},
         "marts": [{"dataset": name, "key": m["key"], "sha256": m["sha256"], "rows": m["rows"]}
