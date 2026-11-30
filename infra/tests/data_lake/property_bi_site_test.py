@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import dataclasses
+import json
 import sys
 import tempfile
 import unittest
@@ -102,6 +104,7 @@ def snapshot() -> site.Snapshot:
     clean = site._clean
     return site.Snapshot(
         gold_run_id="gold-test",
+        condo_file_date="2024-08-15",
         projects=clean(projects, "condo_name", "province", "district"),
         districts=clean(districts, "province", "district"),
         building=clean(building, "province", "building_type"),
@@ -199,7 +202,7 @@ class PropertySiteTests(unittest.TestCase):
         snap = snapshot()
         newer = {"year_be": 2568, "year_ce": 2025, "province": BKK, "house_type": "อาคารชุด", "transfers": None,
                  "new_registered": 100}
-        snap = site.Snapshot(snap.gold_run_id, snap.projects, snap.districts, snap.building, [*snap.transfers, newer])
+        snap = dataclasses.replace(snap, transfers=[*snap.transfers, newer])
         self.assertIn("ปี 2567", site.render_transfers(snap))
 
     def test_building_page_says_appraisal_not_market(self) -> None:
@@ -208,9 +211,37 @@ class PropertySiteTests(unittest.TestCase):
     def test_unknown_building_count_reads_dash(self) -> None:
         snap = snapshot()
         projects = [{**p, "buildings": None} if p["condo_id"] == "1" else p for p in snap.projects]
-        page = site.render_district(site.Snapshot(snap.gold_run_id, projects, snap.districts, snap.building,
-                                                  snap.transfers), BKK, "ปทุมวัน")
+        page = site.render_district(dataclasses.replace(snap, projects=projects), BKK, "ปทุมวัน")
         self.assertIn('<td>เดอะ &lt;วัน&gt;</td><td>ลุมพินี</td><td class="num">–</td>', page)
+
+    def test_project_counts_include_unpriced_projects(self) -> None:
+        snap = snapshot()
+        extra = {**snap.projects[3], "condo_id": "5", "district": "ปทุมวัน", "condo_name": "ไฟว์"}
+        page = site.render_district(dataclasses.replace(snap, projects=[*snap.projects, extra]), BKK, "ปทุมวัน")
+        self.assertIn("<dt>โครงการ</dt><dd>3</dd>", page)  # 2 priced + 1 commercial only
+        self.assertIn("<dt>มีราคาพักอาศัย</dt><dd>2</dd>", page)
+        province = site.render_province(dataclasses.replace(snap, projects=[*snap.projects, extra]), BKK)
+        self.assertIn('ปทุมวัน</a></td><td class="num">3</td><td class="num">2</td>', province)
+
+    def test_price_note_names_the_file_date_not_a_fixed_round(self) -> None:
+        index = self.page("index.html")
+        self.assertIn("ไฟล์ปรับปรุงเมื่อ 2024-08-15", index)
+        self.assertNotIn("2566–2569", index)
+        undated = site.render_overview(dataclasses.replace(snapshot(), condo_file_date=None))
+        self.assertNotIn("ไฟล์ปรับปรุงเมื่อ", undated)
+
+    def test_older_gold_is_refused(self) -> None:
+        from data_lake import property_marts as pm
+        from data_lake.storage import ObjectStore
+
+        store = ObjectStore(tempfile.mkdtemp(dir=self.tmp.name))
+        manifest = {"gold_run_id": "gold-old", "marts_version": "property-marts.v1", "marts": [],
+                    "input": {"datasets": {}}}
+        store.put_bytes("control/manifests/gold/x.json", json.dumps(manifest).encode())
+        store.put_bytes(f"{pm.GOLD_POINTER_PREFIX}published_at=20261130T000000Z-gold-old-x.json",
+                        json.dumps({"gold_run_id": "gold-old", "manifest_key": "control/manifests/gold/x.json"}).encode())
+        with self.assertRaisesRegex(RuntimeError, "version"):
+            site.load_snapshot(store)
 
     def test_slug_is_stable_ascii(self) -> None:
         self.assertEqual(site.slug(BKK), site.slug(BKK))

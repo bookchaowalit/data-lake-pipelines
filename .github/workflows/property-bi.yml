@@ -102,6 +102,9 @@ jobs:
         run: |
           # wrangler is the only npm package, pinned with its lockfile.
           npm ci --no-audit --no-fund --ignore-scripts > "$RUNNER_TEMP/npm.log" 2>&1 || { echo "npm ci failed"; exit 1; }
+          # main may have moved while this job ran: check again right before publishing.
+          head=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" refs/heads/main | cut -f1)
+          if [ "$head" != "$GITHUB_SHA" ]; then echo "main moved to $head; not deploying $GITHUB_SHA"; exit 1; fi
           npx --no-install wrangler pages deploy ../build --project-name "$PAGES_PROJECT" --branch main \
             --commit-message "$DEPLOY_MARK" --commit-dirty=true > "$RUNNER_TEMP/deploy.log" 2>&1 \
             || { echo "wrangler deploy failed"; exit 1; }

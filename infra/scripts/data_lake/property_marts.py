@@ -41,6 +41,9 @@ GOLD_MANIFEST_PREFIX = f"control/manifests/gold/source={SOURCE}/domain={DOMAIN}/
 GOLD_POINTER_PREFIX = f"control/pointers/gold/source={SOURCE}/domain={DOMAIN}/"
 # Bump when a normaliser changes the CSV bytes dbt reads for the same Bronze file.
 NORMALISE_VERSION = "property-csv.v1"
+# Meaning of the mart columns. Bump on any change a reader must know about; readers (property_bi_site.py) refuse
+# an older Gold. v2: Treasury "NULL" read as missing, buildings NULL (not 0) when no row names one.
+MARTS_VERSION = "property-marts.v2"
 # Mart name → columns that order its rows, so exported bytes are stable.
 PROPERTY_MARTS: dict[str, tuple[str, ...]] = {
     "property_condo_projects": ("condo_id",),
@@ -130,7 +133,9 @@ def current_inputs(store: ObjectStore) -> dict[str, dict[str, Any]]:
         if not check:
             raise PropertyMartsError(f"no Bronze copy of {dataset} yet")
         found[var] = {"dataset": dataset, "bronze_key": check["bronze_key"], "sha256": check["sha256"],
-                      "rows": check["rows"], "licence": check.get("licence")}
+                      "rows": check["rows"], "licence": check.get("licence"),
+                      # the catalog's last_modified of the source file, shown on the site as the data date
+                      "resource_modified": check.get("resource_modified") or None}
     return found
 
 
@@ -140,6 +145,7 @@ def run_property_marts(store: ObjectStore, *, now: datetime | None = None) -> di
     gold_run_id = "gold-" + hashlib.sha256(_canonical_json({
         "inputs": {var: entry["sha256"] for var, entry in inputs.items()},
         "normalise": NORMALISE_VERSION,
+        "marts_version": MARTS_VERSION,
         "models": _model_fingerprint(),
         "writers": _writer_versions(),
     }).encode("utf-8")).hexdigest()[:24]
@@ -174,8 +180,10 @@ def run_property_marts(store: ObjectStore, *, now: datetime | None = None) -> di
         "schema_version": GOLD_SCHEMA_VERSION,
         "gold_run_id": gold_run_id,
         # "key" names each Bronze file, the field the lake audit (maintenance.py) follows for lineage.
+        "marts_version": MARTS_VERSION,
         "input": {"layer": "bronze", "datasets": {e["dataset"]: {"key": e["bronze_key"], "sha256": e["sha256"],
-                                                                 "rows": e["rows"], "licence": e["licence"]}
+                                                                 "rows": e["rows"], "licence": e["licence"],
+                                                                 "resource_modified": e["resource_modified"]}
                                                   for e in inputs.values()},
                   "normalise": NORMALISE_VERSION},
         "marts": [{"dataset": name, "key": m["key"], "sha256": m["sha256"], "rows": m["rows"]}

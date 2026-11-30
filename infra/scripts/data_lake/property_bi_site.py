@@ -47,6 +47,7 @@ ATTRIBUTION = (
 @dataclass(frozen=True)
 class Snapshot:
     gold_run_id: str
+    condo_file_date: str | None  # the catalog's last_modified of the Treasury condo file (YYYY-MM-DD)
     projects: list[dict[str, Any]]
     districts: list[dict[str, Any]]
     building: list[dict[str, Any]]
@@ -83,11 +84,16 @@ def load_snapshot(store: ObjectStore) -> Snapshot:
     manifest = json.loads(store.get_bytes(pointer["manifest_key"]))
     if manifest.get("gold_run_id") != pointer["gold_run_id"]:
         raise RuntimeError("pointer and manifest disagree")
+    if manifest.get("marts_version") != property_marts.MARTS_VERSION:
+        # An older Gold means other column meanings: wait for the homelab to build a current one.
+        raise RuntimeError("Gold marts version is not the one this site reads")
+    modified = (manifest["input"]["datasets"].get("treasury-condo-valuation") or {}).get("resource_modified")
     parts = {entry["dataset"]: entry["key"] for entry in manifest["marts"]}
     with tempfile.TemporaryDirectory(prefix="property-bi-") as temp_dir:
         workdir = Path(temp_dir)
         return Snapshot(
             gold_run_id=pointer["gold_run_id"],
+            condo_file_date=str(modified)[:10] if modified else None,
             projects=_clean(_read(store, parts, "property_condo_projects", workdir), "condo_name", "province",
                             "district"),
             districts=_clean(_read(store, parts, "property_condo_by_district", workdir), "province", "district"),
@@ -143,10 +149,14 @@ def _page(title: str, path: str, body: str, snapshot: Snapshot, crumbs: list[tup
     )
 
 
-PRICE_NOTE = (
-    '<p class="note">ราคาประเมินของกรมธนารักษ์ รอบปี 2566–2569 หน่วยบาทต่อตารางเมตร ใช้คำนวณค่าธรรมเนียมและภาษี '
-    "ไม่ใช่ราคาตลาด ราคาซื้อขายจริงมักสูงกว่า ค่ากลางของเขตคิดจากค่ากลางของแต่ละโครงการ (โครงการละหนึ่งเสียง)</p>"
-)
+def price_note(snapshot: Snapshot) -> str:
+    # The round is not in the file, so the page names the file's date from the catalog instead of a fixed round.
+    dated = f" (ไฟล์ปรับปรุงเมื่อ {escape(snapshot.condo_file_date)})" if snapshot.condo_file_date else ""
+    return (
+        f'<p class="note">ราคาประเมินห้องชุดของกรมธนารักษ์{dated} หน่วยบาทต่อตารางเมตร ใช้คำนวณค่าธรรมเนียมและภาษี '
+        "ไม่ใช่ราคาตลาด ราคาซื้อขายจริงมักสูงกว่า ค่ากลางของเขตคิดจากค่ากลางของแต่ละโครงการที่มีราคาห้องพักอาศัย "
+        "(โครงการละหนึ่งเสียง)</p>"
+    )
 
 
 def _provinces(snapshot: Snapshot) -> list[dict[str, Any]]:
@@ -193,28 +203,38 @@ def render_overview(snapshot: Snapshot) -> str:
         "<h1>ราคาประเมินคอนโด</h1>\n"
         '<p class="lede">เลือกจังหวัด แล้วเลือกเขต เพื่อดูราคาประเมินของแต่ละโครงการเทียบกับเขตเดียวกัน '
         "ใช้ค้นหาในหน้า (Ctrl+F หรือ ค้นหาในหน้า บนมือถือ) เพื่อหาชื่อโครงการ</p>\n"
-        f"{kpis}\n<h2>จังหวัด</h2>\n{table}\n{PRICE_NOTE}"
+        f"{kpis}\n<h2>จังหวัด</h2>\n{table}\n{price_note(snapshot)}"
     )
     return _page("คอนโดรายจังหวัด", "/", body, snapshot)
 
 
-def _district_rows(districts: list[dict[str, Any]], province: str) -> list[str]:
-    rows = sorted((d for d in districts if d["province"] == province), key=lambda d: (-int(d["price_median"]),
-                                                                                     d["district"]))
+def _project_counts(snapshot: Snapshot) -> dict[tuple[str, str], int]:
+    counts: dict[tuple[str, str], int] = {}
+    for p in snapshot.projects:
+        key = (p["province"], p["district"])
+        counts[key] = counts.get(key, 0) + 1
+    return counts
+
+
+def _district_rows(snapshot: Snapshot, province: str) -> list[str]:
+    counts = _project_counts(snapshot)
+    rows = sorted((d for d in snapshot.districts if d["province"] == province),
+                  key=lambda d: (-int(d["price_median"]), d["district"]))
     return [
         "<tr>" + _td(f'<a href="/p/{slug(province)}/d/{slug(d["district"])}/">{escape(d["district"])}</a>')
-        + _td(_num(d["projects"]), True) + _td(_baht(d["price_p25"]), True) + _td(_baht(d["price_median"]), True)
+        + _td(_num(counts.get((province, d["district"]), 0)), True) + _td(_num(d["projects"]), True)
+        + _td(_baht(d["price_p25"]), True) + _td(_baht(d["price_median"]), True)
         + _td(_baht(d["price_p75"]), True) + _td(_baht(d["price_max"]), True) + "</tr>"
         for d in rows
     ]
 
 
-DISTRICT_HEAD = [("เขต/อำเภอ", False), ("โครงการ", True), ("p25", True), ("ค่ากลาง", True), ("p75", True),
-                 ("สูงสุด", True)]
+DISTRICT_HEAD = [("เขต/อำเภอ", False), ("โครงการ", True), ("มีราคาพักอาศัย", True), ("p25", True),
+                 ("ค่ากลาง", True), ("p75", True), ("สูงสุด", True)]
 
 
 def render_province(snapshot: Snapshot, province: str) -> str:
-    rows = _district_rows(snapshot.districts, province)
+    rows = _district_rows(snapshot, province)
     unpriced = sorted({p["district"] for p in snapshot.projects if p["province"] == province}
                       - {d["district"] for d in snapshot.districts if d["province"] == province})
     extra = ""
@@ -223,7 +243,7 @@ def render_province(snapshot: Snapshot, province: str) -> str:
         extra = f'<p class="note">เขตที่มีแต่ห้องพาณิชย์ (ไม่มีราคาห้องพักอาศัย): {links}</p>'
     table = _table("districts", f"ราคาประเมินห้องพักอาศัยตามเขต บาทต่อตารางเมตร · {province}", DISTRICT_HEAD, rows,
                    "ตารางเขต", tall=True)
-    body = f"<h1>{escape(province)}</h1>\n{table}\n{extra}\n{PRICE_NOTE}"
+    body = f"<h1>{escape(province)}</h1>\n{table}\n{extra}\n{price_note(snapshot)}"
     return _page(province, f"/p/{slug(province)}/", body, snapshot, [("/", "จังหวัด")])
 
 
@@ -236,7 +256,8 @@ def render_district(snapshot: Snapshot, province: str, district: str) -> str:
     if stats:
         summary = (
             '<dl class="kpis">'
-            f'<div class="kpi"><dt>โครงการ</dt><dd>{_num(stats["projects"])}</dd></div>'
+            f'<div class="kpi"><dt>โครงการ</dt><dd>{len(projects):,}</dd></div>'
+            f'<div class="kpi"><dt>มีราคาพักอาศัย</dt><dd>{_num(stats["projects"])}</dd></div>'
             f'<div class="kpi"><dt>p25 (บาท/ตร.ม.)</dt><dd>{_baht(stats["price_p25"])}</dd></div>'
             f'<div class="kpi"><dt>ค่ากลาง</dt><dd>{_baht(stats["price_median"])}</dd></div>'
             f'<div class="kpi"><dt>p75</dt><dd>{_baht(stats["price_p75"])}</dd></div>'
@@ -252,7 +273,7 @@ def render_district(snapshot: Snapshot, province: str, district: str) -> str:
     table = _table("projects", f"โครงการใน{district} เรียงตามค่ากลางราคาห้องพักอาศัย บาทต่อตารางเมตร",
                    [("โครงการ", False), ("แขวง/ตำบล", False), ("อาคาร", True), ("ต่ำสุด", True),
                     ("ค่ากลาง", True), ("สูงสุด", True), ("ห้องพาณิชย์", True)], rows, "ตารางโครงการ", tall=True)
-    body = f"<h1>{escape(district)}</h1>\n{summary}\n<h2>โครงการ</h2>\n{table}\n{PRICE_NOTE}"
+    body = f"<h1>{escape(district)}</h1>\n{summary}\n<h2>โครงการ</h2>\n{table}\n{price_note(snapshot)}"
     return _page(district, f"/p/{slug(province)}/d/{slug(district)}/", body, snapshot,
                  [("/", "จังหวัด"), (f"/p/{slug(province)}/", province)])
 

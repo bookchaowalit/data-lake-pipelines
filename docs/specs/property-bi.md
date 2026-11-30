@@ -28,7 +28,10 @@ jobs, news, revenue and X sites.
 - Prices are baht per sqm. Min and max keep their decimals, medians are whole baht, and `–` means no
   figure. A blank name in the source shows as "ไม่ระบุ".
 - Every condo and building-cost page says that these are Treasury appraisal prices for fees and tax,
-  not market prices. The district KPI counts every district, priced or not. An unknown building count
+  not market prices. The condo note gives the Treasury file's date from the catalog
+  (`resource_modified` in the Gold manifest), not a fixed appraisal round, because the file does not
+  name its round. Project counts include every project; "มีราคาพักอาศัย" counts the ones with a
+  residential price, which the district spread uses. The district KPI counts every district, priced or not. An unknown building count
   (no row names a building) shows `–`, not 0. The
   footer credits the sources (Treasury Department and NHIC via data.go.th, Open Data Common) and names
   the Gold run.
@@ -42,7 +45,9 @@ jobs, news, revenue and X sites.
 
 `infra/scripts/data_lake/property_bi_site.py` reads the newest Gold pointer
 (`control/pointers/gold/source=property-gov/domain=property/`) once, then reads all four mart parts
-from that pointer's manifest, so one build never mixes two Gold runs. It writes `infra/bi/property/build/`.
+from that pointer's manifest, so one build never mixes two Gold runs. The manifest's `marts_version`
+must equal `property_marts.MARTS_VERSION`: an older Gold has other column meanings, so the build fails
+until the homelab has built a current one, and nothing is deployed. It writes `infra/bi/property/build/`.
 It replaces the output folder only when the folder is empty or holds the `.property-bi-site` marker
 of an earlier build, so `--out .` is refused. It prints the status, the Gold run id and the page count, and exits 1 on
 any failure with the error class only.
@@ -51,7 +56,7 @@ Workflow `.github/workflows/property-bi.yml` runs daily at 01:00 UTC (08:00 Bang
 homelab run, plus `workflow_dispatch` with `force`. It builds with the jobs lake secrets, since the
 property Gold sits in the same R2 lake. It deploys with wrangler (pinned in
 `infra/bi/property/deploy`) only from `refs/heads/main` at the current head of main, so a run from
-another branch or a rerun of an older commit fails before deploy, and `force` does not skip this check.
+another branch or a rerun of an older commit fails before deploy, and `force` does not skip this check. The head is checked again right before wrangler runs.
 It also deploys only when the live deployment's commit message is not `<gold_run_id>@<commit>`.
 
 One-time setup, done 2026-11-30: the Pages project `property-insights` (production branch `main`), and

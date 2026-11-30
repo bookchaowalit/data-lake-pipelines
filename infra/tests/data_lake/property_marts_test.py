@@ -200,6 +200,7 @@ class PropertyMartsTests(unittest.TestCase):
         self.assertEqual(set(manifest["input"]["datasets"]), set(pg.DATASETS))
         self.assertIn("Open Data Common", manifest["licence"])
         self.assertEqual(manifest["privacy_class"], "public")
+        self.assertEqual(manifest["marts_version"], pm.MARTS_VERSION)
 
     def test_missing_bronze_copy_fails_before_dbt(self) -> None:
         empty = ObjectStore(tempfile.mkdtemp(dir=self.tmp.name))

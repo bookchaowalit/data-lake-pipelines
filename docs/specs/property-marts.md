@@ -70,7 +70,8 @@ the newest good copy of each dataset.
    that is not four digits or a unit that is neither `-` nor a whole number. Staging never drops these
    rows silently.
 4. It exports each mart in a fixed row order to Parquet (zstd) and writes it write-once to Gold, then
-   writes one Gold manifest (inputs with `key`, the field the lake audit follows, plus SHA-256 and licence, mart keys and rows, dbt statuses,
+   writes one Gold manifest (`marts_version`, the column meanings readers check; inputs with `key`, the
+   field the lake audit follows, plus SHA-256, licence and the source file's `resource_modified`, mart keys and rows, dbt statuses,
    licence attribution, `privacy_class: public`) and one publish pointer under
    `control/pointers/gold/source=property-gov/domain=property/`.
 
