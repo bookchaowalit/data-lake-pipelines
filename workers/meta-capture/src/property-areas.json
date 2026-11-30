@@ -1,0 +1,1230 @@
+{
+ "areas": [
+  {
+   "district": "เมืองกระบี่",
+   "median": 44175,
+   "province": "กระบี่",
+   "province_slug": "4e0c2aeba0",
+   "slug": "603d05801f"
+  },
+  {
+   "district": "เหนือคลอง",
+   "median": 58025,
+   "province": "กระบี่",
+   "province_slug": "4e0c2aeba0",
+   "slug": "56a6ee74ff"
+  },
+  {
+   "district": "คลองสาน",
+   "median": 74900,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "a248bb51fb"
+  },
+  {
+   "district": "คลองสามวา",
+   "median": 12000,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "e5098afcb9"
+  },
+  {
+   "district": "คลองเตย",
+   "median": 77000,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "26d333eef8"
+  },
+  {
+   "district": "คันนายาว",
+   "median": 15550,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "f84f15a33e"
+  },
+  {
+   "district": "จตุจักร",
+   "median": 54400,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "d16cf4c1c2"
+  },
+  {
+   "district": "จอมทอง",
+   "median": 15400,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "95c3403874"
+  },
+  {
+   "district": "ดอนเมือง",
+   "median": 14750,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "ece535a0c3"
+  },
+  {
+   "district": "ดินแดง",
+   "median": 58150,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "61dab60c2d"
+  },
+  {
+   "district": "ดุสิต",
+   "median": 45100,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "d4e31e79ee"
+  },
+  {
+   "district": "ตลิ่งชัน",
+   "median": 26200,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "f1624423d2"
+  },
+  {
+   "district": "ทวีวัฒนา",
+   "median": 10900,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "34f98ab1fa"
+  },
+  {
+   "district": "ทุ่งครุ",
+   "median": 18000,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "fb21a032c8"
+  },
+  {
+   "district": "ธนบุรี",
+   "median": 61100,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "e23700ebfc"
+  },
+  {
+   "district": "บางกอกน้อย",
+   "median": 27800,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "6ae8cdc46a"
+  },
+  {
+   "district": "บางกอกใหญ่",
+   "median": 45225,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "fa0e32a392"
+  },
+  {
+   "district": "บางกะปิ",
+   "median": 17800,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "d74455f38b"
+  },
+  {
+   "district": "บางขุนเทียน",
+   "median": 12500,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "de38336617"
+  },
+  {
+   "district": "บางคอแหลม",
+   "median": 59900,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "88f7874b6e"
+  },
+  {
+   "district": "บางซื่อ",
+   "median": 56800,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "a7eba8c05c"
+  },
+  {
+   "district": "บางนา",
+   "median": 43600,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "a513995d03"
+  },
+  {
+   "district": "บางบอน",
+   "median": 11000,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "2e2bd2d784"
+  },
+  {
+   "district": "บางพลัด",
+   "median": 53000,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "726dcd3f8b"
+  },
+  {
+   "district": "บางรัก",
+   "median": 100550,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "792d0dda1d"
+  },
+  {
+   "district": "บางเขน",
+   "median": 22500,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "7824c3f314"
+  },
+  {
+   "district": "บางแค",
+   "median": 16000,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "540aa8d67a"
+  },
+  {
+   "district": "บึงกุ่ม",
+   "median": 13000,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "c7c7cfb98b"
+  },
+  {
+   "district": "ปทุมวัน",
+   "median": 111900,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "f8916fa5f8"
+  },
+  {
+   "district": "ประเวศ",
+   "median": 16900,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "665deaa88f"
+  },
+  {
+   "district": "ป้อมปราบศัตรูพ่าย",
+   "median": 49000,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "415210fd88"
+  },
+  {
+   "district": "พญาไท",
+   "median": 67500,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "dea9f60132"
+  },
+  {
+   "district": "พระนคร",
+   "median": 46375,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "1d4cd34c8e"
+  },
+  {
+   "district": "พระโขนง",
+   "median": 56150,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "150e247462"
+  },
+  {
+   "district": "ภาษีเจริญ",
+   "median": 50000,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "348969d590"
+  },
+  {
+   "district": "มีนบุรี",
+   "median": 11800,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "c7753db54b"
+  },
+  {
+   "district": "ยานนาวา",
+   "median": 58700,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "9a52dee21e"
+  },
+  {
+   "district": "ราชเทวี",
+   "median": 100200,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "90f30ca7b5"
+  },
+  {
+   "district": "ราษฎร์บูรณะ",
+   "median": 24400,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "219ab64d97"
+  },
+  {
+   "district": "ลาดกระบัง",
+   "median": 11600,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "6cb10ef6ae"
+  },
+  {
+   "district": "ลาดพร้าว",
+   "median": 15200,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "77089a30c6"
+  },
+  {
+   "district": "วังทองหลาง",
+   "median": 20750,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "37c8ed2b11"
+  },
+  {
+   "district": "วัฒนา",
+   "median": 77900,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "072b0463e0"
+  },
+  {
+   "district": "สวนหลวง",
+   "median": 20500,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "905c78f0f4"
+  },
+  {
+   "district": "สะพานสูง",
+   "median": 13125,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "a91a8080a0"
+  },
+  {
+   "district": "สัมพันธวงศ์",
+   "median": 52600,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "0aeb115bf5"
+  },
+  {
+   "district": "สาทร",
+   "median": 71725,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "ac21a4c643"
+  },
+  {
+   "district": "สายไหม",
+   "median": 12000,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "97d47f552c"
+  },
+  {
+   "district": "หนองจอก",
+   "median": 14400,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "00654ecedc"
+  },
+  {
+   "district": "หนองแขม",
+   "median": 12025,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "593a259c8d"
+  },
+  {
+   "district": "หลักสี่",
+   "median": 15050,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "56d77344a5"
+  },
+  {
+   "district": "ห้วยขวาง",
+   "median": 58700,
+   "province": "กรุงเทพมหานคร",
+   "province_slug": "06e36f82e5",
+   "slug": "6113f14899"
+  },
+  {
+   "district": "เมืองกาญจนบุรี",
+   "median": 12100,
+   "province": "กาญจนบุรี",
+   "province_slug": "3463927b08",
+   "slug": "a87c9eb5d2"
+  },
+  {
+   "district": "เมืองกำแพงเพชร",
+   "median": 38425,
+   "province": "กำแพงเพชร",
+   "province_slug": "913ce3d738",
+   "slug": "17b64b68f5"
+  },
+  {
+   "district": "เมืองขอนแก่น",
+   "median": 33500,
+   "province": "ขอนแก่น",
+   "province_slug": "fdc2abc7d2",
+   "slug": "cf6486a3a7"
+  },
+  {
+   "district": "เมืองจันทบุรี",
+   "median": 43525,
+   "province": "จันทบุรี",
+   "province_slug": "d581cd5a45",
+   "slug": "83088e7d06"
+  },
+  {
+   "district": "บางปะกง",
+   "median": 22575,
+   "province": "ฉะเชิงเทรา",
+   "province_slug": "eeaa39db4f",
+   "slug": "e3a85f53e0"
+  },
+  {
+   "district": "บ้านโพธิ์",
+   "median": 15600,
+   "province": "ฉะเชิงเทรา",
+   "province_slug": "eeaa39db4f",
+   "slug": "6900629ec7"
+  },
+  {
+   "district": "เมืองฉะเชิงเทรา",
+   "median": 36000,
+   "province": "ฉะเชิงเทรา",
+   "province_slug": "eeaa39db4f",
+   "slug": "f4e6369126"
+  },
+  {
+   "district": "บางละมุง",
+   "median": 40000,
+   "province": "ชลบุรี",
+   "province_slug": "9830c43ffc",
+   "slug": "bc8ba05ad5"
+  },
+  {
+   "district": "บ้านบึง",
+   "median": 44000,
+   "province": "ชลบุรี",
+   "province_slug": "9830c43ffc",
+   "slug": "840c0421ad"
+  },
+  {
+   "district": "พนัสนิคม",
+   "median": 33850,
+   "province": "ชลบุรี",
+   "province_slug": "9830c43ffc",
+   "slug": "81bb8cc108"
+  },
+  {
+   "district": "พานทอง",
+   "median": 31250,
+   "province": "ชลบุรี",
+   "province_slug": "9830c43ffc",
+   "slug": "6e73af094c"
+  },
+  {
+   "district": "ศรีราชา",
+   "median": 35000,
+   "province": "ชลบุรี",
+   "province_slug": "9830c43ffc",
+   "slug": "a0b1ec963c"
+  },
+  {
+   "district": "สัตหีบ",
+   "median": 42000,
+   "province": "ชลบุรี",
+   "province_slug": "9830c43ffc",
+   "slug": "e3cd4a339f"
+  },
+  {
+   "district": "เมืองชลบุรี",
+   "median": 29000,
+   "province": "ชลบุรี",
+   "province_slug": "9830c43ffc",
+   "slug": "5d58ffd172"
+  },
+  {
+   "district": "ปะทิว",
+   "median": 93000,
+   "province": "ชุมพร",
+   "province_slug": "9fa2f9e604",
+   "slug": "e215bed556"
+  },
+  {
+   "district": "เมืองตรัง",
+   "median": 41000,
+   "province": "ตรัง",
+   "province_slug": "56a7b84f9b",
+   "slug": "c89abc854d"
+  },
+  {
+   "district": "เกาะช้าง",
+   "median": 71850,
+   "province": "ตราด",
+   "province_slug": "29d6c1c402",
+   "slug": "01701cb7e6"
+  },
+  {
+   "district": "เมืองตาก",
+   "median": 11500,
+   "province": "ตาก",
+   "province_slug": "22b93d50b0",
+   "slug": "5a2b5f782e"
+  },
+  {
+   "district": "แม่สอด",
+   "median": 47300,
+   "province": "ตาก",
+   "province_slug": "22b93d50b0",
+   "slug": "7338f23e79"
+  },
+  {
+   "district": "กำแพงแสน",
+   "median": 49700,
+   "province": "นครปฐม",
+   "province_slug": "5d6cd9a224",
+   "slug": "d3e4ef04c1"
+  },
+  {
+   "district": "นครชัยศรี",
+   "median": 12300,
+   "province": "นครปฐม",
+   "province_slug": "5d6cd9a224",
+   "slug": "77a4bed71c"
+  },
+  {
+   "district": "พุทธมณฑล",
+   "median": 54050,
+   "province": "นครปฐม",
+   "province_slug": "5d6cd9a224",
+   "slug": "16e98d404c"
+  },
+  {
+   "district": "สามพราน",
+   "median": 9350,
+   "province": "นครปฐม",
+   "province_slug": "5d6cd9a224",
+   "slug": "6eac5ecd88"
+  },
+  {
+   "district": "เมืองนครปฐม",
+   "median": 26500,
+   "province": "นครปฐม",
+   "province_slug": "5d6cd9a224",
+   "slug": "820fdf372b"
+  },
+  {
+   "district": "ปากช่อง",
+   "median": 73100,
+   "province": "นครราชสีมา",
+   "province_slug": "da82e9a7ff",
+   "slug": "d3d91735ff"
+  },
+  {
+   "district": "สีคิ้ว",
+   "median": 19600,
+   "province": "นครราชสีมา",
+   "province_slug": "da82e9a7ff",
+   "slug": "918a1ac224"
+  },
+  {
+   "district": "สูงเนิน",
+   "median": 23500,
+   "province": "นครราชสีมา",
+   "province_slug": "da82e9a7ff",
+   "slug": "d037b2f93e"
+  },
+  {
+   "district": "เมืองนครราชสีมา",
+   "median": 37900,
+   "province": "นครราชสีมา",
+   "province_slug": "da82e9a7ff",
+   "slug": "6cb9daec8c"
+  },
+  {
+   "district": "ขนอม",
+   "median": 20500,
+   "province": "นครศรีธรรมราช",
+   "province_slug": "db24c6d6c8",
+   "slug": "da5f82a828"
+  },
+  {
+   "district": "ท่าศาลา",
+   "median": 36600,
+   "province": "นครศรีธรรมราช",
+   "province_slug": "db24c6d6c8",
+   "slug": "4a7113b36a"
+  },
+  {
+   "district": "เมืองนครศรีธรรมราช",
+   "median": 39550,
+   "province": "นครศรีธรรมราช",
+   "province_slug": "db24c6d6c8",
+   "slug": "86d5920f98"
+  },
+  {
+   "district": "เมืองนครสวรรค์",
+   "median": 27750,
+   "province": "นครสวรรค์",
+   "province_slug": "e59626d75e",
+   "slug": "cf349f4172"
+  },
+  {
+   "district": "บางกรวย",
+   "median": 12000,
+   "province": "นนทบุรี",
+   "province_slug": "16f3ac46ef",
+   "slug": "b0f934a29c"
+  },
+  {
+   "district": "บางบัวทอง",
+   "median": 20600,
+   "province": "นนทบุรี",
+   "province_slug": "16f3ac46ef",
+   "slug": "a655e47128"
+  },
+  {
+   "district": "บางใหญ่",
+   "median": 12100,
+   "province": "นนทบุรี",
+   "province_slug": "16f3ac46ef",
+   "slug": "cc1df4d1b1"
+  },
+  {
+   "district": "ปากเกร็ด",
+   "median": 24000,
+   "province": "นนทบุรี",
+   "province_slug": "16f3ac46ef",
+   "slug": "7cfd2094d6"
+  },
+  {
+   "district": "เมืองนนทบุรี",
+   "median": 30950,
+   "province": "นนทบุรี",
+   "province_slug": "16f3ac46ef",
+   "slug": "16b6c68d94"
+  },
+  {
+   "district": "ไทรน้อย",
+   "median": 54200,
+   "province": "นนทบุรี",
+   "province_slug": "16f3ac46ef",
+   "slug": "acf34cae57"
+  },
+  {
+   "district": "เมืองบุรีรัมย์",
+   "median": 42500,
+   "province": "บุรีรัมย์",
+   "province_slug": "6f1f346fbc",
+   "slug": "f171a7f23e"
+  },
+  {
+   "district": "คลองหลวง",
+   "median": 18300,
+   "province": "ปทุมธานี",
+   "province_slug": "ae1076c144",
+   "slug": "19b52ad812"
+  },
+  {
+   "district": "ธัญบุรี",
+   "median": 12100,
+   "province": "ปทุมธานี",
+   "province_slug": "ae1076c144",
+   "slug": "258f51d73d"
+  },
+  {
+   "district": "ลาดหลุมแก้ว",
+   "median": 12500,
+   "province": "ปทุมธานี",
+   "province_slug": "ae1076c144",
+   "slug": "5145d966d1"
+  },
+  {
+   "district": "ลำลูกกา",
+   "median": 13600,
+   "province": "ปทุมธานี",
+   "province_slug": "ae1076c144",
+   "slug": "ae81197073"
+  },
+  {
+   "district": "สามโคก",
+   "median": 74200,
+   "province": "ปทุมธานี",
+   "province_slug": "ae1076c144",
+   "slug": "acd70f4bf0"
+  },
+  {
+   "district": "เมืองปทุมธานี",
+   "median": 4550,
+   "province": "ปทุมธานี",
+   "province_slug": "ae1076c144",
+   "slug": "99bdaa2785"
+  },
+  {
+   "district": "ทับสะแก",
+   "median": 34250,
+   "province": "ประจวบคีรีขันธ์",
+   "province_slug": "89b10087b8",
+   "slug": "67351d2ca7"
+  },
+  {
+   "district": "บางสะพาน",
+   "median": 33600,
+   "province": "ประจวบคีรีขันธ์",
+   "province_slug": "89b10087b8",
+   "slug": "6ff1e661ec"
+  },
+  {
+   "district": "ปราณบุรี",
+   "median": 46725,
+   "province": "ประจวบคีรีขันธ์",
+   "province_slug": "89b10087b8",
+   "slug": "14b286f232"
+  },
+  {
+   "district": "สามร้อยยอด",
+   "median": 50500,
+   "province": "ประจวบคีรีขันธ์",
+   "province_slug": "89b10087b8",
+   "slug": "7dd18af5b5"
+  },
+  {
+   "district": "หัวหิน",
+   "median": 58100,
+   "province": "ประจวบคีรีขันธ์",
+   "province_slug": "89b10087b8",
+   "slug": "010a698301"
+  },
+  {
+   "district": "หัวหิน(นายาง)",
+   "median": 55500,
+   "province": "ประจวบคีรีขันธ์",
+   "province_slug": "89b10087b8",
+   "slug": "d6a0babe11"
+  },
+  {
+   "district": "หัวหิน(ปราณบุรี)",
+   "median": 65000,
+   "province": "ประจวบคีรีขันธ์",
+   "province_slug": "89b10087b8",
+   "slug": "0052ef16f9"
+  },
+  {
+   "district": "กบินทร์บุรี",
+   "median": 13550,
+   "province": "ปราจีนบุรี",
+   "province_slug": "d4df44b6a0",
+   "slug": "3d2e45d80d"
+  },
+  {
+   "district": "ศรีมหาโพธิ",
+   "median": 31500,
+   "province": "ปราจีนบุรี",
+   "province_slug": "d4df44b6a0",
+   "slug": "384a5c9175"
+  },
+  {
+   "district": "เมืองปัตตานี",
+   "median": 19500,
+   "province": "ปัตตานี",
+   "province_slug": "a231f7c264",
+   "slug": "004a5a98c2"
+  },
+  {
+   "district": "บางปะอิน",
+   "median": 16700,
+   "province": "พระนครศรีอยุธยา",
+   "province_slug": "09b6590b5a",
+   "slug": "fa6d4f334a"
+  },
+  {
+   "district": "บางไทร",
+   "median": 11425,
+   "province": "พระนครศรีอยุธยา",
+   "province_slug": "09b6590b5a",
+   "slug": "c5739897cc"
+  },
+  {
+   "district": "พระนครศรีอยุธยา",
+   "median": 10950,
+   "province": "พระนครศรีอยุธยา",
+   "province_slug": "09b6590b5a",
+   "slug": "09b6590b5a"
+  },
+  {
+   "district": "ลาดบัวหลวง",
+   "median": 6050,
+   "province": "พระนครศรีอยุธยา",
+   "province_slug": "09b6590b5a",
+   "slug": "2a983b36ff"
+  },
+  {
+   "district": "วังน้อย",
+   "median": 9600,
+   "province": "พระนครศรีอยุธยา",
+   "province_slug": "09b6590b5a",
+   "slug": "9d8026d9a1"
+  },
+  {
+   "district": "อุทัย",
+   "median": 8600,
+   "province": "พระนครศรีอยุธยา",
+   "province_slug": "09b6590b5a",
+   "slug": "d9de9891d0"
+  },
+  {
+   "district": "เสนา",
+   "median": 4050,
+   "province": "พระนครศรีอยุธยา",
+   "province_slug": "09b6590b5a",
+   "slug": "e396e3ca6b"
+  },
+  {
+   "district": "เมืองพะเยา",
+   "median": 32200,
+   "province": "พะเยา",
+   "province_slug": "8c013f99d1",
+   "slug": "5dd964c689"
+  },
+  {
+   "district": "เมืองพิษณุโลก",
+   "median": 12300,
+   "province": "พิษณุโลก",
+   "province_slug": "5aa0722ade",
+   "slug": "141902fb99"
+  },
+  {
+   "district": "กะทู้",
+   "median": 47000,
+   "province": "ภูเก็ต",
+   "province_slug": "473c6eb36b",
+   "slug": "2d001684fc"
+  },
+  {
+   "district": "ถลาง",
+   "median": 54250,
+   "province": "ภูเก็ต",
+   "province_slug": "473c6eb36b",
+   "slug": "0d9b149220"
+  },
+  {
+   "district": "เมืองภูเก็ต",
+   "median": 47500,
+   "province": "ภูเก็ต",
+   "province_slug": "473c6eb36b",
+   "slug": "e97ed701a3"
+  },
+  {
+   "district": "กันทรวิชัย",
+   "median": 18150,
+   "province": "มหาสารคาม",
+   "province_slug": "aacb939aac",
+   "slug": "d84937944b"
+  },
+  {
+   "district": "เมืองมหาสารคาม",
+   "median": 23300,
+   "province": "มหาสารคาม",
+   "province_slug": "aacb939aac",
+   "slug": "d5564f893e"
+  },
+  {
+   "district": "เมืองยะลา",
+   "median": 34175,
+   "province": "ยะลา",
+   "province_slug": "7e9df8a9a6",
+   "slug": "5c646d2ff1"
+  },
+  {
+   "district": "นิคมพัฒนา",
+   "median": 16475,
+   "province": "ระยอง",
+   "province_slug": "1cbac759a5",
+   "slug": "63f1c9558d"
+  },
+  {
+   "district": "บ้านฉาง",
+   "median": 10300,
+   "province": "ระยอง",
+   "province_slug": "1cbac759a5",
+   "slug": "7d9ddeaa03"
+  },
+  {
+   "district": "ปลวกแดง",
+   "median": 21350,
+   "province": "ระยอง",
+   "province_slug": "1cbac759a5",
+   "slug": "d7b065225e"
+  },
+  {
+   "district": "เมืองระยอง",
+   "median": 30600,
+   "province": "ระยอง",
+   "province_slug": "1cbac759a5",
+   "slug": "7c83409c38"
+  },
+  {
+   "district": "แกลง",
+   "median": 31450,
+   "province": "ระยอง",
+   "province_slug": "1cbac759a5",
+   "slug": "6a26ffe358"
+  },
+  {
+   "district": "ปากท่อ",
+   "median": 10000,
+   "province": "ราชบุรี",
+   "province_slug": "39046317ab",
+   "slug": "597e568250"
+  },
+  {
+   "district": "เมืองราชบุรี",
+   "median": 47500,
+   "province": "ราชบุรี",
+   "province_slug": "39046317ab",
+   "slug": "2f6351795f"
+  },
+  {
+   "district": "เมืองร้อยเอ็ด",
+   "median": 32500,
+   "province": "ร้อยเอ็ด",
+   "province_slug": "257e4fc9a6",
+   "slug": "4005b79645"
+  },
+  {
+   "district": "เมืองลพบุรี",
+   "median": 7450,
+   "province": "ลพบุรี",
+   "province_slug": "a70e5f7a8c",
+   "slug": "8811b34d96"
+  },
+  {
+   "district": "เมืองลำปาง",
+   "median": 23725,
+   "province": "ลำปาง",
+   "province_slug": "e21002013d",
+   "slug": "391445dad1"
+  },
+  {
+   "district": "บ้านธิ",
+   "median": 31350,
+   "province": "ลำพูน",
+   "province_slug": "2aca213aa3",
+   "slug": "5712ad9110"
+  },
+  {
+   "district": "เมืองลำพูน",
+   "median": 29500,
+   "province": "ลำพูน",
+   "province_slug": "2aca213aa3",
+   "slug": "fcb555cc49"
+  },
+  {
+   "district": "เมืองสกลนคร",
+   "median": 42600,
+   "province": "สกลนคร",
+   "province_slug": "03c19fe891",
+   "slug": "4863284e8a"
+  },
+  {
+   "district": "สะเดา",
+   "median": 15425,
+   "province": "สงขลา",
+   "province_slug": "b77c776aae",
+   "slug": "6506630b20"
+  },
+  {
+   "district": "หาดใหญ่",
+   "median": 34850,
+   "province": "สงขลา",
+   "province_slug": "b77c776aae",
+   "slug": "b9abb94ca1"
+  },
+  {
+   "district": "เมืองสงขลา",
+   "median": 32600,
+   "province": "สงขลา",
+   "province_slug": "b77c776aae",
+   "slug": "5751b0c0f8"
+  },
+  {
+   "district": "บางบ่อ",
+   "median": 33550,
+   "province": "สมุทรปราการ",
+   "province_slug": "02a5bdf372",
+   "slug": "25924761ac"
+  },
+  {
+   "district": "บางพลี",
+   "median": 15000,
+   "province": "สมุทรปราการ",
+   "province_slug": "02a5bdf372",
+   "slug": "52016aa2bf"
+  },
+  {
+   "district": "บางเสาธง",
+   "median": 10000,
+   "province": "สมุทรปราการ",
+   "province_slug": "02a5bdf372",
+   "slug": "3737fd1e1d"
+  },
+  {
+   "district": "พระประแดง",
+   "median": 7050,
+   "province": "สมุทรปราการ",
+   "province_slug": "02a5bdf372",
+   "slug": "7386a39ee3"
+  },
+  {
+   "district": "พระสมุทรเจดีย์",
+   "median": 7400,
+   "province": "สมุทรปราการ",
+   "province_slug": "02a5bdf372",
+   "slug": "bde108d620"
+  },
+  {
+   "district": "เมืองสมุทรปราการ",
+   "median": 11000,
+   "province": "สมุทรปราการ",
+   "province_slug": "02a5bdf372",
+   "slug": "4b0c55bf34"
+  },
+  {
+   "district": "เมืองสมุทรสงคราม",
+   "median": 12300,
+   "province": "สมุทรสงคราม",
+   "province_slug": "aa563720cd",
+   "slug": "3a6b698eaa"
+  },
+  {
+   "district": "กระทุ่มแบน",
+   "median": 7800,
+   "province": "สมุทรสาคร",
+   "province_slug": "40d58089a9",
+   "slug": "285ad15492"
+  },
+  {
+   "district": "เมืองสมุทรสาคร",
+   "median": 12475,
+   "province": "สมุทรสาคร",
+   "province_slug": "40d58089a9",
+   "slug": "dd194729f5"
+  },
+  {
+   "district": "มวกเหล็ก",
+   "median": 10250,
+   "province": "สระบุรี",
+   "province_slug": "b101199307",
+   "slug": "a11ba47869"
+  },
+  {
+   "district": "หนองแค",
+   "median": 6575,
+   "province": "สระบุรี",
+   "province_slug": "b101199307",
+   "slug": "b38e0832d3"
+  },
+  {
+   "district": "เมืองสระบุรี",
+   "median": 17625,
+   "province": "สระบุรี",
+   "province_slug": "b101199307",
+   "slug": "d510df2d18"
+  },
+  {
+   "district": "แก่งคอย",
+   "median": 18800,
+   "province": "สระบุรี",
+   "province_slug": "b101199307",
+   "slug": "d0aa24a7ff"
+  },
+  {
+   "district": "เมืองสุพรรณบุรี",
+   "median": 29200,
+   "province": "สุพรรณบุรี",
+   "province_slug": "e11d9f2455",
+   "slug": "de36698834"
+  },
+  {
+   "district": "เกาะสมุย",
+   "median": 46500,
+   "province": "สุราษฎร์ธานี",
+   "province_slug": "a8e443b996",
+   "slug": "40eebacaa5"
+  },
+  {
+   "district": "เมืองสุราษฎร์ธานี",
+   "median": 49775,
+   "province": "สุราษฎร์ธานี",
+   "province_slug": "a8e443b996",
+   "slug": "9ac471c4be"
+  },
+  {
+   "district": "เมืองหนองคาย",
+   "median": 15000,
+   "province": "หนองคาย",
+   "province_slug": "5aa768505f",
+   "slug": "678052b4eb"
+  },
+  {
+   "district": "เมืองอุดรธานี",
+   "median": 47650,
+   "province": "อุดรธานี",
+   "province_slug": "c4430dd398",
+   "slug": "346858af1f"
+  },
+  {
+   "district": "เมืองอุตรดิตถ์",
+   "median": 33600,
+   "province": "อุตรดิตถ์",
+   "province_slug": "e6ea11efce",
+   "slug": "301312848b"
+  },
+  {
+   "district": "เมืองอุบลราชธานี",
+   "median": 39250,
+   "province": "อุบลราชธานี",
+   "province_slug": "bbcac34eee",
+   "slug": "6fade52827"
+  },
+  {
+   "district": "เมืองเชียงราย",
+   "median": 44550,
+   "province": "เชียงราย",
+   "province_slug": "4f57dc4166",
+   "slug": "7be1f8b53b"
+  },
+  {
+   "district": "เวียงชัย",
+   "median": 32400,
+   "province": "เชียงราย",
+   "province_slug": "4f57dc4166",
+   "slug": "8ea0af7252"
+  },
+  {
+   "district": "เวียงเชียงรุ้ง",
+   "median": 14500,
+   "province": "เชียงราย",
+   "province_slug": "4f57dc4166",
+   "slug": "efb3ffb468"
+  },
+  {
+   "district": "แม่สาย",
+   "median": 8500,
+   "province": "เชียงราย",
+   "province_slug": "4f57dc4166",
+   "slug": "bc96840624"
+  },
+  {
+   "district": "สันทราย",
+   "median": 31550,
+   "province": "เชียงใหม่",
+   "province_slug": "af823f0795",
+   "slug": "b275693e30"
+  },
+  {
+   "district": "สารภี",
+   "median": 23400,
+   "province": "เชียงใหม่",
+   "province_slug": "af823f0795",
+   "slug": "518bba6399"
+  },
+  {
+   "district": "หางดง",
+   "median": 35150,
+   "province": "เชียงใหม่",
+   "province_slug": "af823f0795",
+   "slug": "a5b35c691e"
+  },
+  {
+   "district": "เมืองเชียงใหม่",
+   "median": 43575,
+   "province": "เชียงใหม่",
+   "province_slug": "af823f0795",
+   "slug": "ae4f587650"
+  },
+  {
+   "district": "แม่ริม",
+   "median": 41600,
+   "province": "เชียงใหม่",
+   "province_slug": "af823f0795",
+   "slug": "38ea143369"
+  },
+  {
+   "district": "แม่ออน",
+   "median": 44600,
+   "province": "เชียงใหม่",
+   "province_slug": "af823f0795",
+   "slug": "123d24e241"
+  },
+  {
+   "district": "ชะอำ",
+   "median": 45800,
+   "province": "เพชรบุรี",
+   "province_slug": "7febf21363",
+   "slug": "7775a39a8b"
+  },
+  {
+   "district": "ท่ายาง",
+   "median": 17400,
+   "province": "เพชรบุรี",
+   "province_slug": "7febf21363",
+   "slug": "e3f25d906c"
+  },
+  {
+   "district": "บ้านแหลม",
+   "median": 21300,
+   "province": "เพชรบุรี",
+   "province_slug": "7febf21363",
+   "slug": "332deb8c3d"
+  },
+  {
+   "district": "เมืองเพชรบุรี",
+   "median": 27150,
+   "province": "เพชรบุรี",
+   "province_slug": "7febf21363",
+   "slug": "109a7c56ad"
+  },
+  {
+   "district": "เขาค้อ",
+   "median": 45950,
+   "province": "เพชรบูรณ์",
+   "province_slug": "c9c5fb39a0",
+   "slug": "15eba575cd"
+  },
+  {
+   "district": "เมืองเพชรบูรณ์",
+   "median": 18000,
+   "province": "เพชรบูรณ์",
+   "province_slug": "c9c5fb39a0",
+   "slug": "d80d934a26"
+  },
+  {
+   "district": "เมืองเลย",
+   "median": 28800,
+   "province": "เลย",
+   "province_slug": "261795eecd",
+   "slug": "bb12797b16"
+  }
+ ],
+ "gold_run_id": "gold-291d54a418a32408feca8539"
+}

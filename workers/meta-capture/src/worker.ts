@@ -2,6 +2,8 @@
 // POST /telegram stores one landing JSON per message (plus screenshots) in R2 under
 // <LAKE_PREFIX>/meta/landing/; the x-lakehouse cron parses, merges, OCRs and labels them.
 // Logs carry the event, update id and counts only: never text, links or images.
+// Property posts get an instant lead reply and a lead record (spec docs/specs/property-leads.md, src/property.ts).
+import { classify, contactsOf, isLead, leadReply, linksSplit } from './property';
 
 export interface Env {
   LAKE: R2Bucket;
@@ -9,6 +11,8 @@ export interface Env {
   META_CAPTURE_WEBHOOK_SECRET: string;
   META_CAPTURE_CHAT_IDS: string;
   LAKE_PREFIX?: string;
+  // Tier 2 of the poster (name, phones, LINE IDs): "on" only after the owner signs the LIA in property-leads.md.
+  PROPERTY_LEAD_CONTACTS?: string;
   CF_VERSION_METADATA?: { id: string };
 }
 
@@ -167,6 +171,29 @@ async function putNew(env: Env, key: string, body: ArrayBuffer | string, content
   return r !== null;
 }
 
+function leadKey(env: Env, captureId: string): string {
+  return landingKey(env, `leads/property/${captureId}.json`);
+}
+
+/** The lead record (write-once) and the reply text, or null when the capture is not a property post. */
+async function propertyLead(env: Env, msg: TelegramMessage, id: string, text: string, links: string[]): Promise<string | null> {
+  const lead = classify(text);
+  if (!isLead(text, lead)) return null;
+  const split = linksSplit(links);
+  const contactsOn = (env.PROPERTY_LEAD_CONTACTS ?? '').trim().toLowerCase() === 'on';
+  const contacts = contactsOn ? contactsOf(text) : null;
+  const author = contactsOn ? (text.match(/(?<![\w#])#author\s+([^\n#]{1,80})/i)?.[1].trim() ?? null) : null;
+  const rec = {
+    v: 1, kind: 'property_lead', capture_id: id, date: msg.date, ...lead,
+    areas: lead.areas.map((a) => ({ district: a.district, province: a.province })),
+    post_url: split.post_url, profile_url: split.profile_url,
+    // Tier 2 stays null unless PROPERTY_LEAD_CONTACTS=on.
+    author_name: author, contact: contacts,
+  };
+  await putNew(env, leadKey(env, id), JSON.stringify(rec), 'application/json');
+  return leadReply(lead, split, id, contacts);
+}
+
 function captureIdOf(hash: string, msg: TelegramMessage): string {
   return msg.media_group_id ? `tg-${hash}-g${msg.media_group_id}` : `tg-${hash}-${msg.message_id}`;
 }
@@ -180,6 +207,8 @@ async function handleDelete(env: Env, msg: TelegramMessage, hash: string): Promi
     await reply(env, msg, 'ลบไม่ได้: ตอบกลับ (reply) ข้อความยืนยันของบอต หรือโพสต์ที่ส่งไว้ แล้วพิมพ์ #del');
     return 'delete_refused';
   }
+  // An opt-out or a wrong lead: the lead record goes at once (the cron handles the capture itself).
+  await env.LAKE.delete(leadKey(env, id));
   const rec = { v: 1, kind: 'delete', capture_id: id, message_id: msg.message_id, chat_hash: hash, date: msg.date };
   const fresh = await putNew(env, landingKey(env, `landing/meta_capture_del/date=${ictDate(msg.date)}/${id}/${msg.message_id}.json`), JSON.stringify(rec), 'application/json');
   if (fresh) await reply(env, msg, `จะลบ ${id} ในรอบประมวลผลถัดไป`);
@@ -212,13 +241,16 @@ async function handleCapture(env: Env, msg: TelegramMessage, hash: string): Prom
   // One reply per capture: an album arrives as one update per photo, captioned or not, so the first
   // update to claim the capture's ack marker replies. The marker is claimed after the landing write and
   // whether or not that write was fresh, so a retry after a crash between the two still replies once.
+  // The lead record is written (once) before the ack marker, so a crash between the two still leaves the lead.
+  const lead = await propertyLead(env, msg, id, text, links);
   const ackKey = landingKey(env, `landing/meta_capture/date=${day}/${id}/ack`);
   const ack = await putNew(env, ackKey, '', 'text/plain');
   if (ack) {
     const d = describe(text, links);
     const lost = fileId && !imageKeys.length ? '\n(โหลดรูปไม่ได้ ส่งใหม่ได้)' : '';
     const author = d.authorIgnored ? '\n(ไม่เก็บชื่อผู้โพสต์ในกลุ่ม)' : '';
-    if ((await reply(env, msg, `เก็บแล้ว · ${d.platform}/${d.surface} · ${id}${author}${lost}`)) === 'retry') {
+    const body = lead ? `${lead}${lost}` : `เก็บแล้ว · ${d.platform}/${d.surface} · ${id}${author}${lost}`;
+    if ((await reply(env, msg, body)) === 'retry') {
       // Transient refusal: release the marker and answer 500, so Telegram resends the update and the
       // confirmation is tried again (landing files are write-once: the resend stores nothing twice).
       // A permanent refusal keeps the marker and answers 200, so a bad update never loops.

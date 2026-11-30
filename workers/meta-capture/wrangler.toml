@@ -16,6 +16,9 @@ bucket_name = "x-intel-lake"
 # META_CAPTURE_BOT_TOKEN, META_CAPTURE_WEBHOOK_SECRET, META_CAPTURE_CHAT_IDS (comma-separated).
 [vars]
 LAKE_PREFIX = ""
+# Property leads tier 2 (poster name, phones, LINE IDs), docs/specs/property-leads.md: "on" only after the owner
+# signs the LIA there. Lead records live 90 days (R2 lifecycle rule property-leads-90d on meta/leads/property/).
+PROPERTY_LEAD_CONTACTS = "off"
 
 [version_metadata]
 binding = "CF_VERSION_METADATA"
