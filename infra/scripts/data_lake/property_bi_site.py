@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import os
 import shutil
 import sys
@@ -117,6 +118,14 @@ def _baht(value: Any) -> str:
     return f"{number:,.0f}" if number == number.to_integral_value() else f"{number:,.2f}"
 
 
+_BRACKET = re.compile(r"\([^()<>]{1,40}\)")
+
+
+def _name(text: str) -> str:
+    """Escaped name whose short bracketed parts never break across lines."""
+    return _BRACKET.sub(lambda m: f'<span class="nowrap">{m.group(0)}</span>', escape(text))
+
+
 def _num(value: Any) -> str:
     return "–" if value is None else f"{int(value):,}"
 
@@ -151,11 +160,12 @@ def _page(title: str, path: str, body: str, snapshot: Snapshot, crumbs: list[tup
 
 def price_note(snapshot: Snapshot) -> str:
     # The round is not in the file, so the page names the file's date from the catalog instead of a fixed round.
-    dated = f" (ไฟล์ปรับปรุงเมื่อ {escape(snapshot.condo_file_date)})" if snapshot.condo_file_date else ""
+    dated = (f' <span class="nowrap">(ไฟล์ปรับปรุงเมื่อ {escape(snapshot.condo_file_date)})</span>'
+             if snapshot.condo_file_date else "")
     return (
         f'<p class="note">ราคาประเมินห้องชุดของกรมธนารักษ์{dated} หน่วยบาทต่อตารางเมตร ใช้คำนวณค่าธรรมเนียมและภาษี '
         "ไม่ใช่ราคาตลาด ราคาซื้อขายจริงมักสูงกว่า ค่ากลางของเขตคิดจากค่ากลางของแต่ละโครงการที่มีราคาห้องพักอาศัย "
-        "(โครงการละหนึ่งเสียง)</p>"
+        '<span class="nowrap">(โครงการละหนึ่งเสียง)</span></p>'
     )
 
 
@@ -202,7 +212,7 @@ def render_overview(snapshot: Snapshot) -> str:
     body = (
         "<h1>ราคาประเมินคอนโด</h1>\n"
         '<p class="lede">เลือกจังหวัด แล้วเลือกเขต เพื่อดูราคาประเมินของแต่ละโครงการเทียบกับเขตเดียวกัน '
-        "ใช้ค้นหาในหน้า (Ctrl+F หรือ ค้นหาในหน้า บนมือถือ) เพื่อหาชื่อโครงการ</p>\n"
+        "ใช้คำสั่งค้นหาในหน้าของเบราว์เซอร์ <span class=\"nowrap\">(Ctrl+F)</span> เพื่อหาชื่อโครงการ</p>\n"
         f"{kpis}\n<h2>จังหวัด</h2>\n{table}\n{price_note(snapshot)}"
     )
     return _page("คอนโดรายจังหวัด", "/", body, snapshot)
@@ -255,17 +265,18 @@ def render_district(snapshot: Snapshot, province: str, district: str) -> str:
     summary = ""
     if stats:
         summary = (
-            '<dl class="kpis">'
+            '<dl class="kpis six">'
             f'<div class="kpi"><dt>โครงการ</dt><dd>{len(projects):,}</dd></div>'
             f'<div class="kpi"><dt>มีราคาพักอาศัย</dt><dd>{_num(stats["projects"])}</dd></div>'
             f'<div class="kpi"><dt>p25 (บาท/ตร.ม.)</dt><dd>{_baht(stats["price_p25"])}</dd></div>'
             f'<div class="kpi"><dt>ค่ากลาง</dt><dd>{_baht(stats["price_median"])}</dd></div>'
             f'<div class="kpi"><dt>p75</dt><dd>{_baht(stats["price_p75"])}</dd></div>'
+            f'<div class="kpi"><dt>สูงสุด</dt><dd>{_baht(stats["price_max"])}</dd></div>'
             "</dl>"
         )
     rows = [
-        "<tr>" + _td(escape(p["condo_name"]) + (" (ตากอากาศ)" if p["has_resort_units"] else ""))
-        + _td(escape(p["subdistrict"] or "–")) + _td(_num(p["buildings"]), True)
+        "<tr>" + _td(_name(p["condo_name"]) + (' <span class="nowrap">(ตากอากาศ)</span>' if p["has_resort_units"] else ""))
+        + _td(_name(p["subdistrict"] or "–")) + _td(_num(p["buildings"]), True)
         + _td(_baht(p["residential_price_min"]), True) + _td(_baht(p["residential_price_median"]), True)
         + _td(_baht(p["residential_price_max"]), True) + _td(_baht(p["commercial_price_median"]), True) + "</tr>"
         for p in projects
@@ -286,7 +297,7 @@ def render_building_index(snapshot: Snapshot) -> str:
     body = (
         "<h1>ราคาประเมินสิ่งปลูกสร้าง</h1>\n"
         '<p class="lede">ราคาประเมินค่าก่อสร้างต่อตารางเมตรของกรมธนารักษ์ตามประเภทอาคาร ใช้ตีราคาตัวบ้านหรือทาวน์เฮาส์ '
-        "(ที่ดินประเมินแยกต่างหาก)</p>\n"
+        "<span class=\"nowrap\">(ที่ดินประเมินแยกต่างหาก)</span></p>\n"
         f"{table}"
     )
     return _page("ค่าก่อสร้าง", "/building-cost/", body, snapshot)
@@ -296,7 +307,7 @@ def render_building_province(snapshot: Snapshot, code: str) -> str:
     rows_data = sorted((r for r in snapshot.building if r["province_code"] == code),
                        key=lambda r: (r["building_type"], r["building_type_id"]))
     name = rows_data[0]["province"]
-    rows = ["<tr>" + _td(escape(r["building_type"])) + _td(_baht(r["price_per_sqm"]), True) + "</tr>"
+    rows = ["<tr>" + _td(_name(r["building_type"])) + _td(_baht(r["price_per_sqm"]), True) + "</tr>"
             for r in rows_data]
     table = _table("building", f"ค่าก่อสร้างตามประเภทอาคาร บาทต่อตารางเมตร · {name}",
                    [("ประเภทอาคาร", False), ("บาท/ตร.ม.", True)], rows, "ตารางค่าก่อสร้าง", tall=True)
