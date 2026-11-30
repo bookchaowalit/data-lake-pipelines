@@ -1,0 +1,93 @@
+# Legal packet (SPEC-001 v2). Template and meaning of each check:
+# knowledge store plans/scrape-gateway/LEGAL-PACKET-TEMPLATE.md. Not legal advice.
+# The gateway refuses this lane until status is approved, every check is pass, and the
+# coverage product `property` is approved or bounded (it is `conditional` on 2026-11-30).
+#
+# Source: Legal Execution Department (กรมบังคับคดี) public auction notices of seized houses,
+# condos and land. Auction notices are published by law so buyers can find them.
+# Review 2026-11-30: robots.txt of asset.led.go.th is "User-Agent: * / Allow: /"; no terms page
+# found, and the site returned an empty page to an automated reader (it may need JavaScript; the
+# gateway does not run JavaScript, so an adapter may need LED's own data endpoint or an
+# official feed). data.go.th has LED datasets, but only monthly counts (CC BY-NC), not per-lot data.
+# Recommended first step: ask LED for an official per-lot dataset or API (would make this T1).
+schema_version: solo-empire.crawl-legal-packet.v1
+lane: property-auction-led
+coverage_product: property
+tier: T2
+status: draft
+version: 1
+review_by: 2027-05-30
+description: >-
+  Per-lot facts from public LED auction notices (property type, size, location, appraised and
+  starting price, auction dates and result), no login, for distressed-property price tracking.
+  No names of parties, case numbers or deed numbers.
+allowed_hosts: [asset.led.go.th]
+limits:
+  min_interval_seconds: 10
+  max_requests_per_run: 200
+  cache_ttl_hours: 20
+fields_allowed:
+  - url
+  - source_platform
+  - property_type        # condo | house | townhouse | land | other
+  - area_sqm
+  - land_area_rai
+  - land_area_ngan
+  - land_area_sqwah
+  - subdistrict
+  - district
+  - province
+  - appraised_price
+  - starting_price
+  - currency
+  - auction_office
+  - auction_dates
+  - auction_round
+  - auction_status       # scheduled | sold | unsold | withdrawn
+  - captured_at
+personal_fields_kept: []
+checks:
+  tos_reviewed:
+    result: pending
+    note: >-
+      No terms page found on 2026-11-30. Owner checks the site in a browser, or asks LED in writing
+      (preferably for an official dataset/API). Record the answer here.
+  robots_allows:
+    result: pass
+    note: "2026-11-30: robots.txt allows everything for User-agent *; the gateway re-reads it every run."
+  no_access_control:
+    result: pass
+    note: "Public notices without login. A 401/403/challenge page suspends the lane."
+  no_login_data:
+    result: pass
+    note: "No account, cookies or credentials are sent."
+  pdpa_minimised:
+    result: pending
+    note: >-
+      Notices name the plaintiff, defendant and owner and give case and deed numbers, which point
+      to people. None of these are in fields_allowed; the adapter must drop them before storage
+      (with a test) before this can pass.
+  pdpa_lia:
+    result: pending
+    note: "Becomes 'pass: not applicable' once the adapter drops all party, case and deed fields."
+  ropa_recorded:
+    result: pending
+    note: "Add a ROPA row for property-auction-led (purpose: own distressed-property price analysis)."
+  copyright_facts_only:
+    result: pass
+    note: "Official notice facts (prices, sizes, dates, location); no photos, maps or notice documents stored."
+  retention_set:
+    result: pending
+    note: "Proposed: Bronze 365 days (auction rounds run for months), Gold keeps results per district and type."
+  takedown_contact:
+    result: pending
+    note: "Crawler info page https://bookchaowalit.com/crawler not published yet (Phase 2)."
+  commercial_use:
+    result: pending
+    note: >-
+      Owner decision D-2. LED's aggregate data on data.go.th is CC BY-NC, a hint that LED may not
+      allow commercial reuse; ask LED before any product use.
+approval:
+  approved_by: null
+  approved_at: null
+  decision_note: null

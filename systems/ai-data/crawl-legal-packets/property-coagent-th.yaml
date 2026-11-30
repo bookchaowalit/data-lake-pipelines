@@ -1,0 +1,107 @@
+# Legal packet (SPEC-001 v2). Template and meaning of each check:
+# knowledge store plans/scrape-gateway/LEGAL-PACKET-TEMPLATE.md. Not legal advice.
+# The gateway refuses this lane until status is approved, every check is pass, and the
+# coverage product `property` is approved or bounded (it is `conditional` on 2026-11-30).
+#
+# This lane keeps PERSONAL DATA (agents' business contacts), so it is separate from
+# property-listings-th and needs its own legitimate-interest assessment and owner approval.
+#
+# Scope: listings on an allowed host where the poster publicly says they accept co-agents
+# ("รับ co-agent", "ยินดีรับ Co-Agent") and publishes a contact for that purpose.
+# Out of scope for this lane:
+#   - Facebook groups / LINE OpenChat co-agent posts: they sit behind a login, so the gateway never
+#     fetches them. Those go through the Meta intake (owner shares a post to the Telegram bot).
+#   - Owners selling privately (เจ้าของขายเอง): private individuals, not collected here.
+#   - Search-engine result scraping (the old property_social_leads fallback): not allowed.
+schema_version: solo-empire.crawl-legal-packet.v1
+lane: property-coagent-th
+coverage_product: property
+tier: T2
+status: draft
+version: 1
+review_by: 2027-05-30
+description: >-
+  Co-agent offers on public property listings in Thailand: the listing facts plus the agent's
+  business contact, published by the agent for co-brokerage, kept for human-reviewed partner
+  outreach only.
+allowed_hosts: []   # owner picks from the hosts approved in property-listings-th, after reading each
+                    # site's terms on contact data (a site may forbid harvesting contacts even when it
+                    # allows listing facts)
+limits:
+  min_interval_seconds: 10
+  max_requests_per_run: 100
+  cache_ttl_hours: 20
+fields_allowed:
+  - url
+  - source_platform
+  - listing_type
+  - property_type
+  - title
+  - price
+  - currency
+  - area_sqm
+  - bedrooms
+  - project_name
+  - district
+  - province
+  - posted_at
+  - captured_at
+  - co_agent_status      # stated | not_stated (only "stated" rows are kept)
+  - commission_terms     # as published, e.g. "แบ่ง 50/50"
+  - contact_name
+  - contact_role         # agent | agency (owner/private-seller rows are dropped)
+  - contact_phone
+  - contact_line
+  - contact_source_url
+  - contact_public       # true only when shown on the public page without login or click-to-reveal
+  - lead_review_status   # pending | approved | rejected; outreach only after approved
+  - retention_until
+personal_fields_kept: [contact_name, contact_phone, contact_line]
+checks:
+  tos_reviewed:
+    result: pending
+    note: "Per host, owner confirms the terms allow keeping published agent contacts (not only listing facts)."
+  robots_allows:
+    result: pending
+    note: "Checked per host once allowed_hosts is set; the gateway also reads robots.txt every run."
+  no_access_control:
+    result: pass
+    note: >-
+      Only contacts printed on the public page. Click-to-reveal phone buttons, login walls and
+      challenges are not passed (a challenge suspends the lane).
+  no_login_data:
+    result: pass
+    note: "No account, cookies or credentials are sent; Facebook/LINE groups are out of scope."
+  pdpa_minimised:
+    result: pending
+    note: >-
+      Keep only rows with co_agent_status=stated and contact_role agent/agency; drop private owners,
+      e-mail, photos and any ID numbers. Needs the adapter filter and a test before pass.
+  pdpa_lia:
+    result: pending
+    note: >-
+      Draft LIA for the owner: purpose = offering co-brokerage to agents who publicly invite it;
+      necessity = the contact is the only way to reply to the invitation; balance = business
+      contact published by the agent for exactly this use, one contact attempt, opt-out honoured
+      at once, no resale, no marketing lists. Owner (or lawyer) signs before pass.
+  ropa_recorded:
+    result: pending
+    note: "Add a ROPA row for property-coagent-th (personal data: agent business contacts; basis: legitimate interest)."
+  copyright_facts_only:
+    result: pass
+    note: "Facts and contact details only; descriptions and photos are never stored."
+  retention_set:
+    result: pending
+    note: >-
+      Proposed: contact fields deleted 90 days after capture or at once on opt-out or rejected
+      review (retention_until set at capture); listing facts follow property-listings-th.
+  takedown_contact:
+    result: pending
+    note: "Crawler info page https://bookchaowalit.com/crawler with an opt-out address, not published yet (Phase 2)."
+  commercial_use:
+    result: pending
+    note: "Owner decision D-2; outreach is commercial use, so lawyer review is recommended before the first contact."
+approval:
+  approved_by: null
+  approved_at: null
+  decision_note: null

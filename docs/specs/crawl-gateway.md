@@ -56,8 +56,18 @@ infisical run --projectId "$INFISICAL_PROJECT_ID" --env dev --path /crawl-gatewa
 
 ## Status
 
-Both packets are `draft`, and the `marketplace` coverage product is `conditional`, so every lane
-is refused. No collection runs yet.
+Every packet is `draft`, and the `marketplace` and `property` coverage products are
+`conditional`, so every lane is refused. No collection runs yet.
+
+Property lanes (drafted 2026-11-30, no adapters yet):
+
+- `property-listings-th`: listing facts only, no contacts, from zmyhome, ENNXO and TG Condo.
+  PropertyHub is left out because its terms forbid automated collection. DDproperty is left out
+  by owner decision. LivingInsider and Hipflat wait until the owner reads their terms.
+- `property-coagent-th`: agents' published co-agent contacts (personal data). It needs its own
+  LIA and has no hosts until the owner picks them. Facebook groups stay with the Meta intake.
+- `property-auction-led`: Legal Execution Department auction lots, without party, case or deed
+  numbers. Asking LED for an official dataset comes first.
 
 ## Known gaps (Phase 0)
 

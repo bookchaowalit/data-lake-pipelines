@@ -1,0 +1,103 @@
+# Legal packet (SPEC-001 v2). Template and meaning of each check:
+# knowledge store plans/scrape-gateway/LEGAL-PACKET-TEMPLATE.md. Not legal advice.
+# The gateway refuses this lane until status is approved, every check is pass, and the
+# coverage product `property` is approved or bounded (it is `conditional` on 2026-11-30).
+#
+# Source review 2026-11-30 (robots.txt fetched with an honest UA; terms read from public pages only):
+#   zmyhome.com        robots allows listing pages (Content-Signal: search=yes); no terms page found
+#                      (/terms is 404; only privacy/PDPA/cancel/return policies) -> candidate
+#   www.ennxo.com      robots allows listing pages, disallows filter queries (sort, price, page+province,
+#                      location, zone...) which the gateway obeys; /tos has no automation clause -> candidate
+#   www.tgcondo.com    robots allows content pages; no terms page and no RSS found -> candidate
+#   propertyhub.in.th  EXCLUDED: terms forbid automated programs that copy or collect data without
+#                      the company's permission (section "การใช้งานเว็บไซต์" item 3)
+#   www.ddproperty.com EXCLUDED: owner decision 2026-10-15 (BOO-129); Cloudflare challenge, even robots.txt 403
+#   www.livinginsider.com, www.hipflat.co.th  NOT ADDED: robots allows, but the terms pages return 403
+#                      to automated readers; add in a new packet version only after the owner reads
+#                      the terms in a browser (or gets written permission)
+# "No terms found" is not permission. tos_reviewed stays pending until the owner reads each site
+# or asks it in writing.
+schema_version: solo-empire.crawl-legal-packet.v1
+lane: property-listings-th
+coverage_product: property
+tier: T2
+status: draft
+version: 1
+review_by: 2027-05-30
+description: >-
+  Public sale and rent listing facts for condos, houses, townhouses and land in Thailand (type,
+  price, size, rooms, district, project, link), no login, for price tracking and own market
+  analysis. No contact details, descriptions or images. Co-agent contacts are a separate lane
+  (property-coagent-th).
+allowed_hosts: [zmyhome.com, www.ennxo.com, www.tgcondo.com]   # owner trims or confirms at approval
+limits:
+  min_interval_seconds: 10
+  max_requests_per_run: 150
+  cache_ttl_hours: 20
+fields_allowed:
+  - url
+  - source_platform
+  - listing_type        # sale | rent
+  - property_type       # condo | house | townhouse | land | other
+  - title
+  - price
+  - currency
+  - price_unit          # total | per_month | per_sqm
+  - area_sqm
+  - land_area_sqwah
+  - bedrooms
+  - bathrooms
+  - project_name
+  - district
+  - province
+  - posted_at
+  - captured_at
+personal_fields_kept: []
+checks:
+  tos_reviewed:
+    result: pending
+    note: >-
+      2026-11-30 automated read: zmyhome no terms page; ennxo /tos has no automation clause (read as
+      a summary only); tgcondo no terms page. Owner reads each site in a browser, or emails each
+      site for written permission; record date and answer per host here.
+  robots_allows:
+    result: pass
+    note: >-
+      2026-11-30: robots.txt of all three hosts allows listing pages for User-agent *. ennxo
+      disallows many filter queries; the gateway reads robots.txt per run and fails closed.
+  no_access_control:
+    result: pass
+    note: "Public listing pages without login. A 401/403/challenge page suspends the lane (ADR-0017)."
+  no_login_data:
+    result: pass
+    note: "No account, cookies or credentials are sent (T2 header allowlist)."
+  pdpa_minimised:
+    result: pending
+    note: >-
+      No contact fields are kept. Thai listing titles often carry a phone number or LINE ID, so the
+      adapter must strip phone numbers, LINE IDs and e-mail addresses from title before storage
+      (with a test) before this can pass.
+  pdpa_lia:
+    result: pending
+    note: "Becomes 'pass: not applicable' once the title scrub above is in place and no personal data is kept."
+  ropa_recorded:
+    result: pending
+    note: "Add a ROPA row for property-listings-th (purpose: own price tracking and market analysis)."
+  copyright_facts_only:
+    result: pass
+    note: >-
+      Prices, sizes, room counts, district and links are facts. Title is kept as an identifier only;
+      descriptions and photos are never fetched or stored (allow_assets is false).
+  retention_set:
+    result: pending
+    note: "Proposed: Bronze 180 days via R2 lifecycle, Gold keeps daily aggregates per district and type."
+  takedown_contact:
+    result: pending
+    note: "Crawler info page https://bookchaowalit.com/crawler not published yet (Phase 2)."
+  commercial_use:
+    result: pending
+    note: "Owner decision D-2: internal analysis only, or lawyer review before any product use or republishing."
+approval:
+  approved_by: null
+  approved_at: null
+  decision_note: null
