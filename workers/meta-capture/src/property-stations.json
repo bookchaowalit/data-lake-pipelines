@@ -1,5 +1,5 @@
 {
- "source": "Wikidata (CC0), stations whose P131 is a khet/amphoe, fetched 2026-11-30",
+ "source": "Wikidata (CC0), stations whose P131 is a khet/amphoe, fetched 2026-11-30; corrected by hand: สะพานควาย → พญาไท (BTS station in แขวงสามเสนใน)",
  "stations": [
   {
    "station": "กลางกรุงเทพอภิวัฒน์",
@@ -204,7 +204,7 @@
   {
    "station": "สะพานควาย",
    "province": "กรุงเทพมหานคร",
-   "district": "บางซื่อ"
+   "district": "พญาไท"
   },
   {
    "station": "สุขุมวิท",

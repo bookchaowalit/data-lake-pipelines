@@ -104,7 +104,8 @@ export function areasOf(text: string): Area[] {
   let rest = text;
   for (const s of STATION_LIST) {
     // The full name, not followed by a number or more letters ("BTS พหลโยธิน 59" is another station).
-    const re = new RegExp(`${TRANSIT}${escapeRe(s.station)}(?![\\d\\p{L}\\p{M}]|\\s*\\d)`, 'iu');
+    // A number right after is another station ("พหลโยธิน 59") unless it is a distance or time ("สยาม 300 ม.").
+    const re = new RegExp(`${TRANSIT}${escapeRe(s.station)}(?![\\d\\p{L}\\p{M}]|\\s*\\d+(?![\\d.,]*\\s*(?:ม\\.|เมตร|m\\b|กม|km|นาที|min)))`, 'iu');
     if (!re.test(rest)) continue;
     rest = rest.replace(new RegExp(`${TRANSIT}${escapeRe(s.station)}`, 'giu'), ' ');
     const area = AREA_LIST.find((a) => a.district === s.district && a.province === s.province);
@@ -180,7 +181,8 @@ export function postKey(url: string | null): string | null {
 
 const RESERVED_SEGMENTS = new Set(['login', 'home', 'help', 'stories', 'watch', 'groups', 'pages', 'events', 'marketplace',
   'share', 'sharer', 'photo', 'photos', 'videos', 'reel', 'reels', 'p', 'tv', 'explore', 'accounts', 'hashtag', 'search',
-  'privacy', 'policies', 'settings', 'notifications', 'messages', 'friends', 'gaming', 'live', 'ads', 'business']);
+  'privacy', 'policies', 'settings', 'notifications', 'messages', 'friends', 'gaming', 'live', 'ads', 'business',
+  'direct', 'about', 'legal', 'developer', 'web', 'emails', 'challenge', 'oauth', 'dialog']);
 
 /** A stable id for a real profile link, or null: profile.php with a numeric id, one username segment, or a
  *  Threads "@user". Login, share, help and other site pages never become an opt-out key for many leads. */
@@ -201,7 +203,8 @@ export function profileKey(url: string | null): string | null {
       return /^\d{5,20}$/.test(id) ? `facebook:${id}` : null;
     }
     if (segs.length === 1 && /^[A-Za-z0-9.]{5,50}$/.test(segs[0]) && !segs[0].includes('.php')
-      && !RESERVED_SEGMENTS.has(segs[0].toLowerCase())) return `facebook:${segs[0].toLowerCase()}`;
+      // Facebook ignores dots and case in usernames: john.smith55 is johnsmith55.
+      && !RESERVED_SEGMENTS.has(segs[0].toLowerCase())) return `facebook:${segs[0].toLowerCase().replace(/\./g, '')}`;
     return null;
   }
   if (host === 'instagram.com' && segs.length === 1 && /^[A-Za-z0-9._]{1,30}$/.test(segs[0])
@@ -225,7 +228,8 @@ export function linksSplit(links: string[]): { post_url: string | null; profile_
     if (!META_HOSTS.includes(host)) continue;
     const path = u.pathname.endsWith('/') ? u.pathname : `${u.pathname}/`;
     if (host === 'fb.watch' || POST_PATH.test(path)) post ??= raw;
-    else if (!NOT_PROFILE.test(u.pathname) && (u.pathname.length > 1 || u.searchParams.has('id'))) profile ??= raw;
+    // The first link that is a real profile (a login or help link before it is skipped).
+    else if (!NOT_PROFILE.test(u.pathname) && profileKey(raw)) profile ??= raw;
   }
   return { post_url: post, profile_url: profile };
 }

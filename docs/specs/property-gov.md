@@ -105,8 +105,9 @@ government hosts refuse GitHub-hosted runners: opend.data.go.th and the NSO alre
 
 ## Monitoring
 
-- **Heartbeat**: `property-gov` in the uptime Worker (26 h). It is posted by `property-gov-run.sh` on scheduled
-  runs against the default lake (not with `--data-lake-uri` or `--help`). It is ok unless a dataset has no copy
+- **Heartbeat**: `property-gov` in the uptime Worker (26 h). It is posted by `property-gov-run.sh` only when the
+  systemd unit sets `PROPERTY_GOV_HEARTBEAT=1`, and only against the default lake (never by hand, and not with
+  `--data-lake-uri` or `--help`). It is ok unless a dataset has no copy
   at all, the marts fail, or setup fails. A fallback copy after a source error is retried the next day and
   does not alert.
 

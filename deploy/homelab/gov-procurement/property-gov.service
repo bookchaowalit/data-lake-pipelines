@@ -8,6 +8,7 @@ After=network-online.target
 Type=oneshot
 ExecStart=%h/.local/bin/property-gov-run.sh
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin
+Environment=PROPERTY_GOV_HEARTBEAT=1
 Nice=10
 NoNewPrivileges=yes
 TimeoutStartSec=20min

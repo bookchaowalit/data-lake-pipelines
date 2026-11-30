@@ -65,6 +65,16 @@ the lead.
    - A copy found through a key is tombstoned by its own post key, so the share link stays blocked. The cron
      gets a delete request for it too. Its poster's profile is not blocked on a text match alone.
    - Leads and tombstones from the first release, which carry only `post_hash`, are read as the post key.
+   - Profile keys ignore dots and case in Facebook usernames, skip site pages (Instagram `direct` too), and
+     take the first real profile link when a login or help link comes first. Text keys drop links with or
+     without a scheme.
+   - Each index entry holds the poster's profile key, so a copy still being written is compared too. A copy
+     found by key has its post key followed one level, so an older short-caption share of it goes too.
+   - The cron gets a delete request only for copies the same chat captured, written before that copy's index
+     entry is removed, so a retry still finds it. Copies in other team chats lose their lead only: raw data in
+     another chat is never deleted on a key match.
+   - A new share of an opted-out post is stored by the landing step as always. The Worker then sends the cron a
+     delete request for it and replies "ไม่เก็บ: เจ้าของโพสต์นี้ขอให้ลบแล้ว".
 6. **Post key**: the post link in canonical form (`postKey`, the same rules as meta.py `normalize_url`:
    Meta hosts folded, `l.facebook.com` unwrapped, only post-identifying params kept, trailing slash
    dropped). Its sha256 is `post_hash` in the lead. Before the lead is written, an index entry

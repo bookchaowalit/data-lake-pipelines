@@ -16,7 +16,8 @@ HEARTBEAT_URL="https://monitor.bookchaowalit.com/heartbeat/property-gov"
 log() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
 
 # A run aimed at another lake (--data-lake-uri) is a test: it never reports.
-report=1
+# Only the systemd unit reports (PROPERTY_GOV_HEARTBEAT=1 in property-gov.service): a run by hand never does.
+report="${PROPERTY_GOV_HEARTBEAT:-0}"
 for arg in "$@"; do case "$arg" in --data-lake-uri|--data-lake-uri=*|-h|--help) report=0 ;; esac; done
 
 heartbeat() {

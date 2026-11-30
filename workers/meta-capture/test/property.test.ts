@@ -271,10 +271,23 @@ describe('bot', () => {
 
   it('only real profile links become opt-out keys', () => {
     expect(profileKey('https://www.facebook.com/profile.php?id=100012345')).toBe('facebook:100012345');
-    expect(profileKey('https://www.facebook.com/some.name')).toBe('facebook:some.name');
+    expect(profileKey('https://www.facebook.com/some.name')).toBe('facebook:somename');
+    expect(profileKey('https://www.facebook.com/SomeName')).toBe('facebook:somename');
+    expect(profileKey('https://www.instagram.com/direct/')).toBeNull();
+    expect(linksSplit(['https://www.facebook.com/login.php?next=x', 'https://www.facebook.com/real.person']).profile_url)
+      .toBe('https://www.facebook.com/real.person');
     expect(profileKey('https://www.facebook.com/login.php?next=x')).toBeNull();
     expect(profileKey('https://www.facebook.com/help')).toBeNull();
     expect(profileKey('https://www.threads.com/@agent')).toBe('threads:@agent');
+  });
+
+  it('a distance after a station name is not another station', () => {
+    expect(areasOf('ใกล้ BTS สะพานควาย 300 ม.').map((a) => a.district)).toEqual(['พญาไท']);
+  });
+
+  it('links without a scheme do not change the text key', () => {
+    const t = 'หาคอนโดเช่า ห้วยขวาง งบ 15,000 บาท ใกล้รถไฟฟ้า ย้ายเข้าได้ต้นเดือนหน้า';
+    expect(contentKey(`${t} www.facebook.com/share/p/Ab/`)).toBe(contentKey(`${t} https://facebook.com/groups/1/posts/2`));
   });
 
   it('team notes do not change the text key', () => {
@@ -314,6 +327,30 @@ describe('bot', () => {
     expect(dels.some((k) => k.includes('-12/'))).toBe(true);
     await post('หาคอนโดเช่า ห้วยขวาง', [share], 14, 5); // the share link again, short caption
     expect(leads()).toHaveLength(0);
+  });
+
+  it('a new share of an opted-out post is not kept: the cron is asked to delete it', async () => {
+    const long = 'หาคอนโดเช่า ห้วยขวาง งบ 15,000 บาท ใกล้รถไฟฟ้า ย้ายเข้าได้ต้นเดือนหน้า ติดต่อในโพสต์';
+    await post(long, [GROUP_POST]);
+    await post('#del', [], 11, 2, { message_id: 999, from: { id: 1, is_bot: true }, text: replies()[0] });
+    await post(long, ['https://www.facebook.com/share/p/New1/'], 15, 6);
+    expect(leads()).toHaveLength(0);
+    expect([...bucket.objects.keys()].some((k) => k.includes('meta_capture_del/') && k.includes('-15/'))).toBe(true);
+    expect(replies().at(-1)).toMatch(/^ไม่เก็บ: เจ้าของโพสต์นี้ขอให้ลบแล้ว/);
+  });
+
+  it('a #del never asks the cron to delete another chat\'s capture', async () => {
+    env.META_CAPTURE_CHAT_IDS = `${CHAT},5555`;
+    await post('หาคอนโดเช่า ห้วยขวาง', [GROUP_POST]);
+    const other = { message_id: 20, date: DATE, chat: { id: 5555 }, from: { id: 5555 },
+      text: `หาคอนโดเช่า ห้วยขวาง ${GROUP_POST}`, entities: [{ type: 'url', offset: 20, length: GROUP_POST.length }] };
+    await worker.fetch(new Request('https://w.test/telegram', { method: 'POST', headers: { 'x-telegram-bot-api-secret-token': SECRET },
+      body: JSON.stringify({ update_id: 50, message: other }) }), env);
+    expect(leads()).toHaveLength(2);
+    await post('#del', [], 11, 2, { message_id: 999, from: { id: 1, is_bot: true }, text: replies()[0] });
+    expect(leads()).toHaveLength(0); // both leads go
+    const dels = [...bucket.objects.keys()].filter((k) => k.includes('meta_capture_del/'));
+    expect(dels.every((k) => !k.includes('-20/'))).toBe(true); // but no raw delete for the other chat
   });
 
   it('a house lead shows no condo median', async () => {
