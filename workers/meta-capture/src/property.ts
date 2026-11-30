@@ -26,8 +26,9 @@ const AREA_LIST: Area[] = [...(AREAS as { areas: Area[] }).areas].sort((a, b) =>
 const INTENTS: [Intent, RegExp][] = [
   ['offer_rent', /หา(คน|ผู้)เช่า/],
   ['offer_sale', /หา(คน|ผู้)ซื้อ/],
-  ['want_rent', /(หา|ต้องการ|อยากได้|อยาก|มองหา|ตามหา)[^\n]{0,30}?เช่า|looking\s+for[^\n]{0,30}rent|want\s+to\s+rent/i],
-  ['want_buy', /(หา|ต้องการ|อยากได้|อยาก|มองหา|ตามหา)[^\n]{0,30}?ซื้อ|looking\s+to\s+buy|want\s+to\s+buy/i],
+  // "หา" never as part of "หาก" (if): "หากสนใจเช่าทักได้" is an owner's invitation, not a tenant's request.
+  ['want_rent', /(หา(?!ก)|ต้องการ|อยากได้|อยาก|มองหา|ตามหา)[^\n]{0,30}?เช่า|looking\s+for[^\n]{0,30}rent|want\s+to\s+rent/i],
+  ['want_buy', /(หา(?!ก)|ต้องการ|อยากได้|อยาก|มองหา|ตามหา)[^\n]{0,30}?ซื้อ|looking\s+to\s+buy|want\s+to\s+buy/i],
   ['offer_rent', /ให้เช่า|ปล่อยเช่า|for\s+rent/i],
   ['offer_sale', /ขาย|for\s+sale/i],
 ];
@@ -51,7 +52,8 @@ function amount(raw: string, unit: string | undefined): number {
   return n * (UNIT[u] ?? 1);
 }
 
-const PHONE = /(?<!\d)0\d{1,2}[-\s]?\d{3}[-\s]?\d{3,4}(?!\d)/g;
+// Thai numbers as 0xx or +66 (also "(+66)" and "66-"), with spaces or dashes.
+const PHONE = /(?:(?<![\d+])\(?\+?66\)?[-\s]?|(?<!\d)0)\d{1,2}[-\s]?\d{3}[-\s]?\d{3,4}(?!\d)/g;
 const NOT_MONEY = /(ห้อง(เลขที่)?|เลขที่|ชั้น|ซอย|ซ\.|room|unit|no\.?)\s*$/i;
 
 export function budgetOf(text: string): { min: number; max: number } | null {
@@ -68,9 +70,8 @@ export function budgetOf(text: string): { min: number; max: number } | null {
     if (!unit && (!MONEY_HINT.test(around) || m[1].replace(/[,.]/g, '').length < 4)) continue;
     if (NOT_MONEY.test(clean.slice(Math.max(0, start - 12), start))) continue;
     {
-      const digits = (m[1] + (m[2] ?? '')).replace(/\D/g, '');
-      if (digits.length > 12) continue;
       for (const raw of [m[1], m[2]].filter(Boolean) as string[]) {
+        if (raw.replace(/\D/g, '').length > 12) continue; // each side on its own
         const v = amount(raw, unit);
         if (v >= 1_000 && v <= 1_000_000_000) values.push(Math.round(v));
       }
@@ -117,9 +118,33 @@ export function isLead(text: string, lead: Lead): boolean {
 
 const META_HOSTS = ['facebook.com', 'fb.com', 'fb.watch', 'instagram.com', 'instagr.am', 'threads.com', 'threads.net'];
 // A real post: group/page posts, permalinks, photos, reels, videos, shares, Marketplace items, IG /p/, Threads /post/.
-const POST_PATH = /\/(posts\/|permalink|story\.php|photo|photos\/|reel\/|p\/|share\/|watch|videos\/|marketplace\/item|post\/)/;
+const POST_PATH = /(^|\/)(posts|permalink\.php|story\.php|photo\.php|photo|photos|reel|reels|videos|watch|share|p|tv|post)(\/|$)|\/marketplace\/item\//;
 // Not a person: a group's or Marketplace's own page.
 const NOT_PROFILE = /^\/(groups|marketplace|pages|events|hashtag|explore|search)(\/|$)/;
+
+const FOLD_HOST: Record<string, string> = { 'fb.com': 'facebook.com', 'instagr.am': 'instagram.com', 'threads.net': 'threads.com' };
+const KEEP_PARAMS = new Set(['story_fbid', 'id', 'fbid', 'v', 'set', 'multi_permalinks']);
+
+/** The post's canonical form, as meta.py normalize_url makes it: host folded, tracking params dropped. */
+export function postKey(url: string | null): string | null {
+  if (!url) return null;
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return null;
+  }
+  let host = u.hostname.toLowerCase();
+  for (const pre of ['www.', 'm.', 'web.', 'mbasic.', 'touch.', 'business.']) if (host.startsWith(pre)) host = host.slice(pre.length);
+  host = FOLD_HOST[host] ?? host;
+  if (['l.facebook.com', 'lm.facebook.com', 'l.instagram.com'].includes(host) || (host === 'facebook.com' && u.pathname === '/l.php')) {
+    const target = u.searchParams.get('u');
+    if (target) return postKey(target);
+  }
+  const params = [...u.searchParams.entries()].filter(([k]) => KEEP_PARAMS.has(k)).sort(([a, x], [b, y]) => (a + x < b + y ? -1 : 1));
+  const query = params.length ? `?${new URLSearchParams(params).toString()}` : '';
+  return `https://${host}${u.pathname.replace(/\/+$/, '') || '/'}${query}`;
+}
 
 /** Tier 3: the first Meta post link. Tier 1: a Meta link that is not a post, group, photo or share link. */
 export function linksSplit(links: string[]): { post_url: string | null; profile_url: string | null } {
@@ -144,7 +169,12 @@ export function linksSplit(links: string[]): { post_url: string | null; profile_
 /** Tier 2, only when the owner turned contacts on: phone numbers and LINE IDs in the text. */
 export function contactsOf(text: string): { phones: string[]; line_ids: string[] } {
   const phones = [...text.matchAll(/(?<!\d)0\d{1,2}[-\s]?\d{3}[-\s]?\d{3,4}(?!\d)/g)].map((m) => m[0].replace(/[-\s]/g, ''));
-  const lines = [...text.matchAll(/(?:line|ไลน์)\s*(?:id)?\s*[:：]?\s*(@?[A-Za-z0-9._-]{3,30})/gi)].map((m) => m[1]);
+  // A LINE label on its own ("Skyline" is not one), then an id; line.me links give the id after "~".
+  const urls = [...text.matchAll(/line\.me\/(?:ti\/p|R\/ti\/p)\/~?(@?[A-Za-z0-9._-]{3,30})/gi)].map((m) => m[1]);
+  const body = text.replace(/https?:\/\/\S+/g, ' ');
+  const labelled = [...body.matchAll(/(?<![A-Za-z])(?:line|ไลน์)(?![A-Za-z])\s*(?:id)?\s*[:：]?\s*(@?[A-Za-z0-9._-]{3,30})/gi)]
+    .map((m) => m[1]).filter((v) => !/^(id|https?)$/i.test(v));
+  const lines = [...urls, ...labelled];
   return { phones: [...new Set(phones)], line_ids: [...new Set(lines)] };
 }
 
@@ -180,9 +210,8 @@ export function leadReply(lead: Lead, links: { post_url: string | null; profile_
   if (lead.bedrooms !== null) lines.push(`ห้องนอน: ${lead.bedrooms === 0 ? 'สตูดิโอ' : lead.bedrooms}`);
   lines.push(`โพสต์: ${links.post_url ? cut(links.post_url) : 'ไม่มีลิงก์'}`);
   if (links.profile_url) lines.push(`โปรไฟล์: ${cut(links.profile_url)}`);
-  if (contacts && (contacts.phones.length || contacts.line_ids.length)) {
-    lines.push(`ติดต่อ: ${[...contacts.phones, ...contacts.line_ids.map((l) => `LINE ${l}`)].join(', ')}`);
-  }
+  // Contacts stay in the lead record only: a Telegram message cannot be deleted by #del or the 90-day rule.
+  if (contacts && (contacts.phones.length || contacts.line_ids.length)) lines.push('ติดต่อ: เก็บไว้ในลีดแล้ว (ไม่แสดงในแชต)');
   lines.push('ราคาประเมินกรมธนารักษ์ ไม่ใช่ราคาตลาด · ลบ: ตอบกลับด้วย #del');
   lines.push(captureId);
   // Telegram refuses a message over 4,096 characters: keep the head and always the capture id.

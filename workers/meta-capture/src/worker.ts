@@ -3,7 +3,7 @@
 // <LAKE_PREFIX>/meta/landing/; the x-lakehouse cron parses, merges, OCRs and labels them.
 // Logs carry the event, update id and counts only: never text, links or images.
 // Property posts get an instant lead reply and a lead record (spec docs/specs/property-leads.md, src/property.ts).
-import { classify, contactsOf, isLead, leadReply, linksSplit } from './property';
+import { classify, contactsOf, isLead, leadReply, linksSplit, postKey } from './property';
 
 export interface Env {
   LAKE: R2Bucket;
@@ -179,26 +179,48 @@ function tombstoneKey(env: Env, captureId: string): string {
   return landingKey(env, `leads/property/deleted/${captureId}`);
 }
 
+async function sha(text: string): Promise<string> {
+  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+// One folder per post (sha256 of the canonical post link): an index of the leads of that post, and the
+// post's tombstone after an opt-out, so every share of it is found without a scan and none comes back.
+const postIndex = (env: Env, h: string) => landingKey(env, `leads/property/by-post/${h}/`);
+const postTombstone = (env: Env, h: string) => landingKey(env, `leads/property/deleted-post/${h}`);
+
 export const LEAD_DAYS = 90;
 
+/** True when this capture or its post was deleted with #del. */
+async function deleted(env: Env, captureId: string, postHash: string | null): Promise<boolean> {
+  if (await env.LAKE.head(tombstoneKey(env, captureId))) return true;
+  return postHash !== null && (await env.LAKE.head(postTombstone(env, postHash))) !== null;
+}
+
+/** #del: tombstone first (it records the post, so a retry after a partial failure finishes the job), then
+ *  every lead of the same post, from any team chat: an opt-out covers every copy the team kept. Only chats in
+ *  META_CAPTURE_CHAT_IDS reach this. */
 async function deleteLeads(env: Env, captureId: string): Promise<void> {
-  await env.LAKE.put(tombstoneKey(env, captureId), '', { httpMetadata: { contentType: 'text/plain' } });
-  const own = await env.LAKE.get(leadKey(env, captureId));
-  const postUrl = own ? ((await own.json()) as { post_url?: string | null }).post_url ?? null : null;
+  let postHash: string | null = null;
+  const stone = await env.LAKE.get(tombstoneKey(env, captureId));
+  if (stone) postHash = ((await stone.json().catch(() => ({}))) as { post_hash?: string | null }).post_hash ?? null;
+  if (!postHash) {
+    const own = await env.LAKE.get(leadKey(env, captureId));
+    if (own) postHash = ((await own.json()) as { post_hash?: string | null }).post_hash ?? null;
+  }
+  await env.LAKE.put(tombstoneKey(env, captureId), JSON.stringify({ post_hash: postHash }),
+    { httpMetadata: { contentType: 'application/json' } });
   await env.LAKE.delete(leadKey(env, captureId));
-  if (!postUrl) return;
-  const prefix = landingKey(env, 'leads/property/');
+  if (!postHash) return;
+  await env.LAKE.put(postTombstone(env, postHash), '', { httpMetadata: { contentType: 'text/plain' } });
+  const prefix = postIndex(env, postHash);
   let cursor: string | undefined;
   do {
     const page = await env.LAKE.list({ prefix, cursor });
     for (const obj of page.objects) {
-      if (!obj.key.endsWith('.json') || obj.key.includes('/deleted/')) continue;
-      const body = await env.LAKE.get(obj.key);
-      if (body && ((await body.json()) as { post_url?: string | null }).post_url === postUrl) {
-        const other = obj.key.slice(prefix.length, -'.json'.length);
-        await env.LAKE.put(tombstoneKey(env, other), '', { httpMetadata: { contentType: 'text/plain' } });
-        await env.LAKE.delete(obj.key);
-      }
+      const other = obj.key.slice(prefix.length);
+      await env.LAKE.delete(leadKey(env, other));
+      await env.LAKE.delete(obj.key);
     }
     cursor = page.truncated ? page.cursor : undefined;
   } while (cursor);
@@ -227,8 +249,10 @@ export async function sweepLeads(env: Env, now: number): Promise<number> {
 async function propertyLead(env: Env, msg: TelegramMessage, id: string, text: string, links: string[]): Promise<string | null> {
   const lead = classify(text);
   if (!isLead(text, lead)) return null;
-  if (await env.LAKE.head(tombstoneKey(env, id))) return null; // deleted with #del: never written again
   const split = linksSplit(links);
+  const key = postKey(split.post_url);
+  const postHash = key ? await sha(key) : null;
+  if (await deleted(env, id, postHash)) return null; // deleted with #del: never written again
   const contactsOn = (env.PROPERTY_LEAD_CONTACTS ?? '').trim().toLowerCase() === 'on';
   const contacts = contactsOn ? contactsOf(text) : null;
   const author = contactsOn ? (text.match(/(?<![\w#])#author\s+([^\n#]{1,80})/i)?.[1].trim() ?? null) : null;
@@ -236,12 +260,14 @@ async function propertyLead(env: Env, msg: TelegramMessage, id: string, text: st
     v: 1, kind: 'property_lead', capture_id: id, date: msg.date, ...lead,
     // The median shown in the reply is kept, so a later read sees what the bot said even after Gold changes.
     areas: lead.areas.map((a) => ({ district: a.district, province: a.province, median: a.median })),
-    post_url: split.post_url, profile_url: split.profile_url,
+    post_url: split.post_url, post_hash: postHash, profile_url: split.profile_url,
     // Tier 2 stays null unless PROPERTY_LEAD_CONTACTS=on.
     author_name: author, contact: contacts,
   };
+  // The index entry first, so a #del that starts now finds this lead; then the lead; then check again.
+  if (postHash) await env.LAKE.put(`${postIndex(env, postHash)}${id}`, '', { httpMetadata: { contentType: 'text/plain' } });
   await putNew(env, leadKey(env, id), JSON.stringify(rec), 'application/json');
-  if (await env.LAKE.head(tombstoneKey(env, id))) { // a #del landed while this was written
+  if (await deleted(env, id, postHash)) { // a #del landed while this was written
     await env.LAKE.delete(leadKey(env, id));
     return null;
   }
@@ -304,18 +330,21 @@ async function handleCapture(env: Env, msg: TelegramMessage, hash: string): Prom
   // lead gets its own reply, once (its own marker).
   const leadAckKey = landingKey(env, `landing/meta_capture/date=${day}/${id}/lead_ack`);
   const ack = await putNew(env, ackKey, '', 'text/plain');
-  if (!ack && lead && (await putNew(env, leadAckKey, '', 'text/plain'))) {
-    if ((await reply(env, msg, lead)) === 'retry') {
-      await env.LAKE.delete(leadAckKey);
-      throw new ReplyFailed();
+  if (lead) {
+    // Whichever update claims lead_ack sends the lead, once; a transient refusal releases it to be retried.
+    if (await putNew(env, leadAckKey, '', 'text/plain')) {
+      const lost = fileId && !imageKeys.length ? '\n(โหลดรูปไม่ได้ ส่งใหม่ได้)' : '';
+      if ((await reply(env, msg, `${lead}${lost}`)) === 'retry') {
+        await env.LAKE.delete(leadAckKey);
+        if (ack) await env.LAKE.delete(ackKey);
+        throw new ReplyFailed();
+      }
     }
-  }
-  if (ack && lead) await putNew(env, leadAckKey, '', 'text/plain');
-  if (ack) {
+  } else if (ack) {
     const d = describe(text, links);
     const lost = fileId && !imageKeys.length ? '\n(โหลดรูปไม่ได้ ส่งใหม่ได้)' : '';
     const author = d.authorIgnored ? '\n(ไม่เก็บชื่อผู้โพสต์ในกลุ่ม)' : '';
-    const body = lead ? `${lead}${lost}` : `เก็บแล้ว · ${d.platform}/${d.surface} · ${id}${author}${lost}`;
+    const body = `เก็บแล้ว · ${d.platform}/${d.surface} · ${id}${author}${lost}`;
     if ((await reply(env, msg, body)) === 'retry') {
       // Transient refusal: release the marker and answer 500, so Telegram resends the update and the
       // confirmation is tried again (landing files are write-once: the resend stores nothing twice).

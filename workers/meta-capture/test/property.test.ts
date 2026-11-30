@@ -1,7 +1,7 @@
 // Property leads (spec docs/specs/property-leads.md L1-L5).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import worker, { LEAD_DAYS, sweepLeads, type Env } from '../src/worker';
-import { areasOf, bedroomsOf, budgetOf, classify, contactsOf, isLead, linksSplit } from '../src/property';
+import { areasOf, bedroomsOf, budgetOf, classify, contactsOf, isLead, linksSplit, postKey } from '../src/property';
 
 class FakeBucket {
   objects = new Map<string, { body: string | ArrayBuffer }>();
@@ -67,6 +67,7 @@ describe('rules', () => {
   it('owners looking for tenants are supply; co-agent is a flag unless nothing else is said', () => {
     expect(classify('หาคนเช่าคอนโด งบ 15,000').intent).toBe('offer_rent');
     expect(classify('หาผู้ซื้อบ้าน 3 ล้าน').intent).toBe('offer_sale');
+    expect(classify('ให้เช่าคอนโดสวย หากสนใจเช่าทักได้เลย').intent).toBe('offer_rent'); // "หาก" is not "หา"
     const sale = classify('ขายคอนโด 2.5 ล้าน ไม่รับ co-agent');
     expect([sale.intent, sale.coagent]).toEqual(['offer_sale', false]);
     const withAgent = classify('ขายคอนโด 2.5 ล้าน รับ co-agent');
@@ -91,6 +92,8 @@ describe('rules', () => {
     expect(budgetOf('ชั้น 12 ห้อง 1205')).toBeNull(); // no money word near it
     expect(budgetOf('งบ 15,000 โทร 081-234-5678')).toEqual({ min: 15000, max: 15000 });
     expect(budgetOf('ราคา 3,500,000 บาท ห้อง 1205')).toEqual({ min: 3500000, max: 3500000 });
+    expect(budgetOf('งบ 15000 บาท โทร (+66) 81 234 5678 ราคาคุยได้')).toEqual({ min: 15000, max: 15000 });
+    expect(budgetOf('ราคา 1500000-2000000 บาท')).toEqual({ min: 1500000, max: 2000000 });
   });
   it('reads bedrooms and studio', () => {
     expect(bedroomsOf('2 ห้องนอน')).toBe(2);
@@ -122,9 +125,20 @@ describe('rules', () => {
     expect(linksSplit(['https://www.facebook.com/groups/123/', GROUP_POST]))
       .toEqual({ post_url: GROUP_POST, profile_url: null }); // a group's own page is neither
     expect(linksSplit(['https://fb.watch/abc123/']).post_url).toBe('https://fb.watch/abc123/');
+    expect(linksSplit(['https://www.instagram.com/photographybyann/', 'https://www.instagram.com/p/Cx1/']))
+      .toEqual({ post_url: 'https://www.instagram.com/p/Cx1/', profile_url: 'https://www.instagram.com/photographybyann/' });
   });
   it('finds phones and LINE ids', () => {
     expect(contactsOf('โทร 081-234-5678 line id: abc_123')).toEqual({ phones: ['0812345678'], line_ids: ['abc_123'] });
+    expect(contactsOf('ให้เช่า Skyline Condo').line_ids).toEqual([]);
+    expect(contactsOf('LINE: https://line.me/ti/p/~agent_12').line_ids).toEqual(['agent_12']);
+  });
+  it('post keys fold hosts and drop tracking params like meta.py', () => {
+    expect(postKey('https://m.facebook.com/groups/1/posts/2/?fbclid=abc&mibextid=z'))
+      .toBe(postKey('https://www.facebook.com/groups/1/posts/2'));
+    expect(postKey('https://www.threads.net/@a/post/b')).toBe(postKey('https://threads.com/@a/post/b/'));
+    expect(postKey('https://www.facebook.com/permalink.php?story_fbid=9&id=8&fbclid=x'))
+      .toBe('https://facebook.com/permalink.php?id=8&story_fbid=9');
   });
 });
 
@@ -158,7 +172,10 @@ describe('bot', () => {
     env.PROPERTY_LEAD_CONTACTS = 'on';
     await post('หาบ้านเช่า งบ 20,000 บาท โทร 081-234-5678 line: somchai01 #author สมชาย');
     expect(lead()).toMatchObject({ author_name: 'สมชาย', contact: { phones: ['0812345678'], line_ids: ['somchai01'] } });
-    expect(replies()[0]).toContain('ติดต่อ: 0812345678, LINE somchai01');
+    // contacts never go into the chat, where #del and the 90-day rule cannot reach them
+    expect(replies()[0]).not.toContain('0812345678');
+    expect(replies()[0]).not.toContain('somchai01');
+    expect(replies()[0]).toContain('ติดต่อ: เก็บไว้ในลีดแล้ว');
   });
 
   it('L4 #del on the lead reply removes the lead record', async () => {
@@ -176,6 +193,42 @@ describe('bot', () => {
     expect(leads()).toHaveLength(0);
     await post('หาคอนโดเช่า ห้วยขวาง', [GROUP_POST]); // Telegram resends the first update
     expect(leads()).toHaveLength(0);
+  });
+
+  it('#del reaches shares of the same post with other tracking params or host spellings', async () => {
+    await post('หาคอนโดเช่า ห้วยขวาง', ['https://m.facebook.com/groups/123/posts/456/?fbclid=one']);
+    await post('หาคอนโดเช่า ห้วยขวาง', ['https://www.facebook.com/groups/123/posts/456?fbclid=two'], 12, 3);
+    expect(leads()).toHaveLength(2);
+    await post('#del', [], 11, 2, { message_id: 999, from: { id: 1, is_bot: true }, text: replies()[0] });
+    expect(leads()).toHaveLength(0);
+    await post('หาคอนโดเช่า ห้วยขวาง', ['https://facebook.com/groups/123/posts/456'], 13, 4); // shared again later
+    expect(leads()).toHaveLength(0);
+  });
+
+  it('a #del retried after a failure part-way still removes every share', async () => {
+    await post('หาคอนโดเช่า ห้วยขวาง', [GROUP_POST]);
+    await post('หาคอนโดเช่า ห้วยขวาง', [GROUP_POST], 12, 3);
+    const del = () => post('#del', [], 11, 2, { message_id: 999, from: { id: 1, is_bot: true }, text: replies()[0] });
+    const list = bucket.list.bind(bucket);
+    let fail = true;
+    bucket.list = async (opts) => {
+      if (fail) {
+        fail = false;
+        throw new Error('R2 down');
+      }
+      return list(opts);
+    };
+    expect((await del()).status).toBe(500); // Telegram resends it
+    expect((await del()).status).toBe(200);
+    expect(leads()).toHaveLength(0);
+  });
+
+  it('a lead whose lead_ack is already claimed is not sent again', async () => {
+    await post('หาคอนโดเช่า ห้วยขวาง', [GROUP_POST]);
+    const before = replies().length;
+    for (const k of [...bucket.objects.keys()]) if (k.endsWith('/ack')) bucket.objects.delete(k); // plain ack lost
+    await post('หาคอนโดเช่า ห้วยขวาง', [GROUP_POST]);
+    expect(replies().length).toBe(before);
   });
 
   it('a house lead shows no condo median', async () => {

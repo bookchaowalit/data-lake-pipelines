@@ -46,10 +46,20 @@ the lead.
    has already gone out, so the lead gets its own reply, once (marker `lead_ack`).
 4. **Lead record**: R2 `meta/leads/property/<capture_id>.json` in `x-intel-lake`, written once. Area entries
    keep the median that was shown.
-5. **Delete**: `#del` as a reply writes a tombstone `meta/leads/property/deleted/<capture_id>` and deletes
-   the lead, plus every other lead with the same post link, since the cron merges shares of one post. A
-   resent update, or a write still in flight, never brings a deleted lead back: the Worker checks the
-   tombstone before writing and again after.
+5. **Post key**: the post link in canonical form (`postKey`, the same rules as meta.py `normalize_url`:
+   Meta hosts folded, `l.facebook.com` unwrapped, only post-identifying params kept, trailing slash
+   dropped). Its sha256 is `post_hash` in the lead. Before the lead is written, an index entry
+   `meta/leads/property/by-post/<post_hash>/<capture_id>` is written.
+6. **Delete**: `#del` as a reply first writes the capture tombstone
+   `meta/leads/property/deleted/<capture_id>` holding the `post_hash`, so a retry after a failure part-way
+   still knows the post. It then deletes the lead, writes the post tombstone
+   `meta/leads/property/deleted-post/<post_hash>`, and deletes every lead in that post's index, so shares
+   with other tracking params or host spellings go too. A resent update, a write still in flight, or a later
+   share of the same post never brings a lead back: the Worker checks both tombstones before writing and
+   again after. A `#del` from any allowed chat covers the copies other team chats kept, because an opt-out
+   must reach every copy. Only chats in `META_CAPTURE_CHAT_IDS` can send one.
+7. **One lead reply**: whichever update claims `lead_ack` sends the lead reply. A transient Telegram refusal
+   releases the claim, so the resend tries again. Two updates racing never both send.
 
 ## The poster: three tiers (owner, 2026-11-30, "1 2 3")
 
@@ -57,7 +67,7 @@ the lead.
 |---|---|---|
 | 3 | the post link | always, when the message has one |
 | 1 | a profile link: a facebook.com, instagram.com or threads.com link that is not a post, group or photo link | always, when the sender pasted one |
-| 2 | the poster's name (`#author <name>`), and phone numbers and LINE IDs found in the text | only when `PROPERTY_LEAD_CONTACTS=on`, which is off until the owner signs the LIA below |
+| 2 | the poster's name (`#author <name>`), and phone numbers (0xx and +66) and LINE IDs (a standalone LINE label, or a line.me link) found in the text | only when `PROPERTY_LEAD_CONTACTS=on`, which is off until the owner signs the LIA below. Kept in the lead record only, never in the chat reply, because a Telegram message cannot be deleted by `#del` or the 90-day rule |
 
 - Purpose: to answer the poster's own published request to rent, buy, let or sell, once, through the channel
   they published. No marketing list, no resale, and no message to anyone who did not post a request.
