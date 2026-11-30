@@ -1,6 +1,6 @@
 // Property leads (spec docs/specs/property-leads.md L1-L5).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import worker, { LEAD_DAYS, sweepLeads, type Env } from '../src/worker';
+import worker, { type Env } from '../src/worker';
 import { areasOf, bedroomsOf, budgetOf, classify, contactsOf, isLead, linksSplit, postKey } from '../src/property';
 
 class FakeBucket {
@@ -255,14 +255,6 @@ describe('bot', () => {
     await post('หาคอนโดเช่า ห้วยขวาง', [long]);
     expect(replies()[0].length).toBeLessThanOrEqual(4096);
     expect(replies()[0]).toMatch(/tg-[0-9a-f]{8}-10$/);
-  });
-
-  it('the daily sweep removes leads older than 90 days', async () => {
-    await post('หาคอนโดเช่า ห้วยขวาง');
-    const key = leads()[0];
-    (bucket.objects.get(key) as { uploaded?: Date }).uploaded = new Date(Date.now() - (LEAD_DAYS + 1) * 86_400_000);
-    expect(await sweepLeads(env, Date.now())).toBeGreaterThanOrEqual(1);
-    expect(bucket.objects.has(key)).toBe(false);
   });
 
   it('L5 a resent update writes no second lead and sends no second reply', async () => {

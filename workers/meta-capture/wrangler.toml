@@ -20,10 +20,6 @@ LAKE_PREFIX = ""
 # signs the LIA there. Lead records live 90 days (R2 lifecycle rule property-leads-90d on meta/leads/property/).
 PROPERTY_LEAD_CONTACTS = "off"
 
-# Daily backup for the R2 lifecycle rule property-leads-90d: leads older than 90 days are deleted.
-[triggers]
-crons = ["17 20 * * *"]
-
 [version_metadata]
 binding = "CF_VERSION_METADATA"
 

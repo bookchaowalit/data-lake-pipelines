@@ -71,9 +71,10 @@ the lead.
 
 - Purpose: to answer the poster's own published request to rent, buy, let or sell, once, through the channel
   they published. No marketing list, no resale, and no message to anyone who did not post a request.
-- Retention: lead records and tombstones are deleted after 90 days, by the R2 lifecycle rule
-  `property-leads-90d` on `meta/leads/property/` and by the Worker's daily cron trigger (`scheduled`,
-  20:17 UTC) as a backup. A lead also goes at once with `#del`. An opt-out is a `#del` on that lead. The raw landing copy
+- Retention: lead records, index entries and tombstones are deleted after 90 days by the R2 lifecycle rule
+  `property-leads-90d` on `meta/leads/property/` (added and checked with `wrangler r2 bucket lifecycle list
+  x-intel-lake` on 2026-11-30, before the first lead). A Worker cron backup was dropped, because the account
+  already uses the 5 cron triggers of the Workers free plan. A lead also goes at once with `#del`. An opt-out is a `#del` on that lead. The raw landing copy
   keeps the meta-intake rule of 30 days.
 - The bot replies only to chats in `META_CAPTURE_CHAT_IDS`, so leads reach only the owner and the team chats
   added there.

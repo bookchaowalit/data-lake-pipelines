@@ -189,8 +189,6 @@ async function sha(text: string): Promise<string> {
 const postIndex = (env: Env, h: string) => landingKey(env, `leads/property/by-post/${h}/`);
 const postTombstone = (env: Env, h: string) => landingKey(env, `leads/property/deleted-post/${h}`);
 
-export const LEAD_DAYS = 90;
-
 /** True when this capture or its post was deleted with #del. */
 async function deleted(env: Env, captureId: string, postHash: string | null): Promise<boolean> {
   if (await env.LAKE.head(tombstoneKey(env, captureId))) return true;
@@ -224,25 +222,6 @@ async function deleteLeads(env: Env, captureId: string): Promise<void> {
     }
     cursor = page.truncated ? page.cursor : undefined;
   } while (cursor);
-}
-
-/** Backup for the R2 lifecycle rule: leads and tombstones older than LEAD_DAYS go (daily cron trigger). */
-export async function sweepLeads(env: Env, now: number): Promise<number> {
-  const prefix = landingKey(env, 'leads/property/');
-  const cutoff = now - LEAD_DAYS * 86_400_000;
-  let removed = 0;
-  let cursor: string | undefined;
-  do {
-    const page = await env.LAKE.list({ prefix, cursor });
-    for (const obj of page.objects) {
-      if (obj.uploaded.getTime() < cutoff) {
-        await env.LAKE.delete(obj.key);
-        removed += 1;
-      }
-    }
-    cursor = page.truncated ? page.cursor : undefined;
-  } while (cursor);
-  return removed;
 }
 
 /** The lead record (write-once) and the reply text, or null when the capture is not a property post. */
@@ -357,10 +336,6 @@ async function handleCapture(env: Env, msg: TelegramMessage, hash: string): Prom
 }
 
 export default {
-  async scheduled(_event: ScheduledController, env: Env): Promise<void> {
-    log(env, 'lead_sweep', { removed: await sweepLeads(env, Date.now()) });
-  },
-
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (request.method === 'GET' && url.pathname === '/health') return Response.json({ ok: true });
