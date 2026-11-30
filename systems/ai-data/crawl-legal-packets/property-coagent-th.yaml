@@ -52,7 +52,7 @@ fields_allowed:
   - posted_at
   - captured_at
   - co_agent_status      # stated | not_stated (only "stated" rows are kept)
-  - commission_terms     # as published, e.g. "แบ่ง 50/50"
+  - commission_split     # parsed split only, e.g. "50/50" or "3%"; never the free text
   - contact_name         # stored as HMAC
   - contact_role         # agent | agency (owner/private-seller rows are dropped)
   - contact_phone        # stored as HMAC
@@ -83,7 +83,9 @@ checks:
       Keep only rows with co_agent_status=stated and contact_role agent/agency; drop private owners,
       e-mail, photos and any ID numbers. Strip phone numbers, LINE IDs and e-mail addresses from
       title with the same scrub as property-listings-th, so an opt-out or the 90-day deletion of
-      contact_* leaves no contact in the listing facts. Needs the adapter filter, the title scrub and
+      contact_* leaves no contact in the listing facts. commission_split keeps only the parsed split
+      (numbers and %/ratio), never the published sentence, with a test where the commission text
+      also holds a phone number or LINE ID. Needs the adapter filter, the title scrub and
       tests before pass. The gateway caches the raw response text (gateway.py fetch -> state.cache_put) before the adapter minimises it, so raw pages with agent contacts would sit on disk. Before pass, this lane needs a gateway change that caches only minimised records (or nothing) for it, with a test that inspects the cache, not only the adapter output.
   pdpa_lia:
     result: pending
@@ -101,8 +103,12 @@ checks:
   retention_set:
     result: pending
     note: >-
-      Proposed: contact fields (HMACs) deleted 90 days after capture or at once on opt-out or rejected
-      review (retention_until set at capture); listing facts follow property-listings-th.
+      Proposed: contact fields (HMACs) in lead rows deleted 90 days after capture or at once on
+      opt-out or rejected review (retention_until set at capture); listing facts follow
+      property-listings-th. An opt-out also adds the phone/LINE HMACs to a separate
+      do-not-contact register (HMACs and opt-out date only, kept until the owner-approved
+      period ends, proposed 3 years), checked before every capture and every contact, so a
+      re-posted listing is not contacted again.
   takedown_contact:
     result: pending
     note: "Crawler info page https://bookchaowalit.com/crawler with an opt-out address, not published yet (Phase 2)."
