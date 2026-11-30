@@ -9,8 +9,10 @@
 # Scope: listings on an allowed host where the poster publicly says they accept co-agents
 # ("รับ co-agent", "ยินดีรับ Co-Agent") and publishes a contact for that purpose.
 # Out of scope for this lane:
-#   - Facebook groups / LINE OpenChat co-agent posts: they sit behind a login, so the gateway never
-#     fetches them. Those go through the Meta intake (owner shares a post to the Telegram bot).
+#   - Facebook group co-agent posts: behind a login, so the gateway never fetches them. They go
+#     through the Meta intake (owner shares a post to the Telegram bot).
+#   - LINE OpenChat posts: behind a login and outside the approved Meta intake scope
+#     (Facebook, Instagram, Threads only); not collected anywhere for now.
 #   - Owners selling privately (เจ้าของขายเอง): private individuals, not collected here.
 #   - Search-engine result scraping (the old property_social_leads fallback): not allowed.
 schema_version: solo-empire.crawl-legal-packet.v1
@@ -23,7 +25,10 @@ review_by: 2027-05-30
 description: >-
   Co-agent offers on public property listings in Thailand: the listing facts plus the agent's
   business contact, published by the agent for co-brokerage, kept for human-reviewed partner
-  outreach only.
+  outreach only. Gateway.minimise() stores contact_name, contact_phone and contact_line as an
+  irreversible HMAC (records.py), used only to match duplicates and opt-outs and to stop a second
+  contact attempt. A reviewer who approves a lead opens contact_source_url to read the contact
+  the agent still publishes; the stored row never holds a usable phone number or LINE ID.
 allowed_hosts: []   # owner picks from the hosts approved in property-listings-th, after reading each
                     # site's terms on contact data (a site may forbid harvesting contacts even when it
                     # allows listing facts)
@@ -48,11 +53,11 @@ fields_allowed:
   - captured_at
   - co_agent_status      # stated | not_stated (only "stated" rows are kept)
   - commission_terms     # as published, e.g. "แบ่ง 50/50"
-  - contact_name
+  - contact_name         # stored as HMAC
   - contact_role         # agent | agency (owner/private-seller rows are dropped)
-  - contact_phone
-  - contact_line
-  - contact_source_url
+  - contact_phone        # stored as HMAC
+  - contact_line         # stored as HMAC
+  - contact_source_url   # the reviewer reads the live contact here after approval
   - contact_public       # true only when shown on the public page without login or click-to-reveal
   - lead_review_status   # pending | approved | rejected; outreach only after approved
   - retention_until
@@ -76,7 +81,10 @@ checks:
     result: pending
     note: >-
       Keep only rows with co_agent_status=stated and contact_role agent/agency; drop private owners,
-      e-mail, photos and any ID numbers. Needs the adapter filter and a test before pass.
+      e-mail, photos and any ID numbers. Strip phone numbers, LINE IDs and e-mail addresses from
+      title with the same scrub as property-listings-th, so an opt-out or the 90-day deletion of
+      contact_* leaves no contact in the listing facts. Needs the adapter filter, the title scrub and
+      tests before pass. The gateway caches the raw response text (gateway.py fetch -> state.cache_put) before the adapter minimises it, so raw pages with agent contacts would sit on disk. Before pass, this lane needs a gateway change that caches only minimised records (or nothing) for it, with a test that inspects the cache, not only the adapter output.
   pdpa_lia:
     result: pending
     note: >-
@@ -93,7 +101,7 @@ checks:
   retention_set:
     result: pending
     note: >-
-      Proposed: contact fields deleted 90 days after capture or at once on opt-out or rejected
+      Proposed: contact fields (HMACs) deleted 90 days after capture or at once on opt-out or rejected
       review (retention_until set at capture); listing facts follow property-listings-th.
   takedown_contact:
     result: pending

@@ -8,7 +8,9 @@
 #                      (/terms is 404; only privacy/PDPA/cancel/return policies) -> candidate
 #   www.ennxo.com      robots allows listing pages, disallows filter queries (sort, price, page+province,
 #                      location, zone...) which the gateway obeys; /tos has no automation clause -> candidate
-#   www.tgcondo.com    robots allows content pages; no terms page and no RSS found -> candidate
+#   www.tgcondo.com    robots allows content pages; no terms page found. The source registry lists an
+#                      official RSS feed (job tgcondo_condo_rent) that the 2026-11-30 read did not find:
+#                      check that feed first and prefer it over HTML pages -> candidate
 #   propertyhub.in.th  EXCLUDED: terms forbid automated programs that copy or collect data without
 #                      the company's permission (section "การใช้งานเว็บไซต์" item 3)
 #   www.ddproperty.com EXCLUDED: owner decision 2026-10-15 (BOO-129); Cloudflare challenge, even robots.txt 403
@@ -76,7 +78,7 @@ checks:
     note: >-
       No contact fields are kept. Thai listing titles often carry a phone number or LINE ID, so the
       adapter must strip phone numbers, LINE IDs and e-mail addresses from title before storage
-      (with a test) before this can pass.
+      (with a test) before this can pass. The gateway caches the raw response text (gateway.py fetch -> state.cache_put) before the adapter minimises it, so raw pages with phone numbers in titles or contact blocks would sit on disk. Before pass, this lane needs a gateway change that caches only minimised records (or nothing) for it, with a test that inspects the cache, not only the adapter output.
   pdpa_lia:
     result: pending
     note: "Becomes 'pass: not applicable' once the title scrub above is in place and no personal data is kept."

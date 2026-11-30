@@ -66,7 +66,7 @@ checks:
     note: >-
       Notices name the plaintiff, defendant and owner and give case and deed numbers, which point
       to people. None of these are in fields_allowed; the adapter must drop them before storage
-      (with a test) before this can pass.
+      (with a test) before this can pass. The gateway caches the raw response text (gateway.py fetch -> state.cache_put) before the adapter minimises it, so raw pages with party names, case and deed numbers would sit on disk. Before pass, this lane needs a gateway change that caches only minimised records (or nothing) for it, with a test that inspects the cache, not only the adapter output.
   pdpa_lia:
     result: pending
     note: "Becomes 'pass: not applicable' once the adapter drops all party, case and deed fields."
