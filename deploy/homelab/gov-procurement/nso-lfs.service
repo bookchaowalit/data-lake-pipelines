@@ -1,0 +1,13 @@
+# systemd user unit (homelab Fedora, user bookchaowalit). Install: deploy/homelab/gov-procurement/README.md
+[Unit]
+Description=NSO Labour Force Survey tables into Bronze on R2 (jobs Thai pay × growth)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/nso-lfs-run.sh
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin
+Nice=10
+NoNewPrivileges=yes
+TimeoutStartSec=10min

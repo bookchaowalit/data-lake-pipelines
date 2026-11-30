@@ -79,6 +79,8 @@ def entrypoint_fetch() -> Fetch | None:
 
 
 COLUMNS = ("year", "quarter", "region", "industry", "value")
+# The whole quarter cell, as the NSO writes it ("ไตรมาส 3", "ไตรมาสที่ 3"); dbt reads the digit with the same rule.
+QUARTER = re.compile(r"ไตรมาส(?:ที่)?\s*([1-4])")
 
 
 def _reader(raw: bytes) -> csv.DictReader:
@@ -115,7 +117,7 @@ def validate(raw: bytes, columns: tuple[str, ...]) -> int:
         year = (row.get("year") or "").strip()
         if not (year.isdigit() and 2500 <= int(year) <= 2700):  # Buddhist era
             raise NsoError("bad year")
-        if not re.search(r"[1-4]", row.get("quarter") or ""):
+        if not QUARTER.fullmatch((row.get("quarter") or "").strip()):
             raise NsoError("bad quarter")
         if not (row.get("region") or "").strip() or not (row.get("industry") or "").strip():
             raise NsoError("missing region or industry")
@@ -162,6 +164,13 @@ def _refresh(store: ObjectStore, fetch: Fetch, table: str, columns: tuple[str, .
     rows = validate(raw, columns)
     digest = hashlib.sha256(raw).hexdigest()
     bronze = store.put_bytes(f"bronze/source={SOURCE}/dataset={table}/sha256={digest}.csv", raw, content_type="text/csv")
+    # A manifest names the file (field "key", read by the lake audit) before any check points at it.
+    store.put_bytes(
+        f"control/manifests/bronze/source={SOURCE}/dataset={table}/sha256={digest}.json",
+        (json.dumps({"layer": "bronze", "source": SOURCE, "dataset": table, "key": bronze.key, "sha256": digest,
+                     "rows": rows, "licence": "CC-BY", "privacy_class": "public"}, sort_keys=True) + "\n").encode("utf-8"),
+        content_type="application/json",
+    )
     check = {
         "bronze_key": bronze.key,
         "sha256": bronze.sha256,

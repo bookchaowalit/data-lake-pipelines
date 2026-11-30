@@ -1,0 +1,11 @@
+# Daily at 05:10 Asia/Bangkok, after the e-GP run. The NSO publishes quarterly; nso_labour.py asks at most once a day.
+[Unit]
+Description=Daily NSO Labour Force Survey refresh into Bronze
+
+[Timer]
+OnCalendar=*-*-* 05:10:00 Asia/Bangkok
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -663,8 +663,8 @@ def _pay_growth_chart(overall: float | None, points: list[dict[str, Any]], words
         # The nearest free spot wins: beside the dot, else the shortest leader up, down or further out sideways.
         candidates = sorted(
             (
-                (s, 30.0 * shift * sign, dx)
-                for shift in range(words.max_shift)
+                (s, 15.0 * shift * sign, dx)  # 15px steps, so a gap between two steps of 30 is found too
+                for shift in range(2 * words.max_shift)
                 for sign in ((1, -1) if shift else (1,))
                 for dx in (0.0, 40.0, 80.0, 120.0, 160.0)
                 for s in sides

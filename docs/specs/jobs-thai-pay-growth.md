@@ -28,14 +28,16 @@ occupation, so the unit is the industry (21 ISIC sections), not the job.
 ## Capture
 
 The NSO answers GitHub-hosted runners with errors (first deploy run 46346278522, 2026-11-30), so the
-homelab refreshes Bronze: `infra/scripts/data_lake/nso_labour.py` runs after the daily e-GP capture
-(`deploy/homelab/gov-procurement`, best effort). The jobs marts workflow sets `SOLO_EMPIRE_NSO_FETCH=0` and only
+homelab refreshes Bronze: its own systemd user timer `nso-lfs.timer` (05:10 Asia/Bangkok, 10-minute timeout) runs
+`infra/scripts/data_lake/nso_labour.py` (`deploy/homelab/gov-procurement`). Each new file gets a Bronze manifest
+(`control/manifests/bronze/source=nso-lfs/...`, field `key`) before a check points at it. The jobs marts workflow sets `SOLO_EMPIRE_NSO_FETCH=0` and only
 reads the Bronze copies; `jobs_marts.py` calls the same code (`nso_labour.resolve`) before dbt:
 
 - At most one request per table per 24 h, failed ones included: a good file writes
   `control/state/source=nso-lfs/dataset=<table>/checked_at=<UTC>.json` (it names the Bronze copy), a failed request
   `.../attempted_at=<UTC>.json`, and the newest of both decides when the next request is due.
-- A fetched file must be UTF-8 CSV with the expected columns, at least 100 rows and every value blank or a finite
+- A fetched file must be UTF-8 CSV with the expected columns, at least 100 rows, a Buddhist-era year, a quarter cell
+  that is exactly `ไตรมาส N` or `ไตรมาสที่ N` (N 1-4), a region and an industry on every row, and every value blank or a finite
   number of at least 0 (a bad file would fail the marts' quality test and stop all of jobs Gold). Its bytes land unchanged in
   Bronze at `bronze/source=nso-lfs/dataset=<table>/sha256=<hex>.csv` (content-addressed, write-once), then a new
   check object names it.

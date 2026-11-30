@@ -353,6 +353,10 @@ class JobsMartsTests(unittest.TestCase):
                 manifest["input"]["nso_lfs"]["wages"]["key"],
                 result["nso_lfs"]["wages"]["bronze_key"],
             )
+            # Each Bronze file has a manifest naming it (the lake audit reads "key").
+            bronze_key = result["nso_lfs"]["employment"]["bronze_key"]
+            manifests = [k for k in store.list_keys("control/manifests/bronze/source=nso-lfs/") if k.endswith(".json")]
+            self.assertIn(bronze_key, [json.loads(store.get_bytes(k))["key"] for k in manifests])
             # The raw bytes are in Bronze unchanged (byte-order marks and all).
             raw = store.get_bytes(result["nso_lfs"]["employment"]["bronze_key"])
             self.assertTrue(raw.startswith("\ufeff\ufeff".encode("utf-8")))
@@ -379,6 +383,9 @@ class JobsMartsTests(unittest.TestCase):
             if line.startswith('2569,"ไตรมาส 3",ภาคเหนือ') and f'"{MANUFACTURING}"' in line else line
             for line in employment
         ]
+        # The newest quarter's eastern region reports only "ไม่ทราบ": it still counts, so every industry's
+        # quarter there lacks the east and is not complete.
+        employment.append('2569,"ไตรมาส 3",ภาคตะวันออก,"ไม่ทราบ",1.00,พันคน,สำนักงานสถิติแห่งชาติ')
         # Construction has no northern figure at all: kept, with no means.
         employment = [line for line in employment if not (line.startswith(tuple(f"{y}," for y in range(2560, 2570)))
                       and ",ภาคเหนือ," in line and '"การก่อสร้าง"' in line)]
@@ -399,6 +406,7 @@ class JobsMartsTests(unittest.TestCase):
                 )
             }
             self.assertEqual(rows[MANUFACTURING]["quarters_4q"], 3)
+            self.assertEqual(rows["การศึกษา"]["quarters_4q"], 3)  # the east-only-unknown quarter is incomplete
             self.assertEqual(rows[MANUFACTURING]["employed_k_4q"], 220.0)  # the three complete quarters
             self.assertEqual(rows[PROFESSIONAL]["employed_k_4q"], 100.0)
             self.assertIsNone(rows[PROFESSIONAL]["wage_baht"])
@@ -455,6 +463,8 @@ class JobsMartsTests(unittest.TestCase):
                 (26, lambda table: bad[table]),
                 (28, lambda table: bad[table].replace(b",-1.00,", b",inf,", 1)),
                 (30, lambda table: bad[table].replace(b",-1.00,", b",30000.00,").replace(b"2569,", b"xx,")),
+                (31, lambda table: bad[table].replace(b",-1.00,", b",30000.00,").replace(
+                    "ไตรมาส 3".encode("utf-8"), "ไตรมาส 34".encode("utf-8"), 1)),
             ):
                 result = self._run(root, nso_fetch=fetch, now=NOW.replace(day=day))
                 self.assertEqual(result["nso_lfs"]["wages"]["status"], "fallback", day)

@@ -3,7 +3,7 @@
 --   nso_employment_csv  OS_02_0002_05   employed persons, thousand, by region
 --   nso_wages_csv       LFS_02_20545_18 average monthly wage of employees, baht; only the national rows are kept
 -- Names are trimmed and "อื่น ๆ" written "อื่นๆ"; a wage name the NSO cut short takes the full employment name
--- that starts with it. "ไม่ทราบ" (unknown) is dropped. One row per key (repeats averaged); a 0 wage is missing.
+-- that starts with it. "ไม่ทราบ" (unknown) rows stay; the mart drops them after counting regions. One row per key (repeats averaged); a 0 wage is missing.
 
 {%- set employment_csv = var("nso_employment_csv", "") -%}
 {%- set wages_csv = var("nso_wages_csv", "") -%}
@@ -36,7 +36,7 @@ cleaned as (
     select
         'employed_k' as measure,
         try_cast(year as integer) as year_be,
-        try_cast(regexp_extract(quarter, '([1-4])', 1) as integer) as quarter,
+        try_cast(regexp_extract(trim(quarter), '^ไตรมาส(ที่)?\s*([1-4])$', 2) as integer) as quarter,
         trim(region) as region,
         replace(trim(industry), 'อื่น ๆ', 'อื่นๆ') as industry_raw,
         try_cast(value as decimal(18, 2)) as value
@@ -45,7 +45,7 @@ cleaned as (
     select
         'wage_baht',
         try_cast(year as integer),
-        try_cast(regexp_extract(quarter, '([1-4])', 1) as integer),
+        try_cast(regexp_extract(trim(quarter), '^ไตรมาส(ที่)?\s*([1-4])$', 2) as integer),
         trim(region),
         replace(trim(industry), 'อื่น ๆ', 'อื่นๆ'),
         try_cast(value as decimal(18, 2))
@@ -62,10 +62,13 @@ names as (
 matched as (
     select
         c.measure, c.year_be, c.quarter, c.region, c.value,
-        -- the exact name, else the shortest full name that starts with the cut one
-        (select n.industry from names as n
-         where n.industry = c.industry_raw or starts_with(n.industry, c.industry_raw)
-         order by n.industry <> c.industry_raw, length(n.industry) limit 1) as industry
+        -- the exact name, else the shortest full name that starts with the cut one; "ไม่ทราบ" stays as it is
+        -- (the mart counts its regions, then leaves it out)
+        case when c.industry_raw = 'ไม่ทราบ' then c.industry_raw else
+            (select n.industry from names as n
+             where n.industry = c.industry_raw or starts_with(n.industry, c.industry_raw)
+             order by n.industry <> c.industry_raw, length(n.industry) limit 1)
+        end as industry
     from cleaned as c
     where c.year_be is not null and c.quarter is not null
 )

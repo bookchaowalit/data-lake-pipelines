@@ -27,7 +27,7 @@ quarter_regions as (
 ),
 
 industries as (
-    select distinct industry from nso where measure = 'employed_k'
+    select distinct industry from nso where measure = 'employed_k' and industry <> 'ไม่ทราบ'
 ),
 
 employment as (

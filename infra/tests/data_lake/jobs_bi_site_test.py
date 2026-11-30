@@ -270,8 +270,10 @@ class JobsBiSiteTests(unittest.TestCase):
         labels = re.findall(
             r'<text class="dot-label" x="([-\d.]+)" y="[-\d.]+" text-anchor="(start|end)">([^<]+)</text>', svg
         )
-        # The families at either edge get their label inside the plot; one that finds no free spot (backend sits
-        # on the median line beside software engineer) is named under the chart instead.
+        # The families at either edge get their label inside the plot. backend sits on the median line 30px from
+        # software engineer, under the "Median of families" text and beside the lower-left corner label: every
+        # spot within reach either covers one of those, the zero line, or needs a leader across software
+        # engineer's label, so it is named under the chart instead.
         drawn = {text for _, _, text in labels}
         self.assertLessEqual({"software engineer", "frontend"}, drawn)
         for family in {"software engineer", "backend", "frontend"} - drawn:

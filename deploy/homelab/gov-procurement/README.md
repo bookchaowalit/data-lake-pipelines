@@ -7,17 +7,24 @@ Actions. Owner decision 2026-11-29. Spec: `docs/specs/gov-procurement.md`.
 
 | File | Installed as |
 |---|---|
-| `gov-procurement-run.sh`, `gov-procurement-digest-run.sh` | `~/.local/bin/` (0755) |
-| `gov-procurement{,-digest}.service`, `gov-procurement{,-digest}.timer` | `~/.config/systemd/user/` |
+| `gov-procurement-run.sh`, `gov-procurement-digest-run.sh`, `nso-lfs-run.sh` | `~/.local/bin/` (0755) |
+| `gov-procurement{,-digest}.service`, `gov-procurement{,-digest}.timer`, `nso-lfs.{service,timer}` | `~/.config/systemd/user/` |
 | env file (from Infisical) | `~/.config/gov-procurement/env` (0600) |
 | checkout | `~/jobs/data-lake-pipelines` (clean, `origin` = this repository, detached at `origin/main`) |
 
 The script refuses an env file that is not mode 600, a checkout with local changes or another
 origin, then fetches `main`, runs `uv sync --frozen --no-dev` and the capture with
 `--require-cloud`, then the Silver/Gold marts (`gov_procurement_marts.py`, dbt in the same venv),
-logs counts only and posts heartbeat `gov-procurement` (uptime Worker, 26 h). It also refreshes the
-NSO Labour Force Survey tables in Bronze for the jobs Thai pay × growth page (`nso_labour.py`, best effort,
-at most once a day; the NSO refuses GitHub-hosted runners too; `docs/specs/jobs-thai-pay-growth.md`).
+logs counts only and posts heartbeat `gov-procurement` (uptime Worker, 26 h). 
+
+## NSO Labour Force Survey tables (jobs Thai pay × growth)
+
+`nso-lfs.timer` (daily 05:10 Asia/Bangkok) runs `nso-lfs-run.sh`: the same checkout and env file, then
+`nso_labour.py`, which refreshes the two NSO tables in Bronze (at most one request a day each; the NSO refuses
+GitHub-hosted runners too, so the jobs marts workflow only reads these copies). Its own unit and 10-minute timeout
+keep it apart from the e-GP run. Spec: `docs/specs/jobs-thai-pay-growth.md`. Install with the files below, then
+`systemctl --user enable --now nso-lfs.timer`; a manual refresh inside 24 h:
+`ssh $H 'cd ~/jobs/data-lake-pipelines && set -a && . ~/.config/gov-procurement/env && .venv/bin/python infra/scripts/data_lake/nso_labour.py --force'`.
 
 ## Install or update (from the workstation)
 
