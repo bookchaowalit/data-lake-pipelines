@@ -30,7 +30,8 @@ keep it apart from the e-GP run. Spec: `docs/specs/jobs-thai-pay-growth.md`. Ins
 
 `property-gov.timer` (daily 05:40 Asia/Bangkok; each source is asked at most once a week) runs `property-gov-run.sh`: the same checkout and env
 file, then `property_gov.py`, which refreshes the Treasury Department condo and building appraisal
-files and the NHIC housing transfer table in Bronze. It asks each dataset at most once a week, reads
+files and the NHIC housing transfer table in Bronze, then `property_marts.py`, which builds the Gold marts
+(`docs/specs/property-marts.md`). It asks each dataset at most once a week, reads
 robots.txt first and keeps its Crawl-Delay. It has its own checkout and venv
 (`~/jobs/data-lake-pipelines-property`) so it never moves the revision under the e-GP and NSO jobs, and a
 `flock` so two runs never overlap. Spec: `docs/specs/property-gov.md`. Install with the commands below.

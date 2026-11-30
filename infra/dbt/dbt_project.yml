@@ -23,6 +23,11 @@ vars:
   # set by gov_procurement_marts.py.
   egp_silver_part: ""
   egp_first_seen_part: ""
+  # Property marts (docs/specs/property-marts.md): normalised UTF-8 CSVs of the newest property-gov Bronze
+  # copies, set by property_marts.py.
+  prop_condo_csv: ""
+  prop_building_csv: ""
+  prop_transfer_csv: ""
   # Sales marts (docs/specs/sales-marts.md).
   sales_timezone: "Asia/Bangkok"
   sales_late_after_hours: 24

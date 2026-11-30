@@ -97,8 +97,8 @@ government hosts refuse GitHub-hosted runners: opend.data.go.th and the NSO alre
 
 ## Next
 
-1. A Silver/Gold mart: appraisal per sqm by project, district and province, plus transfers by
-   province and type, for pricing a listing and for the agency site.
+1. Done: the Gold marts in `property-marts.md` (appraisal per sqm by project and district, building
+   cost, transfers), built right after each capture.
 2. Add the BOT housing price index once the owner has a BOT API key (Infisical `/bot-api`).
 3. Add DOL condo registrations from the homelab, and land appraisal for the provinces the agency
    serves.

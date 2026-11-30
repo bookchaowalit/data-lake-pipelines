@@ -279,6 +279,21 @@ def build_nso_fixtures(lake_root: Path) -> tuple[Path, Path]:
     return employment, wages
 
 
+def build_property_fixtures(lake_root: Path) -> dict[str, str]:
+    """The three property CSVs as property_marts.py hands them to dbt (normalised), from the offline fixture."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from data_lake import property_marts as pm
+    from property_marts_test import building_csv, condo_csv, transfer_json
+
+    raw = {"prop_condo_csv": condo_csv(), "prop_building_csv": building_csv(), "prop_transfer_csv": transfer_json()}
+    paths: dict[str, str] = {}
+    for var, (_, normalise) in pm.INPUTS.items():
+        path = lake_root / f"{var}.csv"
+        path.write_bytes(normalise(raw[var]))
+        paths[var] = str(path)
+    return paths
+
+
 def build_egp_fixtures(lake_root: Path) -> tuple[Path, Path]:
     """One small e-GP Silver part and its first-seen part, built by the real code
     (docs/specs/gov-procurement.md, Silver and Gold)."""
@@ -589,6 +604,7 @@ def run() -> bool:
         build_synthetic_x_feed(Path(tmp))
         build_synthetic_commerce_events(Path(tmp))
         nso_employment_csv, nso_wages_csv = build_nso_fixtures(Path(tmp))
+        property_csvs = build_property_fixtures(Path(tmp))
         target_dir = Path(tmp) / "target"
         # dbt-duckdb does not create the target directory itself before
         # opening the database file there.
@@ -617,6 +633,7 @@ def run() -> bool:
                         "egp_first_seen_part": str(egp_first_seen_part),
                         "nso_employment_csv": str(nso_employment_csv),
                         "nso_wages_csv": str(nso_wages_csv),
+                        **property_csvs,
                     }
                 ),
             ],
@@ -658,6 +675,7 @@ def run() -> bool:
                         "egp_first_seen_part": str(egp_first_seen_part),
                         "nso_employment_csv": str(nso_employment_csv),
                         "nso_wages_csv": str(nso_wages_csv),
+                        **property_csvs,
                     }
                 ),
             ],

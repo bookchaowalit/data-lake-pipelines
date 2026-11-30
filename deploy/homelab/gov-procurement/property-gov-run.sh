@@ -40,4 +40,11 @@ uv sync --quiet --frozen --no-dev || fail "uv sync"
 out="$(.venv/bin/python infra/scripts/data_lake/property_gov.py "$@" 2>/dev/null)"
 code=$?
 log "property-gov ${out:-none} exit $code"
+
+# Bronze → dbt marts → Gold (docs/specs/property-marts.md). It runs after a degraded capture too: the marts use
+# the newest good copy of each dataset, and a replay of unchanged copies writes nothing.
+marts="$(.venv/bin/python infra/scripts/data_lake/property_marts.py 2>/dev/null)"
+marts_code=$?
+log "property-marts ${marts:-none} exit $marts_code"
+[ "$marts_code" -eq 0 ] || exit "$marts_code"
 exit "$code"

@@ -1,0 +1,31 @@
+version: 2
+
+models:
+  - name: property_condo_projects
+    description: One row per condo project with its Treasury appraisal in baht per sqm (docs/specs/property-marts.md).
+    columns:
+      - name: condo_id
+        tests: [not_null, unique]
+      - name: province
+        tests: [not_null]
+
+  - name: property_condo_by_district
+    description: Spread of project medians per district (p25, median, p75, max), baht per sqm.
+    tests:
+      - unique_combination_of_columns:
+          arguments:
+            columns: [province, district]
+
+  - name: property_building_cost
+    description: Treasury construction appraisal per building type and province, baht per sqm.
+    tests:
+      - unique_combination_of_columns:
+          arguments:
+            columns: [province_code, building_type_id]
+
+  - name: property_house_transfers
+    description: NHIC transfers and newly registered completed homes per year, province and housing type.
+    tests:
+      - unique_combination_of_columns:
+          arguments:
+            columns: [year_be, province, house_type]
