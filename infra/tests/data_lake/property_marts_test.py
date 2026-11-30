@@ -228,6 +228,12 @@ class PropertyMartsTests(unittest.TestCase):
                 {**row, "dataset_type": "ข้อมูลโอนกรรมสิทธิ์", "unit": "120"})),
             "condo rows disagree": self.lake_with(condo=condo_csv() + (
                 "1,เดอะ วัน,ซี,10,กรุงเทพมหานคร,4,บางรัก,1,สีลม,1,สนง,9,ห้องชุดพักอาศัย,130000\n").encode("cp874")),
+            "nhic year unreadable": self.lake_with(transfer=self.transfers_with(
+                {**row, "year": "2567/2568", "dataset_type": "ข้อมูลโอนกรรมสิทธิ์", "unit": "5"})),
+            "nhic units unreadable": self.lake_with(transfer=self.transfers_with(
+                {**row, "dataset_type": "ข้อมูลโอนกรรมสิทธิ์", "unit": "105.4"})),
+            "condo row without id": self.lake_with(condo=condo_csv() + (
+                ",ไม่มีรหัส,เอ,10,กรุงเทพมหานคร,7,ปทุมวัน,1,ลุมพินี,1,สนง,1,ห้องชุดพักอาศัย,90000\n").encode("cp874")),
             "commercial price not positive": self.lake_with(condo=condo_csv() + (
                 "5,ไฟว์,เอ,10,กรุงเทพมหานคร,4,บางรัก,1,สีลม,1,สนง,1,ห้องชุดเพื่อประกอบการค้า(ห้องชุดพาณิชยกรรม),0\n"
             ).encode("cp874")),
@@ -253,6 +259,15 @@ class PropertyMartsTests(unittest.TestCase):
         self.store = store
         nonthaburi = [r for r in self.rows("property_house_transfers") if r["province"] == "นนทบุรี"]
         self.assertEqual([r["transfers"] for r in nonthaburi], [0])  # zero, not missing
+
+    def test_exact_prices_keep_their_decimals(self) -> None:
+        extra = "6,ซิกซ์,เอ,10,กรุงเทพมหานคร,4,บางรัก,1,สีลม,1,สนง,1,ห้องชุดพักอาศัย,85000.50\n"
+        store = self.lake_with(condo=condo_csv() + extra.encode("cp874"))
+        pm.run_property_marts(store, now=NOW)
+        self.store = store
+        six = [r for r in self.rows("property_condo_projects") if r["condo_id"] == "6"][0]
+        self.assertEqual(str(six["residential_price_min"]), "85000.50")
+        self.assertEqual(six["residential_price_median"], 85001)  # medians are whole baht
 
     def test_manifest_names_bronze_inputs_by_key(self) -> None:
         result = pm.run_property_marts(self.store, now=NOW)

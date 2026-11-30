@@ -227,7 +227,9 @@ def read_gold(store: ObjectStore, mart: str) -> bytes | None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    # allow_abbrev=False: the homelab wrapper matches --data-lake-uri exactly, so no shorter spelling may work.
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+                                     allow_abbrev=False)
     parser.add_argument("--data-lake-uri", default=os.environ.get("SOLO_EMPIRE_DATA_LAKE_URI", ""))
     args = parser.parse_args(argv)
     if not args.data_lake_uri:

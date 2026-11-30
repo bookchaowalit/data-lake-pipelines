@@ -478,7 +478,9 @@ def _run_one(store: ObjectStore, polite: Polite, name: str, dataset: Dataset, no
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    # allow_abbrev=False: the homelab wrapper matches --data-lake-uri exactly, so no shorter spelling may work.
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+                                     allow_abbrev=False)
     parser.add_argument("--data-lake-uri", default=os.environ.get("SOLO_EMPIRE_DATA_LAKE_URI", ""))
     parser.add_argument("--force", action="store_true", help="ask now, even within a week of the last request")
     parser.add_argument("--only", action="append", choices=sorted(DATASETS), help="limit to one dataset (repeatable)")

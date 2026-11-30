@@ -18,7 +18,11 @@ with raw as (
     )
 )
 
+-- No row is dropped here: property_marts.py already removed the API's blank padding, and the quality test fails the
+-- build on a year that is not four digits or a unit that is neither '-' nor a whole number (year_raw, units_raw).
 select
+    trim(year) as year_raw,
+    trim(units) as units_raw,
     try_cast(trim(year) as integer) as year_be,
     trim(province) as province,
     case trim(dataset_type)
@@ -26,6 +30,6 @@ select
         when 'ที่อยู่อาศัยสร้างเสร็จจดทะเบียนใหม่' then 'new_registered'
     end as measure,
     trim(house_type) as house_type,
-    try_cast(replace(trim(units), ',', '') as bigint) as units
+    case when regexp_full_match(trim(units), '[0-9]{1,3}(,[0-9]{3})*|[0-9]+')
+        then cast(replace(trim(units), ',', '') as bigint) end as units
 from raw
-where try_cast(trim(year) as integer) is not null

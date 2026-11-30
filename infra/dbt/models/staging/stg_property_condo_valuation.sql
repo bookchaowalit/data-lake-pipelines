@@ -33,5 +33,5 @@ select
     contains(use_category, 'พักอาศัย') and not contains(use_category, 'พาณิชย') as is_residential,
     contains(use_category, 'ตากอากาศ') as is_resort,
     try_cast(replace(trim(price_per_sqm), ',', '') as decimal(18, 2)) as price_per_sqm
+-- No row is dropped: a row without a CONDO_ID fails the quality test, so a project never silently loses prices.
 from raw
-where nullif(trim(condo_id), '') is not null

@@ -23,5 +23,5 @@ select
     trim(province_code) as province_code,
     trim(province) as province,
     try_cast(replace(trim(price_per_sqm), ',', '') as decimal(18, 2)) as price_per_sqm
+-- No row is dropped: a row without a building type id or price fails the quality test.
 from raw
-where nullif(trim(building_type_id), '') is not null

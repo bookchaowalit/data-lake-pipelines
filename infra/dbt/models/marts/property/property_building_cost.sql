@@ -5,6 +5,5 @@ select
     province,
     building_type_id,
     building_type,
-    cast(price_per_sqm as bigint) as price_per_sqm
+    price_per_sqm
 from {{ ref('stg_property_building_valuation') }}
-where price_per_sqm is not null

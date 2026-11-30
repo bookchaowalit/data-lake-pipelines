@@ -54,6 +54,11 @@ for arg in "$@"; do
   [ "$prev" = "--data-lake-uri" ] && lake_args=(--data-lake-uri "$arg")
   prev="$arg"
 done
+# Only after a real collector run (status ok or degraded): --help or a CLI error publishes nothing.
+case "$out" in
+  *'"status": "ok"'*|*'"status": "degraded"'*) ;;
+  *) log "property-marts skipped: collector did not run"; exit "$code" ;;
+esac
 marts="$(.venv/bin/python infra/scripts/data_lake/property_marts.py "${lake_args[@]}" 2>/dev/null)"
 marts_code=$?
 log "property-marts ${marts:-none} exit $marts_code"

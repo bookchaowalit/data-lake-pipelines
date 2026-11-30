@@ -1,5 +1,6 @@
 -- One row per condo project with its Treasury appraisal (baht per sqm). Residential prices cover living units only;
--- commercial_price_median covers commercial units. Medians are rounded to whole baht.
+-- commercial_price_median covers commercial units. Min and max keep the exact decimal; medians are rounded to whole
+-- baht.
 -- Name, province and district must agree across a project's rows (the quality test fails the build otherwise), so
 -- min() never has to choose. The source sometimes gives one row another subdistrict (2026-11-30: 1 project, 1 of
 -- 18 rows), so the subdistrict is the one most rows carry, ties broken by name: the same answer on every run.
@@ -25,10 +26,10 @@ select
     count(distinct r.building) as buildings,
     count(*) filter (where r.is_residential) as residential_rows,
     bool_or(r.is_resort) as has_resort_units,
-    cast(min(r.price_per_sqm) filter (where r.is_residential) as bigint) as residential_price_min,
+    min(r.price_per_sqm) filter (where r.is_residential) as residential_price_min,
     cast(round(median(cast(r.price_per_sqm as double)) filter (where r.is_residential)) as bigint)
         as residential_price_median,
-    cast(max(r.price_per_sqm) filter (where r.is_residential) as bigint) as residential_price_max,
+    max(r.price_per_sqm) filter (where r.is_residential) as residential_price_max,
     cast(round(median(cast(r.price_per_sqm as double)) filter (where contains(r.use_category, 'พาณิชย'))) as bigint)
         as commercial_price_median
 from rows as r

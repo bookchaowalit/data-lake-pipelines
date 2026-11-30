@@ -22,7 +22,8 @@ properties only: no person, no contact.
 | `property_house_transfers` | Buddhist-era year × province × housing type | 847 |
 
 - **`property_condo_projects`**: name, province, district, subdistrict, number of buildings,
-  residential rows, `has_resort_units`, and the residential appraisal per sqm (min, median, max). It
+  residential rows, `has_resort_units`, and the residential appraisal per sqm (min, median, max). Min
+  and max keep the exact decimal, and only medians are rounded. It
   also has `commercial_price_median` for commercial units. A residential row has a use category that
   contains "พักอาศัย" and not "พาณิชย". Balcony-only rows, parking rows and commercial rows are left out
   of the residential prices. Medians are rounded to whole baht. 107 projects have no residential price,
@@ -32,8 +33,8 @@ properties only: no person, no contact.
 - **`property_condo_by_district`**: the 25th, 50th and 75th percentile and the maximum of the project
   medians in a district. Each project counts once, however many floors it has. Projects without a
   residential price are left out.
-- **`property_building_cost`**: the Treasury construction appraisal per sqm by building type and
-  province, for pricing a house or townhouse. The land is priced separately.
+- **`property_building_cost`**: the Treasury construction appraisal per sqm (exact decimal) by building
+  type and province, for pricing a house or townhouse. The land is priced separately.
 - **`property_house_transfers`**: `transfers` (ownership transfers) and `new_registered` (newly
   registered completed homes) per year (`year_be`, `year_ce`), province and housing type. A source
   value of `-` is null, not zero; a 0 (string or JSON number) stays 0.
@@ -44,7 +45,9 @@ baht/sqm (65 projects), Bang Rak at 100,550 and Ratchathewi at 100,200.
 ## Run
 
 `infra/scripts/data_lake/property_marts.py` runs right after `property_gov.py` in `property-gov-run.sh`
-(a `--data-lake-uri` given to the wrapper goes to both steps; collector flags such as `--force` do not)
+(a `--data-lake-uri` given to the wrapper goes to both steps, and neither script accepts an abbreviation of it;
+collector flags such as `--force` do not go to the marts). The marts run only after a real collector run, one
+that printed status `ok` or `degraded`: `--help` or a CLI error publishes nothing.
 (homelab, daily 05:40 Asia/Bangkok). It also runs when the capture was degraded, because the marts use
 the newest good copy of each dataset.
 
@@ -59,8 +62,10 @@ the newest good copy of each dataset.
    `tests/property_marts_quality.sql` must pass: prices are positive and ordered (commercial medians
    too), the district spread is ordered, and counts are not negative. A source change the marts cannot
    read also fails the build, so the last good pointer stays current: an unknown NHIC `dataset_type`,
-   two different figures for one NHIC key (equal repeats are fine), or a condo project whose rows
-   disagree on name, province or district.
+   two different figures for one NHIC key (equal repeats are fine), a condo project whose rows
+   disagree on name, province or district, a Treasury row without its id or price, or an NHIC year
+   that is not four digits or a unit that is neither `-` nor a whole number. Staging never drops these
+   rows silently.
 4. It exports each mart in a fixed row order to Parquet (zstd) and writes it write-once to Gold, then
    writes one Gold manifest (inputs with `key`, the field the lake audit follows, plus SHA-256 and licence, mart keys and rows, dbt statuses,
    licence attribution, `privacy_class: public`) and one publish pointer under
