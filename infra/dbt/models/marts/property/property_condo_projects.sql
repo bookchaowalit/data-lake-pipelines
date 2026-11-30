@@ -24,7 +24,8 @@ select
     min(r.province) as province,
     min(r.district) as district,
     min(s.subdistrict) as subdistrict,
-    count(distinct r.building) as buildings,
+    -- NULL, not 0, when no row names a building (the source often writes "NULL")
+    nullif(count(distinct r.building), 0) as buildings,
     count(*) filter (where r.is_residential) as residential_rows,
     bool_or(r.is_resort) as has_resort_units,
     min(r.price_per_sqm) filter (where r.is_residential) as residential_price_min,

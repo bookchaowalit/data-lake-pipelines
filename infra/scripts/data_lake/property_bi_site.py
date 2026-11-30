@@ -37,6 +37,7 @@ DEFAULT_OUT = SITE_DIR / "build"
 SITE_NAME = "ราคาประเมินอสังหาฯ"
 NAV = [("/", "คอนโดรายจังหวัด"), ("/building-cost/", "ค่าก่อสร้าง"), ("/transfers/", "การโอน")]
 SKIP_ASSETS = shutil.ignore_patterns("filter.js")
+MARKER = ".property-bi-site"  # marks a build folder this script may replace
 ATTRIBUTION = (
     "ที่มา: กรมธนารักษ์ (ราคาประเมินห้องชุดและสิ่งปลูกสร้าง) และศูนย์ข้อมูลที่อยู่อาศัยแห่งชาติ "
     "(การโอนกรรมสิทธิ์) ผ่าน data.go.th สัญญาอนุญาต Open Data Common"
@@ -57,14 +58,13 @@ def slug(name: str) -> str:
     return hashlib.sha256(name.encode("utf-8")).hexdigest()[:10]
 
 
-def _read(store: ObjectStore, mart: str, workdir: Path) -> list[dict[str, Any]]:
+def _read(store: ObjectStore, parts: dict[str, str], mart: str, workdir: Path) -> list[dict[str, Any]]:
     import duckdb  # type: ignore
 
-    data = property_marts.read_gold(store, mart)
-    if data is None:
-        raise RuntimeError(f"no Gold for {mart}")
+    if mart not in parts:
+        raise RuntimeError(f"no Gold part for {mart}")
     path = workdir / f"{mart}.parquet"
-    path.write_bytes(data)
+    path.write_bytes(store.get_bytes(parts[mart]))
     con = duckdb.connect()
     try:
         cursor = con.execute(f"select * from read_parquet('{path}')")
@@ -78,15 +78,21 @@ def load_snapshot(store: ObjectStore) -> Snapshot:
     pointers = store.list_keys(property_marts.GOLD_POINTER_PREFIX)
     if not pointers:
         raise RuntimeError("no property Gold published yet")
-    gold_run_id = json.loads(store.get_bytes(max(pointers)))["gold_run_id"]
+    # One pointer, one manifest: all four marts come from the same Gold run even if a new one lands meanwhile.
+    pointer = json.loads(store.get_bytes(max(pointers)))
+    manifest = json.loads(store.get_bytes(pointer["manifest_key"]))
+    if manifest.get("gold_run_id") != pointer["gold_run_id"]:
+        raise RuntimeError("pointer and manifest disagree")
+    parts = {entry["dataset"]: entry["key"] for entry in manifest["marts"]}
     with tempfile.TemporaryDirectory(prefix="property-bi-") as temp_dir:
         workdir = Path(temp_dir)
         return Snapshot(
-            gold_run_id=gold_run_id,
-            projects=_clean(_read(store, "property_condo_projects", workdir), "condo_name", "province", "district"),
-            districts=_clean(_read(store, "property_condo_by_district", workdir), "province", "district"),
-            building=_clean(_read(store, "property_building_cost", workdir), "province", "building_type"),
-            transfers=_clean(_read(store, "property_house_transfers", workdir), "province", "house_type"),
+            gold_run_id=pointer["gold_run_id"],
+            projects=_clean(_read(store, parts, "property_condo_projects", workdir), "condo_name", "province",
+                            "district"),
+            districts=_clean(_read(store, parts, "property_condo_by_district", workdir), "province", "district"),
+            building=_clean(_read(store, parts, "property_building_cost", workdir), "province", "building_type"),
+            transfers=_clean(_read(store, parts, "property_house_transfers", workdir), "province", "house_type"),
         )
 
 
@@ -172,7 +178,7 @@ def render_overview(snapshot: Snapshot) -> str:
         f'<div class="kpi"><dt>โครงการคอนโด</dt><dd>{len(snapshot.projects):,}</dd></div>'
         f'<div class="kpi"><dt>มีราคาห้องพักอาศัย</dt><dd>{priced:,}</dd></div>'
         f'<div class="kpi"><dt>จังหวัด</dt><dd>{len(provinces):,}</dd></div>'
-        f'<div class="kpi"><dt>เขต/อำเภอ</dt><dd>{len(snapshot.districts):,}</dd></div>'
+        f'<div class="kpi"><dt>เขต/อำเภอ</dt><dd>{sum(r["districts"] for r in provinces):,}</dd></div>'
         "</dl>"
     )
     rows = [
@@ -273,12 +279,15 @@ def render_building_province(snapshot: Snapshot, code: str) -> str:
             for r in rows_data]
     table = _table("building", f"ค่าก่อสร้างตามประเภทอาคาร บาทต่อตารางเมตร · {name}",
                    [("ประเภทอาคาร", False), ("บาท/ตร.ม.", True)], rows, "ตารางค่าก่อสร้าง", tall=True)
-    return _page(name, f"/building-cost/{code}/", f"<h1>ค่าก่อสร้าง {escape(name)}</h1>\n{table}", snapshot,
+    note = ('<p class="note">ราคาประเมินค่าก่อสร้างของกรมธนารักษ์ ใช้คำนวณค่าธรรมเนียมและภาษี '
+            "ไม่ใช่ราคาก่อสร้างหรือราคาตลาดจริง</p>")
+    return _page(name, f"/building-cost/{code}/", f"<h1>ค่าก่อสร้าง {escape(name)}</h1>\n{table}\n{note}", snapshot,
                  [("/building-cost/", "ค่าก่อสร้าง")])
 
 
 def render_transfers(snapshot: Snapshot) -> str:
-    years = sorted({r["year_be"] for r in snapshot.transfers})
+    # The newest year that has a transfer figure (0 counts): new registrations can arrive for a year first.
+    years = sorted({r["year_be"] for r in snapshot.transfers if r["transfers"] is not None})
     if not years:
         return _page("การโอน", "/transfers/", "<h1>การโอนกรรมสิทธิ์</h1>\n<p>ยังไม่มีข้อมูล</p>", snapshot)
     latest = years[-1]
@@ -324,7 +333,12 @@ def build_site(snapshot: Snapshot, out_dir: Path) -> dict[str, Any]:
         if not code.isdigit():  # the code is a path segment: digits only
             raise RuntimeError("unexpected province code")
         pages[f"building-cost/{code}/index.html"] = render_building_province(snapshot, code)
+    # Only a folder this builder made (it holds the marker) or an empty one is replaced: --out . must never
+    # delete a checkout.
+    marker = out_dir / MARKER
     if out_dir.exists():
+        if not out_dir.is_dir() or (any(out_dir.iterdir()) and not marker.is_file()):
+            raise RuntimeError("out dir is not an earlier property site build")
         shutil.rmtree(out_dir)
     for relative, html in pages.items():
         target = out_dir / relative
@@ -333,6 +347,7 @@ def build_site(snapshot: Snapshot, out_dir: Path) -> dict[str, Any]:
     shutil.copytree(JOBS_ASSETS, out_dir / "assets", ignore=SKIP_ASSETS)
     shutil.copy(SITE_DIR / "assets" / "property.css", out_dir / "assets" / "property.css")
     (out_dir / "_headers").write_text(HEADERS.replace("script-src 'self'", "script-src 'none'"), encoding="utf-8")
+    marker.write_text("built by property_bi_site.py\n", encoding="utf-8")
     return {"gold_run_id": snapshot.gold_run_id, "pages": len(pages), "out_dir": str(out_dir)}
 
 

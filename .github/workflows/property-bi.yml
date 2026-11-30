@@ -58,6 +58,14 @@ jobs:
           case "$gold" in gold-[0-9a-f]*) ;; *) echo "unexpected gold run id"; exit 1 ;; esac
           echo "mark=$gold@$GITHUB_SHA" >> "$GITHUB_OUTPUT"
 
+      - name: Only the head of main may reach production
+        run: |
+          # A run from another branch, or a rerun of an older commit, must never replace the live site;
+          # force does not skip this.
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then echo "not main: $GITHUB_REF"; exit 1; fi
+          head=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" refs/heads/main | cut -f1)
+          if [ "$head" != "$GITHUB_SHA" ]; then echo "commit $GITHUB_SHA is not the head of main ($head)"; exit 1; fi
+
       - name: Is this Gold run and commit already live?
         id: live
         env:

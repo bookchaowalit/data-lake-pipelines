@@ -180,6 +180,38 @@ class PropertySiteTests(unittest.TestCase):
                     path.name,
                 )
 
+    def test_out_dir_must_be_an_earlier_build_or_empty(self) -> None:
+        checkout = Path(self.tmp.name) / "checkout"
+        checkout.mkdir()
+        (checkout / "keep.py").write_text("x", encoding="utf-8")
+        with self.assertRaises(RuntimeError):
+            site.build_site(snapshot(), checkout)
+        self.assertTrue((checkout / "keep.py").exists())
+        site.build_site(snapshot(), self.out)  # an earlier build is replaced
+        empty = Path(self.tmp.name) / "empty"
+        empty.mkdir()
+        site.build_site(snapshot(), empty)
+
+    def test_district_kpi_counts_every_district(self) -> None:
+        self.assertIn("<dt>เขต/อำเภอ</dt><dd>3</dd>", self.page("index.html"))
+
+    def test_transfers_use_the_newest_year_with_transfer_figures(self) -> None:
+        snap = snapshot()
+        newer = {"year_be": 2568, "year_ce": 2025, "province": BKK, "house_type": "อาคารชุด", "transfers": None,
+                 "new_registered": 100}
+        snap = site.Snapshot(snap.gold_run_id, snap.projects, snap.districts, snap.building, [*snap.transfers, newer])
+        self.assertIn("ปี 2567", site.render_transfers(snap))
+
+    def test_building_page_says_appraisal_not_market(self) -> None:
+        self.assertIn("ไม่ใช่ราคาก่อสร้างหรือราคาตลาดจริง", self.page("building-cost/10/index.html"))
+
+    def test_unknown_building_count_reads_dash(self) -> None:
+        snap = snapshot()
+        projects = [{**p, "buildings": None} if p["condo_id"] == "1" else p for p in snap.projects]
+        page = site.render_district(site.Snapshot(snap.gold_run_id, projects, snap.districts, snap.building,
+                                                  snap.transfers), BKK, "ปทุมวัน")
+        self.assertIn('<td>เดอะ &lt;วัน&gt;</td><td>ลุมพินี</td><td class="num">–</td>', page)
+
     def test_slug_is_stable_ascii(self) -> None:
         self.assertEqual(site.slug(BKK), site.slug(BKK))
         self.assertRegex(site.slug(BKK), r"^[0-9a-f]{10}$")

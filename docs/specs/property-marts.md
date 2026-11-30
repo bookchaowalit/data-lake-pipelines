@@ -21,7 +21,8 @@ properties only: no person, no contact.
 | `property_building_cost` | province × building type | 5,313 |
 | `property_house_transfers` | Buddhist-era year × province × housing type | 847 |
 
-- **`property_condo_projects`**: name, province, district, subdistrict, number of buildings,
+- **`property_condo_projects`**: name, province, district, subdistrict, number of buildings (NULL
+  when no row names one),
   residential rows, `has_resort_units`, and the residential appraisal per sqm (min, median, max). Min
   and max keep the exact decimal, and only medians are rounded. It
   also has `commercial_price_median` for commercial units. A residential row has a use category that
