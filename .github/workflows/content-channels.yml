@@ -1,0 +1,92 @@
+# Our own content-channel stats (YouTube) and LINE OA insights → Bronze on the R2 lake
+# (spec: docs/specs/content-channels-line-oa.md). Account-level and own-post counts only.
+# Every run is idempotent: an unchanged snapshot writes nothing. Repository variable CONTENT_CHANNELS
+# lists the channels whose secrets are set (e.g. "youtube,line_oa"); empty means the run does nothing.
+#
+# Public repository: GitHub-hosted runner, and the log is public, so only counts and object keys
+# are printed. Failures and missed runs reach Telegram through the uptime Worker heartbeat
+# `content-channels`.
+name: Content channels (Bronze)
+
+on:
+  # To be scheduled by the jobs queue (platform-jobs-worker job `content-channels`, cron "20 23 * * *" UTC
+  # = 06:20 Bangkok), ADR-0008.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: content-channels
+  cancel-in-progress: false
+
+jobs:
+  capture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      exit_code: ${{ steps.capture.outputs.exit_code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+
+      - name: Install runtime from uv.lock
+        run: |
+          python -m pip install --disable-pip-version-check uv==0.13.1
+          uv sync --frozen --no-dev
+
+      - name: Capture into Bronze
+        id: capture
+        env:
+          CONTENT_CHANNELS: ${{ vars.CONTENT_CHANNELS }}
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+          LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
+          # Own private bucket and token (not the job-data / portfolio lake): account stats are internal.
+          AWS_ACCESS_KEY_ID: ${{ secrets.CONTENT_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CONTENT_R2_SECRET_ACCESS_KEY }}
+          DATA_LAKE_S3_ENDPOINT: ${{ secrets.CONTENT_S3_ENDPOINT }}
+          AWS_ENDPOINT_URL: ${{ secrets.CONTENT_S3_ENDPOINT }}
+          AWS_DEFAULT_REGION: auto
+          DATA_LAKE_CLOUD_WRITE_ENABLED: "true"
+          SOLO_EMPIRE_DATA_LAKE_URI: ${{ secrets.CONTENT_LAKE_URI }}
+        run: |
+          if [ -z "$CONTENT_CHANNELS" ]; then
+            echo "CONTENT_CHANNELS is empty: no channel enabled yet" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "exit_code=0" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          set +e
+          .venv/bin/python infra/scripts/data_lake/content_channels.py --require-cloud > "$RUNNER_TEMP/result.json" 2> "$RUNNER_TEMP/stderr.log"
+          code=$?
+          set -e
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          # Status, counts and manifest keys only (public log).
+          jq '{status, error, channels}' "$RUNNER_TEMP/result.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          exit $code
+
+  heartbeat:
+    needs: capture
+    if: ${{ always() && vars.CONTENT_CHANNELS != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Heartbeat
+        env:
+          HEARTBEAT_TOKEN: ${{ secrets.HEARTBEAT_TOKEN }}
+          CODE: ${{ needs.capture.outputs.exit_code }}
+        run: |
+          if [ "$CODE" = "0" ]; then
+            body='{"ok":true,"failed":[]}'
+          else
+            body='{"ok":false,"failed":["content-channels"]}'
+          fi
+          curl -fsS -X POST https://monitor.bookchaowalit.com/heartbeat/content-channels \
+            -H "Authorization: Bearer $HEARTBEAT_TOKEN" -H "Content-Type: application/json" -d "$body"
