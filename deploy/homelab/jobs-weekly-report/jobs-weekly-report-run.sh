@@ -13,9 +13,10 @@ log() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
 
 heartbeat() {
   if [ -z "${HEARTBEAT_TOKEN:-}" ]; then log "heartbeat skipped: no token"; return 1; fi
-  curl -fsS -m 30 -X POST "$HEARTBEAT_URL" \
-    -H "Authorization: Bearer $HEARTBEAT_TOKEN" -H "Content-Type: application/json" \
-    -d "$1" >/dev/null || { log "heartbeat post failed"; return 1; }
+  # The token goes to curl on stdin (printf is a builtin), never in argv where `ps` would show it.
+  printf 'header = "Authorization: Bearer %s"\n' "$HEARTBEAT_TOKEN" \
+    | curl -fsS -m 30 -X POST "$HEARTBEAT_URL" --config - \
+      -H "Content-Type: application/json" -d "$1" >/dev/null || { log "heartbeat post failed"; return 1; }
 }
 
 [ -f "$ENV_FILE" ] || { log "failed: env file missing"; exit 1; }
