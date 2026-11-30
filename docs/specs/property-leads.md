@@ -73,8 +73,11 @@ the lead.
    - The cron gets a delete request only for copies the same chat captured, written before that copy's index
      entry is removed, so a retry still finds it. Copies in other team chats lose their lead only: raw data in
      another chat is never deleted on a key match.
-   - A new share of an opted-out post is stored by the landing step as always. The Worker then sends the cron a
-     delete request for it and replies "ไม่เก็บ: เจ้าของโพสต์นี้ขอให้ลบแล้ว".
+   - A text match alone is weak. The copy's lead goes, but its raw data, its post key and its other shares are
+     touched only when the same poster's profile is known on both sides.
+   - A new share of an opted-out post is stored by the landing step as always. When it matches by post link or
+     profile, the Worker sends the cron a delete request and replies "ไม่เก็บ: เจ้าของโพสต์นี้ขอให้ลบแล้ว". When
+     only the text matches, no lead is made and the raw capture stays.
 6. **Post key**: the post link in canonical form (`postKey`, the same rules as meta.py `normalize_url`:
    Meta hosts folded, `l.facebook.com` unwrapped, only post-identifying params kept, trailing slash
    dropped). Its sha256 is `post_hash` in the lead. Before the lead is written, an index entry

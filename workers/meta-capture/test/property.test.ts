@@ -317,26 +317,35 @@ describe('bot', () => {
     expect(leads()).toHaveLength(2); // the other poster is not blocked
   });
 
-  it('a share link found by text stays blocked and the cron is asked to delete it', async () => {
+  it('a copy found by text alone loses its lead only; with the same poster it is fully deleted', async () => {
     const long = 'หาคอนโดเช่า ห้วยขวาง งบ 15,000 บาท ใกล้รถไฟฟ้า ย้ายเข้าได้ต้นเดือนหน้า ติดต่อในโพสต์';
     const share = 'https://www.facebook.com/share/p/AbCdEf/';
     await post(long, [GROUP_POST]);
     await post(long, [share], 12, 3);
     await post('#del', [], 11, 2, { message_id: 999, from: { id: 1, is_bot: true }, text: replies()[0] });
-    const dels = [...bucket.objects.keys()].filter((k) => k.includes('meta_capture_del/'));
-    expect(dels.some((k) => k.includes('-12/'))).toBe(true);
-    await post('หาคอนโดเช่า ห้วยขวาง', [share], 14, 5); // the share link again, short caption
     expect(leads()).toHaveLength(0);
+    const dels = () => [...bucket.objects.keys()].filter((k) => k.includes('meta_capture_del/'));
+    expect(dels().some((k) => k.includes('-12/'))).toBe(false); // weak match: raw data stays
+    const profile = 'https://www.facebook.com/profile.php?id=100099';
+    const other = 'ขายคอนโด บางนา ราคา 2.5 ล้าน ใกล้รถไฟฟ้า พร้อมเฟอร์นิเจอร์ครบ ติดต่อในโพสต์';
+    await post(other, ['https://www.facebook.com/groups/5/posts/6/', profile], 16, 7);
+    await post(other, ['https://www.facebook.com/share/p/Zz/', profile], 17, 8);
+    const firstReply = replies().find((r) => r.includes('-16'))!;
+    await post('#del', [], 18, 9, { message_id: 998, from: { id: 1, is_bot: true }, text: firstReply });
+    expect(dels().some((k) => k.includes('-17/'))).toBe(true); // same poster: strong
   });
 
-  it('a new share of an opted-out post is not kept: the cron is asked to delete it', async () => {
+  it('a new share matching an opted-out post: by link it is deleted, by text alone it only gets no lead', async () => {
     const long = 'หาคอนโดเช่า ห้วยขวาง งบ 15,000 บาท ใกล้รถไฟฟ้า ย้ายเข้าได้ต้นเดือนหน้า ติดต่อในโพสต์';
     await post(long, [GROUP_POST]);
     await post('#del', [], 11, 2, { message_id: 999, from: { id: 1, is_bot: true }, text: replies()[0] });
-    await post(long, ['https://www.facebook.com/share/p/New1/'], 15, 6);
-    expect(leads()).toHaveLength(0);
+    await post('หาคอนโดเช่า', [GROUP_POST], 15, 6); // the same post link again
     expect([...bucket.objects.keys()].some((k) => k.includes('meta_capture_del/') && k.includes('-15/'))).toBe(true);
     expect(replies().at(-1)).toMatch(/^ไม่เก็บ: เจ้าของโพสต์นี้ขอให้ลบแล้ว/);
+    await post(long, ['https://www.facebook.com/share/p/New1/'], 19, 10); // the same text, another link
+    expect(leads()).toHaveLength(0);
+    expect([...bucket.objects.keys()].some((k) => k.includes('meta_capture_del/') && k.includes('-19/'))).toBe(false);
+    expect(replies().at(-1)).toMatch(/ไม่ทำลีด: ข้อความตรงกับโพสต์ที่ขอให้ลบ/);
   });
 
   it('a #del never asks the cron to delete another chat\'s capture', async () => {

@@ -240,19 +240,24 @@ const conflictingPoster = (a: Keys, b: Keys) => Boolean(a.profile && b.profile &
 /** True when this capture, or any of its keys, was deleted with #del. A text tombstone does not block a lead from
  *  a different known poster. */
 async function deleted(env: Env, captureId: string, keys: Keys): Promise<boolean> {
-  if (await env.LAKE.head(tombstoneKey(env, captureId))) return true;
+  return (await deletedBy(env, captureId, keys)) !== null;
+}
+
+/** How this capture is deleted: 'capture' or 'post'/'profile' (strong), 'content' (text only), or null. */
+async function deletedBy(env: Env, captureId: string, keys: Keys): Promise<'capture' | KeyKind | null> {
+  if (await env.LAKE.head(tombstoneKey(env, captureId))) return 'capture';
   for (const kind of KINDS) {
     const h = keys[kind];
     if (!h) continue;
     if (kind === 'content') {
       const stone = await readJson<{ profile?: string | null }>(env, keyTombstone(env, kind, h));
-      if (stone && !conflictingPoster(keys, { profile: stone.profile ?? undefined })) return true;
-      if (!stone && (await env.LAKE.head(keyTombstone(env, kind, h)))) return true;
+      if (stone && !conflictingPoster(keys, { profile: stone.profile ?? undefined })) return kind;
+      if (!stone && (await env.LAKE.head(keyTombstone(env, kind, h)))) return kind;
     } else if (await env.LAKE.head(keyTombstone(env, kind, h))) {
-      return true;
+      return kind;
     }
   }
-  return false;
+  return null;
 }
 
 async function tombstone(env: Env, keys: Keys): Promise<void> {
@@ -295,11 +300,13 @@ async function deleteLeads(env: Env, captureId: string, onCopy: (other: string) 
         const otherKeys = keysFrom(await readJson(env, leadKey(env, other)));
         const otherProfile = otherKeys.profile ?? entry?.profile ?? undefined;
         if (kind === 'content' && conflictingPoster(keys, { profile: otherProfile })) continue; // another poster
-        await onCopy(other); // the cron request first, while the index still finds this copy on a retry
+        // A copy found by its text alone is a weak match: its lead goes, but its raw data, its post key and any
+        // further shares are touched only when the same poster is known on both sides.
+        const strong = kind !== 'content' || Boolean(keys.profile && otherProfile === keys.profile);
+        if (strong) await onCopy(other); // the cron request first, while the index still finds this copy on a retry
         await env.LAKE.put(tombstoneKey(env, other), JSON.stringify({ keys: otherKeys }), { httpMetadata: { contentType: 'application/json' } });
-        // Only the copy's post: its poster's profile is not blocked on a text match alone.
-        await tombstone(env, { post: otherKeys.post });
-        if (otherKeys.post && !seen.has(`post:${otherKeys.post}`)) {
+        if (strong) await tombstone(env, { post: otherKeys.post });
+        if (strong && otherKeys.post && !seen.has(`post:${otherKeys.post}`)) {
           seen.add(`post:${otherKeys.post}`);
           work.push(['post', otherKeys.post]);
         }
@@ -402,7 +409,14 @@ async function handleCapture(env: Env, msg: TelegramMessage, hash: string): Prom
   // A share of a post whose owner opted out: the landing copy was written above, so the cron is asked to delete
   // it at once and no lead is made (meta.py only knows the ids it deleted before).
   const split = linksSplit(links);
-  if (await deleted(env, id, await keysOf(text, split.post_url, split.profile_url))) {
+  const optedOut = await deletedBy(env, id, await keysOf(text, split.post_url, split.profile_url));
+  if (optedOut === 'content') {
+    // Text alone matches an opted-out post: no lead, but the raw capture stays (the cron keeps its own rules).
+    const optAck = landingKey(env, `landing/meta_capture/date=${day}/${id}/ack`);
+    if (await putNew(env, optAck, '', 'text/plain')) await reply(env, msg, `เก็บแล้ว · ไม่ทำลีด: ข้อความตรงกับโพสต์ที่ขอให้ลบ · ${id}`);
+    return { status: 'opted_out_text', images: imageKeys.length };
+  }
+  if (optedOut) {
     const rec = { v: 1, kind: 'delete', capture_id: id, message_id: msg.message_id, chat_hash: hash, date: msg.date, via: 'opt-out' };
     await env.LAKE.put(landingKey(env, `landing/meta_capture_del/date=${day}/${id}/${msg.message_id}.json`),
       JSON.stringify(rec), { httpMetadata: { contentType: 'application/json' } });
