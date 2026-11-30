@@ -119,7 +119,7 @@ describe('webhook', () => {
     await post(msg({ message_id: 50, media_group_id: '99', photo: [{ file_id: 'a' }] }));
     await post(msg({ message_id: 51, media_group_id: '99', photo: [{ file_id: 'b' }] }), SECRET, 2);
     await post(msg({ message_id: 51, media_group_id: '99', photo: [{ file_id: 'b' }] }), SECRET, 2); // resent
-    expect(replies()).toEqual([expect.stringMatching(/^เก็บแล้ว · unknown\/unknown · tg-[0-9a-f]{8}-g99$/)]);
+    expect(replies()).toEqual([expect.stringMatching(/^เก็บแล้ว · unknown\/unknown · tg-[0-9a-f]{8}-g99\n\(ถ้าเป็นโพสต์อสังหาฯ/)]);
   });
 
   it('an unset or short secret refuses everything, even a request without the header', async () => {

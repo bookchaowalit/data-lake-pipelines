@@ -231,6 +231,38 @@ describe('bot', () => {
     expect(replies().length).toBe(before);
   });
 
+  it('#del reaches a share link through the profile or the post text', async () => {
+    const profile = 'https://www.facebook.com/profile.php?id=100012345';
+    const long = 'หาคอนโดเช่า ห้วยขวาง งบ 15,000 บาท ใกล้รถไฟฟ้า ย้ายเข้าได้ต้นเดือนหน้า ติดต่อในโพสต์';
+    await post(long, [GROUP_POST, profile]);
+    await post(long, ['https://www.facebook.com/share/p/AbCdEf/'], 12, 3); // same text, a share link
+    await post('หาบ้านเช่า บางนา งบ 20,000 บาท', ['https://www.facebook.com/share/p/XyZ/', profile], 13, 4); // same poster
+    expect(leads()).toHaveLength(3);
+    await post('#del', [], 11, 2, { message_id: 999, from: { id: 1, is_bot: true }, text: replies()[0] });
+    expect(leads()).toHaveLength(0);
+  });
+
+  it('a short template from someone else is not caught by another opt-out', async () => {
+    await post('หาคอนโดเช่า ห้วยขวาง', [GROUP_POST]);
+    await post('#del', [], 11, 2, { message_id: 999, from: { id: 1, is_bot: true }, text: replies()[0] });
+    await post('หาคอนโดเช่า ห้วยขวาง', ['https://www.facebook.com/groups/9/posts/8/'], 14, 5);
+    expect(leads()).toHaveLength(1);
+  });
+
+  it('a BTS/MRT station gives its district only after a transit word', async () => {
+    const st = (await import('../src/property-stations.json')).default.stations[0];
+    const viaStation = areasOf(`หาคอนโดเช่า ใกล้ BTS ${st.station}`);
+    expect(viaStation.some((a) => a.station === st.station && a.district === st.district)).toBe(true);
+    expect(areasOf(`ร้าน${st.station}อร่อย`).some((a) => a.station)).toBe(false);
+  });
+
+  it('a screenshot with no text gets a hint for an instant lead', async () => {
+    await worker.fetch(new Request('https://w.test/telegram', { method: 'POST', headers: { 'x-telegram-bot-api-secret-token': SECRET },
+      body: JSON.stringify({ update_id: 70, message: { message_id: 70, date: DATE, chat: { id: CHAT }, from: { id: CHAT },
+        photo: [{ file_id: 'x' }] } }) }), env);
+    expect(replies()[0]).toContain('วางข้อความโพสต์มาด้วย จะได้ลีดทันที');
+  });
+
   it('a house lead shows no condo median', async () => {
     await post('ขายบ้านเดี่ยว ห้วยขวาง 5 ล้าน');
     expect(replies()[0]).not.toContain('ราคาประเมินห้องชุด');

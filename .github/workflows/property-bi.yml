@@ -109,3 +109,20 @@ jobs:
             --commit-message "$DEPLOY_MARK" --commit-dirty=true > "$RUNNER_TEMP/deploy.log" 2>&1 \
             || { echo "wrangler deploy failed"; exit 1; }
           echo "deployed $DEPLOY_MARK to $PAGES_PROJECT" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  heartbeat:
+    # Uptime Worker target property-bi (26 h): ok when the site built and, when needed, deployed.
+    needs: site
+    if: ${{ always() && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Heartbeat
+        env:
+          HEARTBEAT_TOKEN: ${{ secrets.HEARTBEAT_TOKEN }}
+          RESULT: ${{ needs.site.result }}
+        run: |
+          if [ "$RESULT" = "success" ]; then body='{"ok":true,"failed":[]}'; else body='{"ok":false,"failed":["property-bi"]}'; fi
+          printf 'header = "Authorization: Bearer %s"\n' "$HEARTBEAT_TOKEN" \
+            | curl -fsS -m 30 -X POST https://monitor.bookchaowalit.com/heartbeat/property-bi --config - \
+              -H "Content-Type: application/json" -d "$body"

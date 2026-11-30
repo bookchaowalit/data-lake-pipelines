@@ -1,11 +1,15 @@
 // Property leads from shared posts (spec docs/specs/property-leads.md): deterministic Thai rules, no AI call,
 // so a post's text never leaves the Worker. Tested in test/property.test.ts.
 import AREAS from './property-areas.json';
+import STATIONS from './property-stations.json';
 
 export type Intent = 'want_rent' | 'want_buy' | 'offer_rent' | 'offer_sale' | 'coagent';
 export type PropertyType = 'condo' | 'house' | 'townhouse' | 'land' | 'apartment' | 'unknown';
 
-export interface Area { district: string; province: string; slug: string; province_slug: string; median: number | null }
+export interface Area {
+  district: string; province: string; slug: string; province_slug: string; median: number | null;
+  station?: string; // set when the district came from a BTS/MRT station name (Wikidata, approximate)
+}
 
 export interface Lead {
   intent: Intent | null;
@@ -86,7 +90,27 @@ export function bedroomsOf(text: string): number | null {
   return /สตูดิโอ|studio/i.test(text) ? 0 : null;
 }
 
+// Station → district from Wikidata (src/property-stations.json): only stations whose district Wikidata names
+// directly, longest name first. A station counts only after a transit word, since many share a district's name.
+const STATION_LIST = [...(STATIONS as { stations: { station: string; province: string; district: string }[] }).stations]
+  .sort((a, b) => b.station.length - a.station.length);
+const TRANSIT = '(?:BTS|MRT|ARL|SRT|บีทีเอส|เอ็มอาร์ที|รถไฟฟ้า(?:สาย\\S+)?|สถานี)\\s*';
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 export function areasOf(text: string): Area[] {
+  const found = districtsOf(text);
+  for (const s of STATION_LIST) {
+    if (found.length >= 3) break;
+    if (!new RegExp(`${TRANSIT}${escapeRe(s.station)}`, 'i').test(text)) continue;
+    const area = AREA_LIST.find((a) => a.district === s.district && a.province === s.province);
+    if (area && !found.some((f) => f.district === area.district && f.province === area.province)) {
+      found.push({ ...area, station: s.station });
+    }
+  }
+  return found;
+}
+
+function districtsOf(text: string): Area[] {
   const found: Area[] = [];
   let rest = text;
   for (const a of AREA_LIST) {
@@ -197,7 +221,8 @@ export function leadReply(lead: Lead, links: { post_url: string | null; profile_
   if (lead.areas.length) {
     for (const a of lead.areas) {
       const price = condoLike && a.median ? ` · ราคาประเมินห้องชุดกลางของเขต ${baht(a.median)} บ./ตร.ม.` : '';
-      lines.push(`ทำเล: ${a.district} (${a.province})${price}`);
+      const near = a.station ? ` · จากสถานี${a.station} (เขตตาม Wikidata โดยประมาณ)` : '';
+      lines.push(`ทำเล: ${a.district} (${a.province})${near}${price}`);
       lines.push(`${SITE}/p/${a.province_slug}/d/${a.slug}/`);
     }
   } else {

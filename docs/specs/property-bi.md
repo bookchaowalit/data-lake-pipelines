@@ -66,8 +66,12 @@ before the first deploy.
 
 ## Not done
 
-- A heartbeat: the uptime Worker has no `property-bi` entry yet.
 - Price per listing (appraisal × size), and a search box, which would need JavaScript and a CSP change.
+
+## Monitoring
+
+- Heartbeat `property-bi` in the uptime Worker (26 h), from the workflow's `heartbeat` job on main: ok when the
+  site job succeeded.
 
 ## Tests
 

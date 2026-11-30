@@ -33,6 +33,10 @@ the lead.
      number needs a money word close to it and at least 4 digits, and it is skipped after a room, floor or
      street label.
    - `bedrooms`: "2 ห้องนอน", "10 ห้องนอน", "2 นอน", "2 bed", or studio (0) when no count is given.
+   - Stations: when fewer than 3 districts are named, a BTS, MRT, ARL or SRT station named right after a
+     transit word (BTS, MRT, รถไฟฟ้า, สถานี) adds its district. The list is `src/property-stations.json`: 56
+     stations whose district Wikidata (CC0) names directly, fetched 2026-11-30. Stations that Wikidata places
+     only in a แขวง were left out. The reply marks these areas "เขตตาม Wikidata โดยประมาณ".
    - `areas`: the district names the property marts know (`src/property-areas.json`, generated from Gold by
      `infra/scripts/data_lake/property_areas_export.py`), longest name first, at most 3. A name of
      up to 4 letters must stand alone, after a space, `เขต` or `อ.`, so that "เสนา" is not read inside
@@ -46,19 +50,24 @@ the lead.
    has already gone out, so the lead gets its own reply, once (marker `lead_ack`).
 4. **Lead record**: R2 `meta/leads/property/<capture_id>.json` in `x-intel-lake`, written once. Area entries
    keep the median that was shown.
-5. **Post key**: the post link in canonical form (`postKey`, the same rules as meta.py `normalize_url`:
+5. **Opt-out keys**: the post (`post`), the poster's profile (`profile`, the same canonical form) and the
+   post's text (`content`: links, #tags, punctuation and spaces removed, kept only from 40 letters up, so two
+   people's short template posts never share a key). The lead stores them as `keys`, each with an index
+   `by-<kind>/<sha256>/<capture_id>` and, after an opt-out, a tombstone `deleted-<kind>/<sha256>`. A share link
+   (`facebook.com/share/…`) that hashes differently from the post is still caught through the profile or the
+   text.
+6. **Post key**: the post link in canonical form (`postKey`, the same rules as meta.py `normalize_url`:
    Meta hosts folded, `l.facebook.com` unwrapped, only post-identifying params kept, trailing slash
    dropped). Its sha256 is `post_hash` in the lead. Before the lead is written, an index entry
    `meta/leads/property/by-post/<post_hash>/<capture_id>` is written.
-6. **Delete**: `#del` as a reply first writes the capture tombstone
+7. **Delete**: `#del` as a reply first writes the capture tombstone
    `meta/leads/property/deleted/<capture_id>` holding the `post_hash`, so a retry after a failure part-way
-   still knows the post. It then deletes the lead, writes the post tombstone
-   `meta/leads/property/deleted-post/<post_hash>`, and deletes every lead in that post's index, so shares
-   with other tracking params or host spellings go too. A resent update, a write still in flight, or a later
+   still knows the keys. It then deletes the lead, writes a tombstone for each key, and deletes every lead in
+   each key's index, so shares with other tracking params, host spellings or share links go too. A resent update, a write still in flight, or a later
    share of the same post never brings a lead back: the Worker checks both tombstones before writing and
    again after. A `#del` from any allowed chat covers the copies other team chats kept, because an opt-out
    must reach every copy. Only chats in `META_CAPTURE_CHAT_IDS` can send one.
-7. **One lead reply**: whichever update claims `lead_ack` sends the lead reply. A transient Telegram refusal
+8. **One lead reply**: whichever update claims `lead_ack` sends the lead reply. A transient Telegram refusal
    releases the claim, so the resend tries again. Two updates racing never both send.
 
 ## The poster: three tiers (owner, 2026-11-30, "1 2 3")
@@ -88,7 +97,8 @@ the lead.
 - Automatic collection from Facebook groups, Marketplace, Instagram or TikTok.
 - Threads keyword search API: automatic and lawful, but it needs the owner's Meta app (O-3). It gets its own
   spec once the app exists.
-- Reading screenshots at once. The cron still OCRs them later. For an instant lead, paste the text.
+- Reading screenshots at once. The cron still OCRs them later. A screenshot sent without text gets a reply
+  that says to paste the post's text for an instant lead.
 
 ## Acceptance
 

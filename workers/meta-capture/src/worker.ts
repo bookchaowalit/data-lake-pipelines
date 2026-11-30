@@ -184,44 +184,72 @@ async function sha(text: string): Promise<string> {
   return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-// One folder per post (sha256 of the canonical post link): an index of the leads of that post, and the
-// post's tombstone after an opt-out, so every share of it is found without a scan and none comes back.
-const postIndex = (env: Env, h: string) => landingKey(env, `leads/property/by-post/${h}/`);
-const postTombstone = (env: Env, h: string) => landingKey(env, `leads/property/deleted-post/${h}`);
+// Opt-out keys: the post (canonical link), the poster's profile (canonical link) and the post's text (normalised).
+// Each key has an index of its leads and, after an opt-out, a tombstone, so every copy is found without a scan
+// and none comes back: a share link that hashes differently from the post still shares the text or profile.
+type KeyKind = 'post' | 'profile' | 'content';
+type Keys = Partial<Record<KeyKind, string>>;
+const KINDS: KeyKind[] = ['post', 'profile', 'content'];
+const keyIndex = (env: Env, kind: KeyKind, h: string) => landingKey(env, `leads/property/by-${kind}/${h}/`);
+const keyTombstone = (env: Env, kind: KeyKind, h: string) => landingKey(env, `leads/property/deleted-${kind}/${h}`);
 
-/** True when this capture or its post was deleted with #del. */
-async function deleted(env: Env, captureId: string, postHash: string | null): Promise<boolean> {
-  if (await env.LAKE.head(tombstoneKey(env, captureId))) return true;
-  return postHash !== null && (await env.LAKE.head(postTombstone(env, postHash))) !== null;
+/** Text with links, #tags, punctuation and spacing removed; null when too short to identify a post. */
+export function contentKey(text: string): string | null {
+  const body = text.replace(/https?:\/\/\S+/g, ' ').replace(/(?<![\w#])#\S+/g, ' ')
+    .toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');
+  // 40 letters: a short template ("หาคอนโดเช่า ห้วยขวาง") from two people must not share a key.
+  return body.length >= 40 ? body : null;
 }
 
-/** #del: tombstone first (it records the post, so a retry after a partial failure finishes the job), then
- *  every lead of the same post, from any team chat: an opt-out covers every copy the team kept. Only chats in
+async function keysOf(text: string, postUrl: string | null, profileUrl: string | null): Promise<Keys> {
+  const keys: Keys = {};
+  const post = postKey(postUrl);
+  const profile = postKey(profileUrl);
+  const content = contentKey(text);
+  if (post) keys.post = await sha(post);
+  if (profile) keys.profile = await sha(profile);
+  if (content) keys.content = await sha(content);
+  return keys;
+}
+
+/** True when this capture, or any of its keys, was deleted with #del. */
+async function deleted(env: Env, captureId: string, keys: Keys): Promise<boolean> {
+  if (await env.LAKE.head(tombstoneKey(env, captureId))) return true;
+  for (const kind of KINDS) {
+    const h = keys[kind];
+    if (h && (await env.LAKE.head(keyTombstone(env, kind, h)))) return true;
+  }
+  return false;
+}
+
+/** #del: the capture tombstone first (it records the keys, so a retry after a partial failure finishes the job),
+ *  then every lead sharing a key, from any team chat: an opt-out covers every copy the team kept. Only chats in
  *  META_CAPTURE_CHAT_IDS reach this. */
 async function deleteLeads(env: Env, captureId: string): Promise<void> {
-  let postHash: string | null = null;
+  let keys: Keys = {};
   const stone = await env.LAKE.get(tombstoneKey(env, captureId));
-  if (stone) postHash = ((await stone.json().catch(() => ({}))) as { post_hash?: string | null }).post_hash ?? null;
-  if (!postHash) {
+  if (stone) keys = ((await stone.json().catch(() => ({}))) as { keys?: Keys }).keys ?? {};
+  if (!Object.keys(keys).length) {
     const own = await env.LAKE.get(leadKey(env, captureId));
-    if (own) postHash = ((await own.json()) as { post_hash?: string | null }).post_hash ?? null;
+    if (own) keys = ((await own.json()) as { keys?: Keys }).keys ?? {};
   }
-  await env.LAKE.put(tombstoneKey(env, captureId), JSON.stringify({ post_hash: postHash }),
-    { httpMetadata: { contentType: 'application/json' } });
+  await env.LAKE.put(tombstoneKey(env, captureId), JSON.stringify({ keys }), { httpMetadata: { contentType: 'application/json' } });
   await env.LAKE.delete(leadKey(env, captureId));
-  if (!postHash) return;
-  await env.LAKE.put(postTombstone(env, postHash), '', { httpMetadata: { contentType: 'text/plain' } });
-  const prefix = postIndex(env, postHash);
-  let cursor: string | undefined;
-  do {
-    const page = await env.LAKE.list({ prefix, cursor });
-    for (const obj of page.objects) {
-      const other = obj.key.slice(prefix.length);
-      await env.LAKE.delete(leadKey(env, other));
-      await env.LAKE.delete(obj.key);
-    }
-    cursor = page.truncated ? page.cursor : undefined;
-  } while (cursor);
+  for (const kind of KINDS) {
+    const h = keys[kind];
+    if (!h) continue;
+    await env.LAKE.put(keyTombstone(env, kind, h), '', { httpMetadata: { contentType: 'text/plain' } });
+    const prefix = keyIndex(env, kind, h);
+    let cursor: string | undefined;
+    do {
+      const page = await env.LAKE.list({ prefix, cursor });
+      for (const obj of page.objects) {
+        await env.LAKE.delete(leadKey(env, obj.key.slice(prefix.length)));
+        await env.LAKE.delete(obj.key);
+      }
+      cursor = page.truncated ? page.cursor : undefined;
+    } while (cursor);
+  }
 }
 
 /** The lead record (write-once) and the reply text, or null when the capture is not a property post. */
@@ -229,24 +257,26 @@ async function propertyLead(env: Env, msg: TelegramMessage, id: string, text: st
   const lead = classify(text);
   if (!isLead(text, lead)) return null;
   const split = linksSplit(links);
-  const key = postKey(split.post_url);
-  const postHash = key ? await sha(key) : null;
-  if (await deleted(env, id, postHash)) return null; // deleted with #del: never written again
+  const keys = await keysOf(text, split.post_url, split.profile_url);
+  if (await deleted(env, id, keys)) return null; // deleted with #del: never written again
   const contactsOn = (env.PROPERTY_LEAD_CONTACTS ?? '').trim().toLowerCase() === 'on';
   const contacts = contactsOn ? contactsOf(text) : null;
   const author = contactsOn ? (text.match(/(?<![\w#])#author\s+([^\n#]{1,80})/i)?.[1].trim() ?? null) : null;
   const rec = {
     v: 1, kind: 'property_lead', capture_id: id, date: msg.date, ...lead,
     // The median shown in the reply is kept, so a later read sees what the bot said even after Gold changes.
-    areas: lead.areas.map((a) => ({ district: a.district, province: a.province, median: a.median })),
-    post_url: split.post_url, post_hash: postHash, profile_url: split.profile_url,
+    areas: lead.areas.map((a) => ({ district: a.district, province: a.province, median: a.median, station: a.station ?? null })),
+    post_url: split.post_url, profile_url: split.profile_url, keys,
     // Tier 2 stays null unless PROPERTY_LEAD_CONTACTS=on.
     author_name: author, contact: contacts,
   };
-  // The index entry first, so a #del that starts now finds this lead; then the lead; then check again.
-  if (postHash) await env.LAKE.put(`${postIndex(env, postHash)}${id}`, '', { httpMetadata: { contentType: 'text/plain' } });
+  // The index entries first, so a #del that starts now finds this lead; then the lead; then check again.
+  for (const kind of KINDS) {
+    const h = keys[kind];
+    if (h) await env.LAKE.put(`${keyIndex(env, kind, h)}${id}`, '', { httpMetadata: { contentType: 'text/plain' } });
+  }
   await putNew(env, leadKey(env, id), JSON.stringify(rec), 'application/json');
-  if (await deleted(env, id, postHash)) { // a #del landed while this was written
+  if (await deleted(env, id, keys)) { // a #del landed while this was written
     await env.LAKE.delete(leadKey(env, id));
     return null;
   }
@@ -323,7 +353,9 @@ async function handleCapture(env: Env, msg: TelegramMessage, hash: string): Prom
     const d = describe(text, links);
     const lost = fileId && !imageKeys.length ? '\n(โหลดรูปไม่ได้ ส่งใหม่ได้)' : '';
     const author = d.authorIgnored ? '\n(ไม่เก็บชื่อผู้โพสต์ในกลุ่ม)' : '';
-    const body = `เก็บแล้ว · ${d.platform}/${d.surface} · ${id}${author}${lost}`;
+    // A screenshot alone is read later by the cron's OCR: say how to get an instant property lead.
+    const hint = fileId && !text.trim() ? '\n(ถ้าเป็นโพสต์อสังหาฯ วางข้อความโพสต์มาด้วย จะได้ลีดทันที)' : '';
+    const body = `เก็บแล้ว · ${d.platform}/${d.surface} · ${id}${author}${lost}${hint}`;
     if ((await reply(env, msg, body)) === 'retry') {
       // Transient refusal: release the marker and answer 500, so Telegram resends the update and the
       // confirmation is tried again (landing files are write-once: the resend stores nothing twice).

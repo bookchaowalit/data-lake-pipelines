@@ -1,0 +1,285 @@
+{
+ "source": "Wikidata (CC0), stations whose P131 is a khet/amphoe, fetched 2026-11-30",
+ "stations": [
+  {
+   "station": "กลางกรุงเทพอภิวัฒน์",
+   "province": "กรุงเทพมหานคร",
+   "district": "จตุจักร"
+  },
+  {
+   "station": "กำแพงเพชร",
+   "province": "กรุงเทพมหานคร",
+   "district": "จตุจักร"
+  },
+  {
+   "station": "คลองเตย",
+   "province": "กรุงเทพมหานคร",
+   "district": "คลองเตย"
+  },
+  {
+   "station": "ชิดลม",
+   "province": "กรุงเทพมหานคร",
+   "district": "ปทุมวัน"
+  },
+  {
+   "station": "ดอนเมือง",
+   "province": "กรุงเทพมหานคร",
+   "district": "ดอนเมือง"
+  },
+  {
+   "station": "ตลาดพลู",
+   "province": "กรุงเทพมหานคร",
+   "district": "ธนบุรี"
+  },
+  {
+   "station": "ตลาดใหม่ดอนเมือง",
+   "province": "กรุงเทพมหานคร",
+   "district": "ดอนเมือง"
+  },
+  {
+   "station": "ทองหล่อ",
+   "province": "กรุงเทพมหานคร",
+   "district": "คลองเตย"
+  },
+  {
+   "station": "ทุ่งสองห้อง",
+   "province": "กรุงเทพมหานคร",
+   "district": "หลักสี่"
+  },
+  {
+   "station": "นานา",
+   "province": "กรุงเทพมหานคร",
+   "district": "วัฒนา"
+  },
+  {
+   "station": "บางจาก",
+   "province": "กรุงเทพมหานคร",
+   "district": "พระโขนง"
+  },
+  {
+   "station": "บางซื่อ",
+   "province": "กรุงเทพมหานคร",
+   "district": "บางซื่อ"
+  },
+  {
+   "station": "บางซ่อน",
+   "province": "กรุงเทพมหานคร",
+   "district": "บางซื่อ"
+  },
+  {
+   "station": "บางนา",
+   "province": "กรุงเทพมหานคร",
+   "district": "บางนา"
+  },
+  {
+   "station": "บางหว้า",
+   "province": "กรุงเทพมหานคร",
+   "district": "ภาษีเจริญ"
+  },
+  {
+   "station": "บางเขน",
+   "province": "กรุงเทพมหานคร",
+   "district": "จตุจักร"
+  },
+  {
+   "station": "ประดิพัทธ์",
+   "province": "กรุงเทพมหานคร",
+   "district": "พญาไท"
+  },
+  {
+   "station": "ปุณณวิถี",
+   "province": "กรุงเทพมหานคร",
+   "district": "พระโขนง"
+  },
+  {
+   "station": "พญาไท",
+   "province": "กรุงเทพมหานคร",
+   "district": "ราชเทวี"
+  },
+  {
+   "station": "พระราม 9",
+   "province": "กรุงเทพมหานคร",
+   "district": "ดินแดง"
+  },
+  {
+   "station": "พระโขนง",
+   "province": "กรุงเทพมหานคร",
+   "district": "คลองเตย"
+  },
+  {
+   "station": "พร้อมพงษ์",
+   "province": "กรุงเทพมหานคร",
+   "district": "คลองเตย"
+  },
+  {
+   "station": "พหลโยธิน",
+   "province": "กรุงเทพมหานคร",
+   "district": "จตุจักร"
+  },
+  {
+   "station": "มักกะสัน",
+   "province": "กรุงเทพมหานคร",
+   "district": "ราชเทวี"
+  },
+  {
+   "station": "รัชดาภิเษก",
+   "province": "กรุงเทพมหานคร",
+   "district": "ดินแดง"
+  },
+  {
+   "station": "ราชดำริ",
+   "province": "กรุงเทพมหานคร",
+   "district": "ปทุมวัน"
+  },
+  {
+   "station": "ราชปรารภ",
+   "province": "กรุงเทพมหานคร",
+   "district": "ราชเทวี"
+  },
+  {
+   "station": "ราชวิถี",
+   "province": "กรุงเทพมหานคร",
+   "district": "ราชเทวี"
+  },
+  {
+   "station": "ราชเทวี",
+   "province": "กรุงเทพมหานคร",
+   "district": "ราชเทวี"
+  },
+  {
+   "station": "รามคำแหง",
+   "province": "กรุงเทพมหานคร",
+   "district": "สวนหลวง"
+  },
+  {
+   "station": "ลาดกระบัง",
+   "province": "กรุงเทพมหานคร",
+   "district": "ลาดกระบัง"
+  },
+  {
+   "station": "ลาดพร้าว",
+   "province": "กรุงเทพมหานคร",
+   "district": "จตุจักร"
+  },
+  {
+   "station": "ลุมพินี",
+   "province": "กรุงเทพมหานคร",
+   "district": "สาทร"
+  },
+  {
+   "station": "วงเวียนใหญ่",
+   "province": "กรุงเทพมหานคร",
+   "district": "คลองสาน"
+  },
+  {
+   "station": "วัดสิงห์",
+   "province": "กรุงเทพมหานคร",
+   "district": "จอมทอง"
+  },
+  {
+   "station": "วุฒากาศ",
+   "province": "กรุงเทพมหานคร",
+   "district": "ธนบุรี"
+  },
+  {
+   "station": "ศูนย์การประชุมแห่งชาติสิริกิติ์",
+   "province": "กรุงเทพมหานคร",
+   "district": "คลองเตย"
+  },
+  {
+   "station": "ศูนย์วัฒนธรรมแห่งประเทศไทย",
+   "province": "กรุงเทพมหานคร",
+   "district": "ดินแดง"
+  },
+  {
+   "station": "สยาม",
+   "province": "กรุงเทพมหานคร",
+   "district": "ปทุมวัน"
+  },
+  {
+   "station": "สวนจตุจักร",
+   "province": "กรุงเทพมหานคร",
+   "district": "จตุจักร"
+  },
+  {
+   "station": "สะพานควาย",
+   "province": "กรุงเทพมหานคร",
+   "district": "บางซื่อ"
+  },
+  {
+   "station": "สุขุมวิท",
+   "province": "กรุงเทพมหานคร",
+   "district": "วัฒนา"
+  },
+  {
+   "station": "สุทธิสาร",
+   "province": "กรุงเทพมหานคร",
+   "district": "ดินแดง"
+  },
+  {
+   "station": "หมอชิต",
+   "province": "กรุงเทพมหานคร",
+   "district": "จตุจักร"
+  },
+  {
+   "station": "หลักสี่",
+   "province": "กรุงเทพมหานคร",
+   "district": "ดอนเมือง"
+  },
+  {
+   "station": "หัวลำโพง",
+   "province": "กรุงเทพมหานคร",
+   "district": "ปทุมวัน"
+  },
+  {
+   "station": "ห้วยขวาง",
+   "province": "กรุงเทพมหานคร",
+   "district": "ดินแดง"
+  },
+  {
+   "station": "อารีย์",
+   "province": "กรุงเทพมหานคร",
+   "district": "พญาไท"
+  },
+  {
+   "station": "อุดมสุข",
+   "province": "กรุงเทพมหานคร",
+   "district": "บางนา"
+  },
+  {
+   "station": "อโศก",
+   "province": "กรุงเทพมหานคร",
+   "district": "วัฒนา"
+  },
+  {
+   "station": "อ่อนนุช",
+   "province": "กรุงเทพมหานคร",
+   "district": "คลองเตย"
+  },
+  {
+   "station": "เพชรบุรี",
+   "province": "กรุงเทพมหานคร",
+   "district": "ราชเทวี"
+  },
+  {
+   "station": "เพลินจิต",
+   "province": "กรุงเทพมหานคร",
+   "district": "ปทุมวัน"
+  },
+  {
+   "station": "เอกมัย",
+   "province": "กรุงเทพมหานคร",
+   "district": "คลองเตย"
+  },
+  {
+   "station": "แบริ่ง",
+   "province": "กรุงเทพมหานคร",
+   "district": "บางนา"
+  },
+  {
+   "station": "โพธิ์นิมิตร",
+   "province": "กรุงเทพมหานคร",
+   "district": "ธนบุรี"
+  }
+ ]
+}

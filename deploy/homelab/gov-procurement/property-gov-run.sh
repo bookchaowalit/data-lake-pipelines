@@ -2,6 +2,9 @@
 # Daily check, weekly-at-most refresh of official property datasets on the homelab (spec: docs/specs/property-gov.md).
 # Thai government hosts often refuse GitHub-hosted runners, so this runs beside the NSO and e-GP captures and
 # writes Bronze only. Same checkout and env file as gov-procurement (README.md); counts, keys and error classes only.
+# Heartbeat property-gov (uptime Worker, 26 h), scheduled runs on the default lake only: ok unless a dataset has no
+# copy at all, the marts failed or setup failed. A source that answered badly while a good copy exists (fallback)
+# is retried the next day and does not alert.
 set -uo pipefail
 
 # Its own checkout and venv, so the e-GP and NSO jobs (which share ~/jobs/data-lake-pipelines) never see this one
@@ -9,11 +12,31 @@ set -uo pipefail
 REPO_DIR="${PROPERTY_GOV_REPO:-$HOME/jobs/data-lake-pipelines-property}"
 ENV_FILE="${GOV_PROC_ENV_FILE:-$HOME/.config/gov-procurement/env}"
 EXPECTED_ORIGIN="https://github.com/bookchaowalit/data-lake-pipelines.git"
+HEARTBEAT_URL="https://monitor.bookchaowalit.com/heartbeat/property-gov"
 log() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
-fail() { log "failed: $1"; exit 1; }
 
-[ -f "$ENV_FILE" ] || fail "env file missing"
-[ "$(stat -c %a "$ENV_FILE")" = "600" ] || fail "env file must be mode 600"
+# A run aimed at another lake (--data-lake-uri) is a test: it never reports.
+report=1
+for arg in "$@"; do case "$arg" in --data-lake-uri|--data-lake-uri=*|-h|--help) report=0 ;; esac; done
+
+heartbeat() {
+  [ "$report" -eq 1 ] || return 0
+  if [ -z "${HEARTBEAT_TOKEN:-}" ]; then log "heartbeat skipped: no token"; return 1; fi
+  # The token goes to curl on stdin (printf is a builtin), never in argv where `ps` would show it.
+  printf 'header = "Authorization: Bearer %s"\n' "$HEARTBEAT_TOKEN" \
+    | curl -fsS -m 30 -X POST "$HEARTBEAT_URL" --config - \
+      -H "Content-Type: application/json" -d "$1" >/dev/null || { log "heartbeat post failed"; return 1; }
+}
+
+fail() {
+  log "failed: $1"
+  heartbeat "{\"ok\":false,\"failed\":[\"${2:-property-gov}\"]}"
+  exit 1
+}
+
+# No env file means no token either: these two cannot report, so the heartbeat goes stale and alerts.
+[ -f "$ENV_FILE" ] || { log "failed: env file missing"; exit 1; }
+[ "$(stat -c %a "$ENV_FILE")" = "600" ] || { log "failed: env file must be mode 600"; exit 1; }
 set -a
 # shellcheck source=/dev/null
 . "$ENV_FILE"
@@ -57,10 +80,14 @@ done
 # Only after a real collector run (status ok or degraded): --help or a CLI error publishes nothing.
 case "$out" in
   *'"status": "ok"'*|*'"status": "degraded"'*) ;;
-  *) log "property-marts skipped: collector did not run"; exit "$code" ;;
+  *) [ "$report" -eq 1 ] && fail "collector did not run (exit $code)" property-gov
+     log "property-marts skipped: collector did not run"; exit "$code" ;;
 esac
 marts="$(.venv/bin/python infra/scripts/data_lake/property_marts.py "${lake_args[@]}" 2>/dev/null)"
 marts_code=$?
 log "property-marts ${marts:-none} exit $marts_code"
-[ "$marts_code" -eq 0 ] || exit "$marts_code"
-exit "$code"
+[ "$marts_code" -eq 0 ] || fail "property_marts exit $marts_code" property-marts
+# A dataset with no copy at all is a real gap; a fallback copy is retried tomorrow.
+case "$out" in *'"status": "missing"'*) fail "a dataset has no copy" property-gov ;; esac
+heartbeat '{"ok":true,"failed":[]}' || exit 1
+exit 0

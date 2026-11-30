@@ -103,6 +103,13 @@ government hosts refuse GitHub-hosted runners: opend.data.go.th and the NSO alre
 3. Add DOL condo registrations from the homelab, and land appraisal for the provinces the agency
    serves.
 
+## Monitoring
+
+- **Heartbeat**: `property-gov` in the uptime Worker (26 h). It is posted by `property-gov-run.sh` on scheduled
+  runs against the default lake (not with `--data-lake-uri` or `--help`). It is ok unless a dataset has no copy
+  at all, the marts fail, or setup fails. A fallback copy after a source error is retried the next day and
+  does not alert.
+
 ## Tests
 
 `infra/tests/data_lake/property_gov_test.py` makes no network calls. It covers the first landing with
