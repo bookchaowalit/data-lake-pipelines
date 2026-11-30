@@ -3,7 +3,7 @@
 // <LAKE_PREFIX>/meta/landing/; the x-lakehouse cron parses, merges, OCRs and labels them.
 // Logs carry the event, update id and counts only: never text, links or images.
 // Property posts get an instant lead reply and a lead record (spec docs/specs/property-leads.md, src/property.ts).
-import { classify, contactsOf, isLead, leadReply, linksSplit, postKey } from './property';
+import { classify, contactsOf, isLead, leadReply, linksSplit, postKey, profileKey } from './property';
 
 export interface Env {
   LAKE: R2Bucket;
@@ -195,7 +195,11 @@ const keyTombstone = (env: Env, kind: KeyKind, h: string) => landingKey(env, `le
 
 /** Text with links, #tags, punctuation and spacing removed; null when too short to identify a post. */
 export function contentKey(text: string): string | null {
-  const body = text.replace(/https?:\/\/\S+/g, ' ').replace(/(?<![\w#])#\S+/g, ' ')
+  // The post's own words only: links, the team's #note / #g / #author values (to the end of the line or the next
+  // #tag, as meta.py reads them), other #tags, punctuation and spacing are dropped.
+  const body = text.replace(/https?:\/\/\S+/g, ' ')
+    .replace(/(?<![\w#])#(note|g|author)[ \t]+[^\n#]*/gi, ' ')
+    .replace(/(?<![\w#])#\S+/g, ' ')
     .toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');
   // 40 letters: a short template ("หาคอนโดเช่า ห้วยขวาง") from two people must not share a key.
   return body.length >= 40 ? body : null;
@@ -204,7 +208,7 @@ export function contentKey(text: string): string | null {
 async function keysOf(text: string, postUrl: string | null, profileUrl: string | null): Promise<Keys> {
   const keys: Keys = {};
   const post = postKey(postUrl);
-  const profile = postKey(profileUrl);
+  const profile = profileKey(profileUrl);
   const content = contentKey(text);
   if (post) keys.post = await sha(post);
   if (profile) keys.profile = await sha(profile);
@@ -212,44 +216,86 @@ async function keysOf(text: string, postUrl: string | null, profileUrl: string |
   return keys;
 }
 
-/** True when this capture, or any of its keys, was deleted with #del. */
+/** Keys of a lead or tombstone, reading the first release's single post_hash too. */
+function keysFrom(body: { keys?: Keys; post_hash?: string | null } | null): Keys {
+  const keys: Keys = { ...(body?.keys ?? {}) };
+  if (!keys.post && body?.post_hash) keys.post = body.post_hash;
+  return keys;
+}
+
+async function readJson<T>(env: Env, key: string): Promise<T | null> {
+  const obj = await env.LAKE.get(key);
+  if (!obj) return null;
+  try {
+    return (await obj.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
+/** Two leads by different known posters never match on text alone (a shared template). */
+const conflictingPoster = (a: Keys, b: Keys) => Boolean(a.profile && b.profile && a.profile !== b.profile);
+
+/** True when this capture, or any of its keys, was deleted with #del. A text tombstone does not block a lead from
+ *  a different known poster. */
 async function deleted(env: Env, captureId: string, keys: Keys): Promise<boolean> {
   if (await env.LAKE.head(tombstoneKey(env, captureId))) return true;
   for (const kind of KINDS) {
     const h = keys[kind];
-    if (h && (await env.LAKE.head(keyTombstone(env, kind, h)))) return true;
+    if (!h) continue;
+    if (kind === 'content') {
+      const stone = await readJson<{ profile?: string | null }>(env, keyTombstone(env, kind, h));
+      if (stone && !conflictingPoster(keys, { profile: stone.profile ?? undefined })) return true;
+      if (!stone && (await env.LAKE.head(keyTombstone(env, kind, h)))) return true;
+    } else if (await env.LAKE.head(keyTombstone(env, kind, h))) {
+      return true;
+    }
   }
   return false;
 }
 
-/** #del: the capture tombstone first (it records the keys, so a retry after a partial failure finishes the job),
- *  then every lead sharing a key, from any team chat: an opt-out covers every copy the team kept. Only chats in
- *  META_CAPTURE_CHAT_IDS reach this. */
-async function deleteLeads(env: Env, captureId: string): Promise<void> {
-  let keys: Keys = {};
-  const stone = await env.LAKE.get(tombstoneKey(env, captureId));
-  if (stone) keys = ((await stone.json().catch(() => ({}))) as { keys?: Keys }).keys ?? {};
-  if (!Object.keys(keys).length) {
-    const own = await env.LAKE.get(leadKey(env, captureId));
-    if (own) keys = ((await own.json()) as { keys?: Keys }).keys ?? {};
-  }
-  await env.LAKE.put(tombstoneKey(env, captureId), JSON.stringify({ keys }), { httpMetadata: { contentType: 'application/json' } });
-  await env.LAKE.delete(leadKey(env, captureId));
+async function tombstone(env: Env, keys: Keys): Promise<void> {
   for (const kind of KINDS) {
     const h = keys[kind];
     if (!h) continue;
-    await env.LAKE.put(keyTombstone(env, kind, h), '', { httpMetadata: { contentType: 'text/plain' } });
+    const body = kind === 'content' ? JSON.stringify({ profile: keys.profile ?? null }) : '';
+    await env.LAKE.put(keyTombstone(env, kind, h), body, { httpMetadata: { contentType: 'application/json' } });
+  }
+}
+
+/** #del: the capture tombstone first (it records the keys, so a retry after a partial failure finishes the job),
+ *  then every lead sharing a key, from any team chat: an opt-out covers every copy the team kept. A copy found
+ *  through a key gets its own keys tombstoned too (a share link stays blocked) and is returned, so the caller
+ *  asks the cron to delete it as well. Only chats in META_CAPTURE_CHAT_IDS reach this. */
+async function deleteLeads(env: Env, captureId: string): Promise<string[]> {
+  let keys = keysFrom(await readJson(env, tombstoneKey(env, captureId)));
+  if (!Object.keys(keys).length) keys = keysFrom(await readJson(env, leadKey(env, captureId)));
+  await env.LAKE.put(tombstoneKey(env, captureId), JSON.stringify({ keys }), { httpMetadata: { contentType: 'application/json' } });
+  await env.LAKE.delete(leadKey(env, captureId));
+  await tombstone(env, keys);
+  const others = new Set<string>();
+  for (const kind of KINDS) {
+    const h = keys[kind];
+    if (!h) continue;
     const prefix = keyIndex(env, kind, h);
     let cursor: string | undefined;
     do {
       const page = await env.LAKE.list({ prefix, cursor });
       for (const obj of page.objects) {
-        await env.LAKE.delete(leadKey(env, obj.key.slice(prefix.length)));
+        const other = obj.key.slice(prefix.length);
+        const otherKeys = keysFrom(await readJson(env, leadKey(env, other)));
+        if (kind === 'content' && conflictingPoster(keys, otherKeys)) continue; // same template, another poster
+        await env.LAKE.put(tombstoneKey(env, other), JSON.stringify({ keys: otherKeys }), { httpMetadata: { contentType: 'application/json' } });
+        // Only the copy's post: its poster's profile is not blocked on a text match alone.
+        await tombstone(env, { post: otherKeys.post });
+        await env.LAKE.delete(leadKey(env, other));
         await env.LAKE.delete(obj.key);
+        if (other !== captureId) others.add(other);
       }
       cursor = page.truncated ? page.cursor : undefined;
     } while (cursor);
   }
+  return [...others];
 }
 
 /** The lead record (write-once) and the reply text, or null when the capture is not a property post. */
@@ -299,7 +345,14 @@ async function handleDelete(env: Env, msg: TelegramMessage, hash: string): Promi
   // An opt-out or a wrong lead: the lead goes at once (the cron handles the capture itself), with every other
   // lead of the same post (the cron merges shares of one post), and a tombstone stops a resent update or a
   // write in flight from bringing it back.
-  await deleteLeads(env, id);
+  const others = await deleteLeads(env, id);
+  // The copies found by key are other captures of the same post: the cron deletes their raw and curated rows too.
+  for (const other of others) {
+    const extra = { v: 1, kind: 'delete', capture_id: other, message_id: msg.message_id, chat_hash: hash, date: msg.date,
+      via: id };
+    await putNew(env, landingKey(env, `landing/meta_capture_del/date=${ictDate(msg.date)}/${other}/${msg.message_id}.json`),
+      JSON.stringify(extra), 'application/json');
+  }
   const rec = { v: 1, kind: 'delete', capture_id: id, message_id: msg.message_id, chat_hash: hash, date: msg.date };
   const fresh = await putNew(env, landingKey(env, `landing/meta_capture_del/date=${ictDate(msg.date)}/${id}/${msg.message_id}.json`), JSON.stringify(rec), 'application/json');
   if (fresh) await reply(env, msg, `จะลบ ${id} ในรอบประมวลผลถัดไป`);

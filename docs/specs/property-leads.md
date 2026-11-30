@@ -33,6 +33,8 @@ the lead.
      number needs a money word close to it and at least 4 digits, and it is skipped after a room, floor or
      street label.
    - `bedrooms`: "2 ห้องนอน", "10 ห้องนอน", "2 นอน", "2 bed", or studio (0) when no count is given.
+   - Stations are read first and taken out of the text, so "BTS บางเขน" is not also read as the district
+     บางเขน. The full name must match: "BTS พหลโยธิน 59" is not the station พหลโยธิน.
    - Stations: when fewer than 3 districts are named, a BTS, MRT, ARL or SRT station named right after a
      transit word (BTS, MRT, รถไฟฟ้า, สถานี) adds its district. The list is `src/property-stations.json`: 56
      stations whose district Wikidata (CC0) names directly, fetched 2026-11-30. Stations that Wikidata places
@@ -56,6 +58,13 @@ the lead.
    `by-<kind>/<sha256>/<capture_id>` and, after an opt-out, a tombstone `deleted-<kind>/<sha256>`. A share link
    (`facebook.com/share/…`) that hashes differently from the post is still caught through the profile or the
    text.
+   - The profile key only comes from a real profile: `profile.php` with a numeric id, one username segment that
+     is not a site page (login, help, share and the like), or a Threads `@user`.
+   - The text key ignores the team's `#note`, `#g` and `#author` values. It never joins two leads whose known
+     profiles differ: a shared template from another poster is neither deleted nor blocked.
+   - A copy found through a key is tombstoned by its own post key, so the share link stays blocked. The cron
+     gets a delete request for it too. Its poster's profile is not blocked on a text match alone.
+   - Leads and tombstones from the first release, which carry only `post_hash`, are read as the post key.
 6. **Post key**: the post link in canonical form (`postKey`, the same rules as meta.py `normalize_url`:
    Meta hosts folded, `l.facebook.com` unwrapped, only post-identifying params kept, trailing slash
    dropped). Its sha256 is `post_hash` in the lead. Before the lead is written, an index entry

@@ -98,14 +98,22 @@ const TRANSIT = '(?:BTS|MRT|ARL|SRT|บีทีเอส|เอ็มอาร�
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 export function areasOf(text: string): Area[] {
-  const found = districtsOf(text);
+  // Station names come out of the text first ("BTS พระโขนง" is a station, not the district of that name), then
+  // districts are read from what is left, then the stations add their own districts.
+  const stations: { station: string; area: Area }[] = [];
+  let rest = text;
   for (const s of STATION_LIST) {
-    if (found.length >= 3) break;
-    if (!new RegExp(`${TRANSIT}${escapeRe(s.station)}`, 'i').test(text)) continue;
+    // The full name, not followed by a number or more letters ("BTS พหลโยธิน 59" is another station).
+    const re = new RegExp(`${TRANSIT}${escapeRe(s.station)}(?![\\d\\p{L}\\p{M}]|\\s*\\d)`, 'iu');
+    if (!re.test(rest)) continue;
+    rest = rest.replace(new RegExp(`${TRANSIT}${escapeRe(s.station)}`, 'giu'), ' ');
     const area = AREA_LIST.find((a) => a.district === s.district && a.province === s.province);
-    if (area && !found.some((f) => f.district === area.district && f.province === area.province)) {
-      found.push({ ...area, station: s.station });
-    }
+    if (area) stations.push({ station: s.station, area });
+  }
+  const found = districtsOf(rest);
+  for (const { station, area } of stations) {
+    if (found.length >= 3) break;
+    if (!found.some((f) => f.district === area.district && f.province === area.province)) found.push({ ...area, station });
   }
   return found;
 }
@@ -168,6 +176,38 @@ export function postKey(url: string | null): string | null {
   const params = [...u.searchParams.entries()].filter(([k]) => KEEP_PARAMS.has(k)).sort(([a, x], [b, y]) => (a + x < b + y ? -1 : 1));
   const query = params.length ? `?${new URLSearchParams(params).toString()}` : '';
   return `https://${host}${u.pathname.replace(/\/+$/, '') || '/'}${query}`;
+}
+
+const RESERVED_SEGMENTS = new Set(['login', 'home', 'help', 'stories', 'watch', 'groups', 'pages', 'events', 'marketplace',
+  'share', 'sharer', 'photo', 'photos', 'videos', 'reel', 'reels', 'p', 'tv', 'explore', 'accounts', 'hashtag', 'search',
+  'privacy', 'policies', 'settings', 'notifications', 'messages', 'friends', 'gaming', 'live', 'ads', 'business']);
+
+/** A stable id for a real profile link, or null: profile.php with a numeric id, one username segment, or a
+ *  Threads "@user". Login, share, help and other site pages never become an opt-out key for many leads. */
+export function profileKey(url: string | null): string | null {
+  if (!url) return null;
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return null;
+  }
+  let host = u.hostname.toLowerCase().replace(/^(www|m|web|mbasic|touch)\./, '');
+  host = FOLD_HOST[host] ?? host;
+  const segs = u.pathname.split('/').filter(Boolean);
+  if (host === 'facebook.com') {
+    if (segs.length === 1 && segs[0] === 'profile.php') {
+      const id = u.searchParams.get('id') ?? '';
+      return /^\d{5,20}$/.test(id) ? `facebook:${id}` : null;
+    }
+    if (segs.length === 1 && /^[A-Za-z0-9.]{5,50}$/.test(segs[0]) && !segs[0].includes('.php')
+      && !RESERVED_SEGMENTS.has(segs[0].toLowerCase())) return `facebook:${segs[0].toLowerCase()}`;
+    return null;
+  }
+  if (host === 'instagram.com' && segs.length === 1 && /^[A-Za-z0-9._]{1,30}$/.test(segs[0])
+    && !RESERVED_SEGMENTS.has(segs[0].toLowerCase())) return `instagram:${segs[0].toLowerCase()}`;
+  if (host === 'threads.com' && segs.length === 1 && /^@[A-Za-z0-9._]{1,30}$/.test(segs[0])) return `threads:${segs[0].toLowerCase()}`;
+  return null;
 }
 
 /** Tier 3: the first Meta post link. Tier 1: a Meta link that is not a post, group, photo or share link. */

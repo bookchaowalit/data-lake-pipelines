@@ -1,7 +1,7 @@
 // Property leads (spec docs/specs/property-leads.md L1-L5).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import worker, { type Env } from '../src/worker';
-import { areasOf, bedroomsOf, budgetOf, classify, contactsOf, isLead, linksSplit, postKey } from '../src/property';
+import worker, { contentKey, type Env } from '../src/worker';
+import { areasOf, bedroomsOf, budgetOf, classify, contactsOf, isLead, linksSplit, postKey, profileKey } from '../src/property';
 
 class FakeBucket {
   objects = new Map<string, { body: string | ArrayBuffer }>();
@@ -261,6 +261,59 @@ describe('bot', () => {
       body: JSON.stringify({ update_id: 70, message: { message_id: 70, date: DATE, chat: { id: CHAT }, from: { id: CHAT },
         photo: [{ file_id: 'x' }] } }) }), env);
     expect(replies()[0]).toContain('วางข้อความโพสต์มาด้วย จะได้ลีดทันที');
+  });
+
+  it('a station named like another district counts as the station only', () => {
+    const areas = areasOf('หาคอนโดเช่า ใกล้ BTS บางเขน');
+    expect(areas.map((a) => [a.district, a.station])).toEqual([['จตุจักร', 'บางเขน']]); // not the district บางเขน
+    expect(areasOf('หาคอนโด BTS พหลโยธิน 59').some((a) => a.station === 'พหลโยธิน')).toBe(false);
+  });
+
+  it('only real profile links become opt-out keys', () => {
+    expect(profileKey('https://www.facebook.com/profile.php?id=100012345')).toBe('facebook:100012345');
+    expect(profileKey('https://www.facebook.com/some.name')).toBe('facebook:some.name');
+    expect(profileKey('https://www.facebook.com/login.php?next=x')).toBeNull();
+    expect(profileKey('https://www.facebook.com/help')).toBeNull();
+    expect(profileKey('https://www.threads.com/@agent')).toBe('threads:@agent');
+  });
+
+  it('team notes do not change the text key', () => {
+    const t = 'หาคอนโดเช่า ห้วยขวาง งบ 15,000 บาท ใกล้รถไฟฟ้า ย้ายเข้าได้ต้นเดือนหน้า';
+    expect(contentKey(`${t}\n#note นัดพรุ่งนี้`)).toBe(contentKey(t));
+  });
+
+  it('a lead from the first release (post_hash only) is still deleted with its other shares', async () => {
+    await post('หาคอนโดเช่า ห้วยขวาง', [GROUP_POST]);
+    await post('หาคอนโดเช่า ห้วยขวาง อีก', [GROUP_POST], 12, 3);
+    const first = leads().find((k) => k.endsWith('-10.json'))!;
+    const rec = JSON.parse(String(bucket.objects.get(first)!.body));
+    rec.post_hash = rec.keys.post;
+    delete rec.keys;
+    bucket.objects.set(first, { body: JSON.stringify(rec) });
+    await post('#del', [], 11, 2, { message_id: 999, from: { id: 1, is_bot: true }, text: replies()[0] });
+    expect(leads()).toHaveLength(0);
+  });
+
+  it('the same long template from two different posters stays two leads', async () => {
+    const tpl = 'หาคอนโดเช่า ห้วยขวาง งบ 15,000 บาท ใกล้รถไฟฟ้า ย้ายเข้าได้ต้นเดือนหน้า ติดต่อในโพสต์';
+    await post(tpl, [GROUP_POST, 'https://www.facebook.com/profile.php?id=111111']);
+    await post(tpl, ['https://www.facebook.com/groups/9/posts/8/', 'https://www.facebook.com/profile.php?id=222222'], 12, 3);
+    await post('#del', [], 11, 2, { message_id: 999, from: { id: 1, is_bot: true }, text: replies()[0] });
+    expect(leads()).toHaveLength(1);
+    await post(tpl, ['https://www.facebook.com/groups/7/posts/6/', 'https://www.facebook.com/profile.php?id=222222'], 13, 4);
+    expect(leads()).toHaveLength(2); // the other poster is not blocked
+  });
+
+  it('a share link found by text stays blocked and the cron is asked to delete it', async () => {
+    const long = 'หาคอนโดเช่า ห้วยขวาง งบ 15,000 บาท ใกล้รถไฟฟ้า ย้ายเข้าได้ต้นเดือนหน้า ติดต่อในโพสต์';
+    const share = 'https://www.facebook.com/share/p/AbCdEf/';
+    await post(long, [GROUP_POST]);
+    await post(long, [share], 12, 3);
+    await post('#del', [], 11, 2, { message_id: 999, from: { id: 1, is_bot: true }, text: replies()[0] });
+    const dels = [...bucket.objects.keys()].filter((k) => k.includes('meta_capture_del/'));
+    expect(dels.some((k) => k.includes('-12/'))).toBe(true);
+    await post('หาคอนโดเช่า ห้วยขวาง', [share], 14, 5); // the share link again, short caption
+    expect(leads()).toHaveLength(0);
   });
 
   it('a house lead shows no condo median', async () => {
