@@ -1,0 +1,6 @@
+/* Thai text needs more leading than Latin (design floor: body >= 1.6, headings >= 1.3). */
+html:lang(th) body { line-height: var(--leading-thai); }
+html:lang(th) h1, html:lang(th) h2 { line-height: var(--leading-thai-heading); }
+.crumbs { list-style: none; margin: 0 0 var(--space-4); padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-2); font-size: var(--text-sm); }
+.crumbs li + li::before { content: "›"; margin-right: var(--space-2); color: var(--color-fg-muted); }
+.note { color: var(--color-fg-muted); font-size: var(--text-sm); max-width: 48rem; }

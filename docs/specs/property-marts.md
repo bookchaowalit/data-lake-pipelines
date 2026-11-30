@@ -29,7 +29,9 @@ properties only: no person, no contact.
   of the residential prices. Medians are rounded to whole baht. 107 projects have no residential price,
   because they are commercial only. Name, province and district must agree across a project's rows. The
   subdistrict is the one most rows carry (ties broken by name): one project on 2026-11-30 gave one of
-  its 18 rows another subdistrict.
+  its 18 rows another subdistrict. The Treasury file writes the text "NULL" for missing values (building
+  17,828 rows, subdistrict 3,165, floor 22 on 2026-11-30); staging reads it, and empty names, as NULL,
+  and a named subdistrict wins over a missing one.
 - **`property_condo_by_district`**: the 25th, 50th and 75th percentile and the maximum of the project
   medians in a district. Each project counts once, however many floors it has. Projects without a
   residential price are left out.

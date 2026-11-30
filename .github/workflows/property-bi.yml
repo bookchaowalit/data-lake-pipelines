@@ -1,0 +1,100 @@
+name: property-bi
+
+# Property appraisal site (docs/specs/property-bi.md): the homelab timer property-gov (05:40 Asia/Bangkok) lands the
+# official datasets and builds the property Gold marts; this job rebuilds the static Thai site from the newest Gold
+# run and deploys it to Cloudflare Pages (property-insights.pages.dev, behind Cloudflare Access) when that Gold run
+# or the site code is not live yet. Logs carry the Gold run id and page count only.
+
+on:
+  schedule:
+    - cron: "0 1 * * *" # 08:00 Asia/Bangkok, after the homelab run
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "deploy even when this Gold run and commit are already live"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: property-bi
+  cancel-in-progress: false
+
+jobs:
+  site:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      PAGES_PROJECT: property-insights
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+
+      - name: Build the site from the newest property Gold run
+        id: build
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.JOB_DATA_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.JOB_DATA_R2_SECRET_ACCESS_KEY }}
+          DATA_LAKE_S3_ENDPOINT: ${{ secrets.JOB_DATA_S3_ENDPOINT }}
+          AWS_ENDPOINT_URL: ${{ secrets.JOB_DATA_S3_ENDPOINT }}
+          AWS_DEFAULT_REGION: auto
+          SOLO_EMPIRE_DATA_LAKE_URI: ${{ secrets.JOB_DATA_LAKE_URI }}
+        run: |
+          python -m pip install --disable-pip-version-check uv==0.13.1
+          uv sync --frozen --no-dev
+          # Prints status, Gold run id and page count only; stderr stays out of the public log.
+          out=$(.venv/bin/python infra/scripts/data_lake/property_bi_site.py 2> "$RUNNER_TEMP/site.err") \
+            || { echo "$out"; exit 1; }
+          echo "$out" | tee -a "$GITHUB_STEP_SUMMARY"
+          gold=$(echo "$out" | jq -r '.gold_run_id')
+          case "$gold" in gold-[0-9a-f]*) ;; *) echo "unexpected gold run id"; exit 1 ;; esac
+          echo "mark=$gold@$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Is this Gold run and commit already live?
+        id: live
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PAGES_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          DEPLOY_MARK: ${{ steps.build.outputs.mark }}
+          FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force }}
+        run: |
+          # Each deploy carries "<gold_run_id>@<commit>" as its commit message.
+          live=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$PAGES_PROJECT" \
+            | jq -r '.result.canonical_deployment.deployment_trigger.metadata.commit_message // ""')
+          if [ "$live" = "$DEPLOY_MARK" ] && [ "$FORCE" != "true" ]; then
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+            echo "$DEPLOY_MARK is already live; nothing to deploy." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+            echo "live: ${live:-none}; deploying $DEPLOY_MARK" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Set up Node
+        if: ${{ steps.live.outputs.deploy == 'true' }}
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+
+      - name: Deploy to Cloudflare Pages
+        if: ${{ steps.live.outputs.deploy == 'true' }}
+        working-directory: infra/bi/property/deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PAGES_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          DEPLOY_MARK: ${{ steps.build.outputs.mark }}
+        run: |
+          # wrangler is the only npm package, pinned with its lockfile.
+          npm ci --no-audit --no-fund --ignore-scripts > "$RUNNER_TEMP/npm.log" 2>&1 || { echo "npm ci failed"; exit 1; }
+          npx --no-install wrangler pages deploy ../build --project-name "$PAGES_PROJECT" --branch main \
+            --commit-message "$DEPLOY_MARK" --commit-dirty=true > "$RUNNER_TEMP/deploy.log" 2>&1 \
+            || { echo "wrangler deploy failed"; exit 1; }
+          echo "deployed $DEPLOY_MARK to $PAGES_PROJECT" | tee -a "$GITHUB_STEP_SUMMARY"

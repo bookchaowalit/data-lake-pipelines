@@ -3,7 +3,7 @@
 -- baht.
 -- Name, province and district must agree across a project's rows (the quality test fails the build otherwise), so
 -- min() never has to choose. The source sometimes gives one row another subdistrict (2026-11-30: 1 project, 1 of
--- 18 rows), so the subdistrict is the one most rows carry, ties broken by name: the same answer on every run.
+-- 18 rows), so the subdistrict is the named one most rows carry, ties broken by name: the same answer on every run.
 with rows as (
     select * from {{ ref('stg_property_condo_valuation') }}
 ),
@@ -12,7 +12,8 @@ subdistricts as (
     select
         condo_id,
         subdistrict,
-        row_number() over (partition by condo_id order by count(*) desc, subdistrict) as rank
+        -- a named subdistrict before a missing one, then the one most rows carry, then by name
+        row_number() over (partition by condo_id order by subdistrict is null, count(*) desc, subdistrict) as rank
     from rows
     group by condo_id, subdistrict
 )

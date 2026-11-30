@@ -1,0 +1,66 @@
+---
+title: "SPEC — Property appraisal site (property-insights.pages.dev)"
+status: approved
+created: 2026-11-30
+owner: bookchaowalit
+related: [property-marts.md, property-gov.md, sales-marts.md]
+---
+
+# SPEC — Property appraisal site
+
+The owner asked on 2026-11-30 for a page the condo and house agency can check appraisal prices on.
+It is a static Thai site built from the newest property Gold run (`property-marts.md`). It sits on
+Cloudflare Pages behind Cloudflare Access, which lets in only the owner's email, the same as the
+jobs, news, revenue and X sites.
+
+## Pages
+
+| Path | Content |
+|---|---|
+| `/` | KPIs (projects, projects with a residential price, provinces, districts) and every province with its project count, district count and the median of its project medians |
+| `/p/<province>/` | The districts of a province: projects, p25, median, p75 and max. Districts with commercial units only are listed under a note |
+| `/p/<province>/d/<district>/` | The district's spread, then every project: subdistrict, buildings, residential min, median and max, the commercial median, and a resort mark |
+| `/building-cost/`, `/building-cost/<code>/` | Treasury construction appraisal per building type, one page per province |
+| `/transfers/` | NHIC ownership transfers for the latest year by province and housing type, condos first |
+
+- Path segments for Thai names are the first 10 hex characters of the name's SHA-256, so they are
+  stable and ASCII. Building pages use the Treasury province code, which must be digits only.
+- Prices are baht per sqm. Min and max keep their decimals, medians are whole baht, and `–` means no
+  figure. A blank name in the source shows as "ไม่ระบุ".
+- Every page says that these are Treasury appraisal prices for fees and tax, not market prices. The
+  footer credits the sources (Treasury Department and NHIC via data.go.th, Open Data Common) and names
+  the Gold run.
+- No JavaScript. The pages use the jobs site's CSS and design-floor tokens plus
+  `infra/bi/property/assets/property.css` (Thai line height 1.7 and 1.35 for headings). `_headers`
+  sets a strict CSP with `script-src 'none'`, `X-Robots-Tag: noindex` and no referrer. Tables scroll
+  inside their own frame on a phone. To find a project, search in the page.
+- On 2026-11-30 the site has 307 pages and 3.9 MB. The largest district page is 124 KB.
+
+## Build and deploy
+
+`infra/scripts/data_lake/property_bi_site.py` reads the newest Gold pointer
+(`control/pointers/gold/source=property-gov/domain=property/`) and the four mart parts, then writes
+`infra/bi/property/build/`. It prints the status, the Gold run id and the page count, and exits 1 on
+any failure with the error class only.
+
+Workflow `.github/workflows/property-bi.yml` runs daily at 01:00 UTC (08:00 Bangkok), after the
+homelab run, plus `workflow_dispatch` with `force`. It builds with the jobs lake secrets, since the
+property Gold sits in the same R2 lake. It deploys with wrangler (pinned in
+`infra/bi/property/deploy`) only when the live deployment's commit message is not
+`<gold_run_id>@<commit>`.
+
+One-time setup, done 2026-11-30: the Pages project `property-insights` (production branch `main`), and
+the Access app "Property insights" for `property-insights.pages.dev` and
+`*.property-insights.pages.dev`, with the reusable owner-email policy. The Access app was created
+before the first deploy.
+
+## Not done
+
+- A heartbeat: the uptime Worker has no `property-bi` entry yet.
+- Price per listing (appraisal × size), and a search box, which would need JavaScript and a CSP change.
+
+## Tests
+
+`infra/tests/data_lake/property_bi_site_test.py` covers the page count and assets, the CSP, the links
+from province to district to projects, the sort, decimals, escaping, blank names, missing values,
+condos first in transfers, building cost, same input giving the same bytes, and stable ASCII slugs.

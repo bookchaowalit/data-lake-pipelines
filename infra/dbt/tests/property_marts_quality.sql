@@ -26,7 +26,7 @@ union all
 select 'condo project rows disagree', condo_id
 from {{ ref('stg_property_condo_valuation') }}
 group by condo_id
-having count(distinct concat_ws('|', condo_name, province, district)) > 1
+having count(distinct concat_ws('|', coalesce(condo_name, ''), province, district)) > 1
 union all
 select 'unknown nhic dataset_type', coalesce(province, '?') || '/' || coalesce(house_type, '?')
 from {{ ref('stg_property_house_transfer') }}

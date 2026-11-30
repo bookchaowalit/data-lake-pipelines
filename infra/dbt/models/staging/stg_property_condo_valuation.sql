@@ -21,14 +21,16 @@ with raw as (
     )
 )
 
+-- The Treasury file writes the text "NULL" for a missing value (2026-11-30: building 17,828 rows, subdistrict 3,165,
+-- floor 22) and leaves some names empty: both read as NULL here.
 select
     trim(condo_id) as condo_id,
-    trim(condo_name) as condo_name,
-    nullif(trim(building), '') as building,
+    nullif(nullif(trim(condo_name), ''), 'NULL') as condo_name,
+    nullif(nullif(trim(building), ''), 'NULL') as building,
     trim(province) as province,
     trim(district) as district,
-    trim(subdistrict) as subdistrict,
-    trim(floor_label) as floor_label,
+    nullif(nullif(trim(subdistrict), ''), 'NULL') as subdistrict,
+    nullif(nullif(trim(floor_label), ''), 'NULL') as floor_label,
     trim(use_category) as use_category,
     contains(use_category, 'พักอาศัย') and not contains(use_category, 'พาณิชย') as is_residential,
     contains(use_category, 'ตากอากาศ') as is_resort,
