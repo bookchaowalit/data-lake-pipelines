@@ -7,8 +7,8 @@ Actions. Owner decision 2026-11-29. Spec: `docs/specs/gov-procurement.md`.
 
 | File | Installed as |
 |---|---|
-| `gov-procurement-run.sh`, `gov-procurement-digest-run.sh`, `nso-lfs-run.sh` | `~/.local/bin/` (0755) |
-| `gov-procurement{,-digest}.service`, `gov-procurement{,-digest}.timer`, `nso-lfs.{service,timer}` | `~/.config/systemd/user/` |
+| `gov-procurement-run.sh`, `gov-procurement-digest-run.sh`, `nso-lfs-run.sh`, `property-gov-run.sh` | `~/.local/bin/` (0755) |
+| `gov-procurement{,-digest}.service`, `gov-procurement{,-digest}.timer`, `nso-lfs.{service,timer}`, `property-gov.{service,timer}` | `~/.config/systemd/user/` |
 | env file (from Infisical) | `~/.config/gov-procurement/env` (0600) |
 | checkout | `~/jobs/data-lake-pipelines` (clean, `origin` = this repository, detached at `origin/main`) |
 
@@ -25,6 +25,21 @@ GitHub-hosted runners too, so the jobs marts workflow only reads these copies). 
 keep it apart from the e-GP run. Spec: `docs/specs/jobs-thai-pay-growth.md`. Install with the files below, then
 `systemctl --user enable --now nso-lfs.timer`; a manual refresh inside 24 h:
 `ssh $H 'cd ~/jobs/data-lake-pipelines && set -a && . ~/.config/gov-procurement/env && .venv/bin/python infra/scripts/data_lake/nso_labour.py --force'`.
+
+## Official property datasets (property agency)
+
+`property-gov.timer` (daily 05:40 Asia/Bangkok; each source is asked at most once a week) runs `property-gov-run.sh`: the same checkout and env
+file, then `property_gov.py`, which refreshes the Treasury Department condo and building appraisal
+files and the NHIC housing transfer table in Bronze. It asks each dataset at most once a week, reads
+robots.txt first and keeps its Crawl-Delay. Spec: `docs/specs/property-gov.md`. Install with the files
+below, then `systemctl --user enable --now property-gov.timer`. For a manual refresh inside the week:
+`ssh $H 'cd ~/jobs/data-lake-pipelines && set -a && . ~/.config/gov-procurement/env && .venv/bin/python infra/scripts/data_lake/property_gov.py --force'`.
+
+```bash
+scp -q $D/property-gov-run.sh $H:.local/bin/ && ssh $H 'chmod 755 ~/.local/bin/property-gov-run.sh'
+scp -q $D/property-gov.service $D/property-gov.timer $H:.config/systemd/user/
+ssh $H 'systemctl --user daemon-reload && systemctl --user enable --now property-gov.timer'
+```
 
 ## Install or update (from the workstation)
 

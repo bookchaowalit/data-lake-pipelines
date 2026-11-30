@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Daily check, weekly-at-most refresh of official property datasets on the homelab (spec: docs/specs/property-gov.md).
+# Thai government hosts often refuse GitHub-hosted runners, so this runs beside the NSO and e-GP captures and
+# writes Bronze only. Same checkout and env file as gov-procurement (README.md); counts, keys and error classes only.
+set -uo pipefail
+
+REPO_DIR="${GOV_PROC_REPO:-$HOME/jobs/data-lake-pipelines}"
+ENV_FILE="${GOV_PROC_ENV_FILE:-$HOME/.config/gov-procurement/env}"
+EXPECTED_ORIGIN="https://github.com/bookchaowalit/data-lake-pipelines.git"
+log() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
+fail() { log "failed: $1"; exit 1; }
+
+[ -f "$ENV_FILE" ] || fail "env file missing"
+[ "$(stat -c %a "$ENV_FILE")" = "600" ] || fail "env file must be mode 600"
+set -a
+# shellcheck source=/dev/null
+. "$ENV_FILE"
+set +a
+
+# One run at a time: a second run (a catch-up after downtime, or a manual start) waits for the first.
+LOCK_DIR="${XDG_RUNTIME_DIR:-$HOME/.cache}"
+mkdir -p "$LOCK_DIR"
+exec 9>"$LOCK_DIR/property-gov.lock"
+flock -w 1200 9 || fail "another property-gov run holds the lock"
+
+[ -d "$REPO_DIR/.git" ] || fail "checkout missing at $REPO_DIR"
+[ "$(git -C "$REPO_DIR" remote get-url origin)" = "$EXPECTED_ORIGIN" ] || fail "unexpected origin"
+[ -z "$(git -C "$REPO_DIR" status --porcelain)" ] || fail "checkout has local changes"
+git -C "$REPO_DIR" fetch --quiet origin main || fail "git fetch"
+git -C "$REPO_DIR" checkout --quiet --detach origin/main || fail "git checkout"
+log "code $(git -C "$REPO_DIR" rev-parse --short HEAD)"
+command -v aws >/dev/null || fail "aws CLI missing (uv tool install awscli)"
+cd "$REPO_DIR" || fail "cd"
+uv sync --quiet --frozen --no-dev || fail "uv sync"
+
+out="$(.venv/bin/python infra/scripts/data_lake/property_gov.py 2>/dev/null)"
+code=$?
+log "property-gov ${out:-none} exit $code"
+exit "$code"

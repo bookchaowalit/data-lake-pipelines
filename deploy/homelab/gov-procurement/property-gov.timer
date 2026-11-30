@@ -1,0 +1,13 @@
+# Daily 05:40 Asia/Bangkok, after the e-GP and NSO runs. Daily, not weekly, so timer jitter cannot push a refresh
+# past a whole week: property_gov.py itself asks each source at most once every 7 days and skips the download when
+# the catalog entry is unchanged, so most days it makes no request at all.
+[Unit]
+Description=Official Thai property datasets refresh into Bronze (each source at most weekly)
+
+[Timer]
+OnCalendar=*-*-* 05:40:00 Asia/Bangkok
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
