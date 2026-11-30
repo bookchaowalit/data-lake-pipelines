@@ -175,22 +175,76 @@ function leadKey(env: Env, captureId: string): string {
   return landingKey(env, `leads/property/${captureId}.json`);
 }
 
+function tombstoneKey(env: Env, captureId: string): string {
+  return landingKey(env, `leads/property/deleted/${captureId}`);
+}
+
+export const LEAD_DAYS = 90;
+
+async function deleteLeads(env: Env, captureId: string): Promise<void> {
+  await env.LAKE.put(tombstoneKey(env, captureId), '', { httpMetadata: { contentType: 'text/plain' } });
+  const own = await env.LAKE.get(leadKey(env, captureId));
+  const postUrl = own ? ((await own.json()) as { post_url?: string | null }).post_url ?? null : null;
+  await env.LAKE.delete(leadKey(env, captureId));
+  if (!postUrl) return;
+  const prefix = landingKey(env, 'leads/property/');
+  let cursor: string | undefined;
+  do {
+    const page = await env.LAKE.list({ prefix, cursor });
+    for (const obj of page.objects) {
+      if (!obj.key.endsWith('.json') || obj.key.includes('/deleted/')) continue;
+      const body = await env.LAKE.get(obj.key);
+      if (body && ((await body.json()) as { post_url?: string | null }).post_url === postUrl) {
+        const other = obj.key.slice(prefix.length, -'.json'.length);
+        await env.LAKE.put(tombstoneKey(env, other), '', { httpMetadata: { contentType: 'text/plain' } });
+        await env.LAKE.delete(obj.key);
+      }
+    }
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
+}
+
+/** Backup for the R2 lifecycle rule: leads and tombstones older than LEAD_DAYS go (daily cron trigger). */
+export async function sweepLeads(env: Env, now: number): Promise<number> {
+  const prefix = landingKey(env, 'leads/property/');
+  const cutoff = now - LEAD_DAYS * 86_400_000;
+  let removed = 0;
+  let cursor: string | undefined;
+  do {
+    const page = await env.LAKE.list({ prefix, cursor });
+    for (const obj of page.objects) {
+      if (obj.uploaded.getTime() < cutoff) {
+        await env.LAKE.delete(obj.key);
+        removed += 1;
+      }
+    }
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
+  return removed;
+}
+
 /** The lead record (write-once) and the reply text, or null when the capture is not a property post. */
 async function propertyLead(env: Env, msg: TelegramMessage, id: string, text: string, links: string[]): Promise<string | null> {
   const lead = classify(text);
   if (!isLead(text, lead)) return null;
+  if (await env.LAKE.head(tombstoneKey(env, id))) return null; // deleted with #del: never written again
   const split = linksSplit(links);
   const contactsOn = (env.PROPERTY_LEAD_CONTACTS ?? '').trim().toLowerCase() === 'on';
   const contacts = contactsOn ? contactsOf(text) : null;
   const author = contactsOn ? (text.match(/(?<![\w#])#author\s+([^\n#]{1,80})/i)?.[1].trim() ?? null) : null;
   const rec = {
     v: 1, kind: 'property_lead', capture_id: id, date: msg.date, ...lead,
-    areas: lead.areas.map((a) => ({ district: a.district, province: a.province })),
+    // The median shown in the reply is kept, so a later read sees what the bot said even after Gold changes.
+    areas: lead.areas.map((a) => ({ district: a.district, province: a.province, median: a.median })),
     post_url: split.post_url, profile_url: split.profile_url,
     // Tier 2 stays null unless PROPERTY_LEAD_CONTACTS=on.
     author_name: author, contact: contacts,
   };
   await putNew(env, leadKey(env, id), JSON.stringify(rec), 'application/json');
+  if (await env.LAKE.head(tombstoneKey(env, id))) { // a #del landed while this was written
+    await env.LAKE.delete(leadKey(env, id));
+    return null;
+  }
   return leadReply(lead, split, id, contacts);
 }
 
@@ -207,8 +261,10 @@ async function handleDelete(env: Env, msg: TelegramMessage, hash: string): Promi
     await reply(env, msg, 'ลบไม่ได้: ตอบกลับ (reply) ข้อความยืนยันของบอต หรือโพสต์ที่ส่งไว้ แล้วพิมพ์ #del');
     return 'delete_refused';
   }
-  // An opt-out or a wrong lead: the lead record goes at once (the cron handles the capture itself).
-  await env.LAKE.delete(leadKey(env, id));
+  // An opt-out or a wrong lead: the lead goes at once (the cron handles the capture itself), with every other
+  // lead of the same post (the cron merges shares of one post), and a tombstone stops a resent update or a
+  // write in flight from bringing it back.
+  await deleteLeads(env, id);
   const rec = { v: 1, kind: 'delete', capture_id: id, message_id: msg.message_id, chat_hash: hash, date: msg.date };
   const fresh = await putNew(env, landingKey(env, `landing/meta_capture_del/date=${ictDate(msg.date)}/${id}/${msg.message_id}.json`), JSON.stringify(rec), 'application/json');
   if (fresh) await reply(env, msg, `จะลบ ${id} ในรอบประมวลผลถัดไป`);
@@ -244,7 +300,17 @@ async function handleCapture(env: Env, msg: TelegramMessage, hash: string): Prom
   // The lead record is written (once) before the ack marker, so a crash between the two still leaves the lead.
   const lead = await propertyLead(env, msg, id, text, links);
   const ackKey = landingKey(env, `landing/meta_capture/date=${day}/${id}/ack`);
+  // An album whose captioned photo arrives after an uncaptioned one: the plain ack is already sent, so the
+  // lead gets its own reply, once (its own marker).
+  const leadAckKey = landingKey(env, `landing/meta_capture/date=${day}/${id}/lead_ack`);
   const ack = await putNew(env, ackKey, '', 'text/plain');
+  if (!ack && lead && (await putNew(env, leadAckKey, '', 'text/plain'))) {
+    if ((await reply(env, msg, lead)) === 'retry') {
+      await env.LAKE.delete(leadAckKey);
+      throw new ReplyFailed();
+    }
+  }
+  if (ack && lead) await putNew(env, leadAckKey, '', 'text/plain');
   if (ack) {
     const d = describe(text, links);
     const lost = fileId && !imageKeys.length ? '\n(โหลดรูปไม่ได้ ส่งใหม่ได้)' : '';
@@ -262,6 +328,10 @@ async function handleCapture(env: Env, msg: TelegramMessage, hash: string): Prom
 }
 
 export default {
+  async scheduled(_event: ScheduledController, env: Env): Promise<void> {
+    log(env, 'lead_sweep', { removed: await sweepLeads(env, Date.now()) });
+  },
+
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (request.method === 'GET' && url.pathname === '/health') return Response.json({ ok: true });

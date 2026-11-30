@@ -7,6 +7,18 @@ class FakeBucket {
   async delete(key: string) {
     this.objects.delete(key);
   }
+  async head(key: string) {
+    return this.objects.has(key) ? { key } : null;
+  }
+  async get(key: string) {
+    const o = this.objects.get(key);
+    return o ? { json: async () => JSON.parse(String(o.body)) } : null;
+  }
+  async list(opts: { prefix?: string; cursor?: string }) {
+    const objects = [...this.objects.entries()].filter(([k]) => k.startsWith(opts.prefix ?? ''))
+      .map(([key, v]) => ({ key, uploaded: (v as { uploaded?: Date }).uploaded ?? new Date() }));
+    return { objects, truncated: false, cursor: undefined };
+  }
   async put(key: string, body: string | ArrayBuffer, opts?: { onlyIf?: { etagDoesNotMatch?: string }; httpMetadata?: { contentType?: string } }) {
     if (opts?.onlyIf?.etagDoesNotMatch === '*' && this.objects.has(key)) return null;
     this.objects.set(key, { body, type: opts?.httpMetadata?.contentType });

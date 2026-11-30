@@ -9,17 +9,23 @@ export interface Area { district: string; province: string; slug: string; provin
 
 export interface Lead {
   intent: Intent | null;
+  coagent: boolean; // the poster accepts co-agents ("ไม่รับ co-agent" is false)
   property_type: PropertyType;
   budget_thb: { min: number; max: number } | null;
   bedrooms: number | null;
   areas: Area[];
 }
 
+const COAGENT = /co[\s-]?agent|โค\s?เอเจ[้]?น|เอเจ[้]?นท์?/i;
+const NO_COAGENT = /(ไม่รับ|no)\s*(co[\s-]?agent|โค\s?เอเจ[้]?น|เอเจ[้]?นท์?)/i;
+
 const AREA_LIST: Area[] = [...(AREAS as { areas: Area[] }).areas].sort((a, b) => b.district.length - a.district.length);
 
-// Demand first: "หาคอนโดเช่า" also contains "เช่า".
+// Owners looking for a tenant or buyer first ("หาคนเช่า" is supply), then demand ("หาคอนโดเช่า" also contains
+// "เช่า"), then supply. Co-agent is a flag on top; it is the intent only when nothing else is said.
 const INTENTS: [Intent, RegExp][] = [
-  ['coagent', /co[\s-]?agent|โค\s?เอเจ[้]?น|รับเอเจ[้]?น/i],
+  ['offer_rent', /หา(คน|ผู้)เช่า/],
+  ['offer_sale', /หา(คน|ผู้)ซื้อ/],
   ['want_rent', /(หา|ต้องการ|อยากได้|อยาก|มองหา|ตามหา)[^\n]{0,30}?เช่า|looking\s+for[^\n]{0,30}rent|want\s+to\s+rent/i],
   ['want_buy', /(หา|ต้องการ|อยากได้|อยาก|มองหา|ตามหา)[^\n]{0,30}?ซื้อ|looking\s+to\s+buy|want\s+to\s+buy/i],
   ['offer_rent', /ให้เช่า|ปล่อยเช่า|for\s+rent/i],
@@ -45,16 +51,24 @@ function amount(raw: string, unit: string | undefined): number {
   return n * (UNIT[u] ?? 1);
 }
 
+const PHONE = /(?<!\d)0\d{1,2}[-\s]?\d{3}[-\s]?\d{3,4}(?!\d)/g;
+const NOT_MONEY = /(ห้อง(เลขที่)?|เลขที่|ชั้น|ซอย|ซ\.|room|unit|no\.?)\s*$/i;
+
 export function budgetOf(text: string): { min: number; max: number } | null {
   const values: number[] = [];
-  for (const line of text.split(/\n/)) {
-    if (!MONEY_HINT.test(line)) continue;
-    for (const m of line.matchAll(MONEY)) {
-      const unit = m[3];
-      // A bare number needs a money word on its line and at least 4 digits ("2 ห้องนอน" is not money).
-      if (!unit && m[1].replace(/[,.]/g, '').length < 4) continue;
+  // Phone numbers go first, so "โทร 081-234-5678" never reads as 5,678 baht.
+  const clean = text.replace(PHONE, (m) => ' '.repeat(m.length));
+  for (const m of clean.matchAll(MONEY)) {
+    const unit = m[3];
+    const start = m.index ?? 0;
+    const end = start + m[0].length;
+    // A bare number needs a money word within a few characters and at least 4 digits ("2 ห้องนอน" is not money),
+    // and never follows a room, floor or street label.
+    const around = clean.slice(Math.max(0, start - 14), Math.min(clean.length, end + 12));
+    if (!unit && (!MONEY_HINT.test(around) || m[1].replace(/[,.]/g, '').length < 4)) continue;
+    if (NOT_MONEY.test(clean.slice(Math.max(0, start - 12), start))) continue;
+    {
       const digits = (m[1] + (m[2] ?? '')).replace(/\D/g, '');
-      if (!unit && /^0\d{8,9}$/.test(m[1].replace(/\D/g, ''))) continue; // a phone number
       if (digits.length > 12) continue;
       for (const raw of [m[1], m[2]].filter(Boolean) as string[]) {
         const v = amount(raw, unit);
@@ -66,16 +80,20 @@ export function budgetOf(text: string): { min: number; max: number } | null {
 }
 
 export function bedroomsOf(text: string): number | null {
-  if (/สตูดิโอ|studio/i.test(text)) return 0;
-  const m = text.match(/(\d)\s*(ห้องนอน|นอน|bed(room)?s?\b|br\b)/i);
-  return m ? Number(m[1]) : null;
+  const m = text.match(/(?<!\d)(\d{1,2})\s*(ห้องนอน|นอน|bed(room)?s?\b|br\b)/i);
+  if (m) return Number(m[1]);
+  return /สตูดิโอ|studio/i.test(text) ? 0 : null;
 }
 
 export function areasOf(text: string): Area[] {
   const found: Area[] = [];
   let rest = text;
   for (const a of AREA_LIST) {
-    if (rest.includes(a.district)) {
+    // A short name ("เสนา") must stand alone, or it matches inside a project name ("เสนาคิทท์").
+    const hit = a.district.length <= 4
+      ? new RegExp(`(^|[\\s,.(/\\-]|เขต|อ\\.|อำเภอ|แขวง|ย่าน)${a.district}($|[\\s,.)/\\-])`).test(rest)
+      : rest.includes(a.district);
+    if (hit) {
       found.push(a);
       rest = rest.split(a.district).join(' '); // "บางนา" inside "บางนาใต้"? longest first, then blanked out
       if (found.length === 3) break;
@@ -85,9 +103,10 @@ export function areasOf(text: string): Area[] {
 }
 
 export function classify(text: string): Lead {
-  const intent = INTENTS.find(([, re]) => re.test(text))?.[0] ?? null;
+  const coagent = COAGENT.test(text) && !NO_COAGENT.test(text);
+  const intent = INTENTS.find(([, re]) => re.test(text))?.[0] ?? (coagent ? 'coagent' : null);
   const property_type = TYPES.find(([, re]) => re.test(text))?.[0] ?? 'unknown';
-  return { intent, property_type, budget_thb: budgetOf(text), bedrooms: bedroomsOf(text), areas: areasOf(text) };
+  return { intent, coagent, property_type, budget_thb: budgetOf(text), bedrooms: bedroomsOf(text), areas: areasOf(text) };
 }
 
 /** A lead when forced with #p, or when an intent comes with a property type or a budget. */
@@ -96,7 +115,11 @@ export function isLead(text: string, lead: Lead): boolean {
   return lead.intent !== null && (lead.property_type !== 'unknown' || lead.budget_thb !== null);
 }
 
-const POST_PATH = /\/(groups\/|posts\/|permalink|story\.php|photo|photos\/|reel\/|p\/|share\/|watch|videos\/|marketplace\/)/;
+const META_HOSTS = ['facebook.com', 'fb.com', 'fb.watch', 'instagram.com', 'instagr.am', 'threads.com', 'threads.net'];
+// A real post: group/page posts, permalinks, photos, reels, videos, shares, Marketplace items, IG /p/, Threads /post/.
+const POST_PATH = /\/(posts\/|permalink|story\.php|photo|photos\/|reel\/|p\/|share\/|watch|videos\/|marketplace\/item|post\/)/;
+// Not a person: a group's or Marketplace's own page.
+const NOT_PROFILE = /^\/(groups|marketplace|pages|events|hashtag|explore|search)(\/|$)/;
 
 /** Tier 3: the first Meta post link. Tier 1: a Meta link that is not a post, group, photo or share link. */
 export function linksSplit(links: string[]): { post_url: string | null; profile_url: string | null } {
@@ -109,11 +132,11 @@ export function linksSplit(links: string[]): { post_url: string | null; profile_
     } catch {
       continue;
     }
-    const host = u.hostname.toLowerCase().replace(/^(www|m|web|mbasic)\./, '');
-    if (!['facebook.com', 'fb.com', 'instagram.com', 'threads.com', 'threads.net'].includes(host)) continue;
-    const isPost = POST_PATH.test(u.pathname + (u.pathname.endsWith('/') ? '' : '/')) || u.pathname.includes('/post/');
-    if (isPost) post ??= raw;
-    else if (u.pathname.length > 1 || u.searchParams.has('id')) profile ??= raw;
+    const host = u.hostname.toLowerCase().replace(/^(www|m|web|mbasic|touch)\./, '');
+    if (!META_HOSTS.includes(host)) continue;
+    const path = u.pathname.endsWith('/') ? u.pathname : `${u.pathname}/`;
+    if (host === 'fb.watch' || POST_PATH.test(path)) post ??= raw;
+    else if (!NOT_PROFILE.test(u.pathname) && (u.pathname.length > 1 || u.searchParams.has('id'))) profile ??= raw;
   }
   return { post_url: post, profile_url: profile };
 }
@@ -137,10 +160,13 @@ const baht = (n: number) => n.toLocaleString('en-US');
 
 export function leadReply(lead: Lead, links: { post_url: string | null; profile_url: string | null }, captureId: string,
   contacts: { phones: string[]; line_ids: string[] } | null): string {
-  const lines = [`ลีดอสังหาฯ · ${lead.intent ? INTENT_TH[lead.intent] : 'ไม่ทราบความต้องการ'} ${TYPE_TH[lead.property_type]}`];
+  const coagent = lead.coagent && lead.intent !== 'coagent' ? ' · รับ co-agent' : '';
+  const lines = [`ลีดอสังหาฯ · ${lead.intent ? INTENT_TH[lead.intent] : 'ไม่ทราบความต้องการ'} ${TYPE_TH[lead.property_type]}${coagent}`];
+  // The district median comes from condo projects only: shown for condo-like leads, never for a house or land.
+  const condoLike = ['condo', 'apartment', 'unknown'].includes(lead.property_type);
   if (lead.areas.length) {
     for (const a of lead.areas) {
-      const price = a.median ? ` · ราคาประเมินกลาง ${baht(a.median)} บ./ตร.ม.` : '';
+      const price = condoLike && a.median ? ` · ราคาประเมินห้องชุดกลางของเขต ${baht(a.median)} บ./ตร.ม.` : '';
       lines.push(`ทำเล: ${a.district} (${a.province})${price}`);
       lines.push(`${SITE}/p/${a.province_slug}/d/${a.slug}/`);
     }
@@ -152,12 +178,16 @@ export function leadReply(lead: Lead, links: { post_url: string | null; profile_
     lines.push(`งบ/ราคา: ${min === max ? baht(min) : `${baht(min)}–${baht(max)}`} บาท`);
   }
   if (lead.bedrooms !== null) lines.push(`ห้องนอน: ${lead.bedrooms === 0 ? 'สตูดิโอ' : lead.bedrooms}`);
-  lines.push(`โพสต์: ${links.post_url ?? 'ไม่มีลิงก์'}`);
-  if (links.profile_url) lines.push(`โปรไฟล์: ${links.profile_url}`);
+  lines.push(`โพสต์: ${links.post_url ? cut(links.post_url) : 'ไม่มีลิงก์'}`);
+  if (links.profile_url) lines.push(`โปรไฟล์: ${cut(links.profile_url)}`);
   if (contacts && (contacts.phones.length || contacts.line_ids.length)) {
     lines.push(`ติดต่อ: ${[...contacts.phones, ...contacts.line_ids.map((l) => `LINE ${l}`)].join(', ')}`);
   }
   lines.push('ราคาประเมินกรมธนารักษ์ ไม่ใช่ราคาตลาด · ลบ: ตอบกลับด้วย #del');
   lines.push(captureId);
-  return lines.join('\n');
+  // Telegram refuses a message over 4,096 characters: keep the head and always the capture id.
+  const body = lines.join('\n');
+  return body.length <= 4000 ? body : `${body.slice(0, 3900)}\n…\n${captureId}`;
 }
+
+const cut = (url: string) => (url.length <= 300 ? url : `${url.slice(0, 300)}…`);

@@ -22,19 +22,34 @@ the lead.
 2. **Fields** (Thai text, deterministic rules in `workers/meta-capture/src/property.ts`, no AI call, so nothing
    leaves the Worker):
    - `intent`: `want_rent` (หาเช่า, ต้องการเช่า, อยากเช่า), `want_buy` (หาซื้อ, ต้องการซื้อ), `offer_rent`
-     (ให้เช่า, ปล่อยเช่า, for rent), `offer_sale` (ขาย, ขายดาวน์, for sale), or `coagent` (รับ co-agent,
-     โคเอเจน). Demand wins over supply when both appear, because "หาคอนโดเช่า" contains "เช่า".
+     (ให้เช่า, ปล่อยเช่า, หาคนเช่า, หาผู้เช่า, for rent), `offer_sale` (ขาย, ขายดาวน์, หาคนซื้อ, for sale), or
+     `coagent`. An owner looking for a tenant or buyer is supply. Demand wins over plain supply words,
+     because "หาคอนโดเช่า" contains "เช่า".
+   - `coagent`: a flag, true when the post accepts co-agents. "ไม่รับ co-agent" makes it false. It is
+     the intent only when the post says nothing else.
    - `property_type`: condo, house, townhouse, land, apartment or unknown.
    - `budget_thb`: the smallest and largest money figure. It understands 15,000 / 15k / 1.5 ล้าน / 2-3 ล้าน
-     / หมื่น / พัน, and keeps values from 1,000 to 1,000,000,000.
-   - `bedrooms`: "2 ห้องนอน", "2 นอน", "2 bed", or studio (0).
+     / หมื่น / พัน, and keeps values from 1,000 to 1,000,000,000. Phone numbers are removed first. A bare
+     number needs a money word close to it and at least 4 digits, and it is skipped after a room, floor or
+     street label.
+   - `bedrooms`: "2 ห้องนอน", "10 ห้องนอน", "2 นอน", "2 bed", or studio (0) when no count is given.
    - `areas`: the district names the property marts know (`src/property-areas.json`, generated from Gold by
-     `infra/scripts/data_lake/property_areas_export.py`), longest name first, at most 3. Each area comes
-     with the district median appraisal from the marts.
-3. **Instant reply** (one reply per capture, replacing the plain `เก็บแล้ว`): intent and type, area with the
-   district median (labelled as the Treasury appraisal, not the market price), budget, bedrooms, the post
-   link, the profile link when kept, and the capture id. `#del` as a reply removes the capture and the lead.
-4. **Lead record**: R2 `meta/leads/property/<capture_id>.json` in `x-intel-lake`, written once.
+     `infra/scripts/data_lake/property_areas_export.py`), longest name first, at most 3. A name of
+     up to 4 letters must stand alone, after a space, `เขต` or `อ.`, so that "เสนา" is not read inside
+     "เสนาคิทท์". Each area comes with the district median appraisal of condo units from the marts.
+3. **Instant reply** (one reply per capture, replacing the plain `เก็บแล้ว`): intent and type, a co-agent
+   mark, the area with its link on the property site, budget, bedrooms, the post link, the profile link when
+   kept, and the capture id. The district's median condo appraisal is shown only for condo, apartment and
+   unknown types, labelled as the Treasury appraisal of condo units and not the market price. It is never
+   shown for a house or land. Links over 300 characters are cut, and the reply stays under Telegram's 4,096
+   characters with the capture id last. In an album where an uncaptioned photo arrived first, the plain ack
+   has already gone out, so the lead gets its own reply, once (marker `lead_ack`).
+4. **Lead record**: R2 `meta/leads/property/<capture_id>.json` in `x-intel-lake`, written once. Area entries
+   keep the median that was shown.
+5. **Delete**: `#del` as a reply writes a tombstone `meta/leads/property/deleted/<capture_id>` and deletes
+   the lead, plus every other lead with the same post link, since the cron merges shares of one post. A
+   resent update, or a write still in flight, never brings a deleted lead back: the Worker checks the
+   tombstone before writing and again after.
 
 ## The poster: three tiers (owner, 2026-11-30, "1 2 3")
 
@@ -46,8 +61,9 @@ the lead.
 
 - Purpose: to answer the poster's own published request to rent, buy, let or sell, once, through the channel
   they published. No marketing list, no resale, and no message to anyone who did not post a request.
-- Retention: lead records are deleted after 90 days by the R2 lifecycle rule `property-leads-90d` on
-  `meta/leads/property/`, or at once with `#del`. An opt-out is a `#del` on that lead. The raw landing copy
+- Retention: lead records and tombstones are deleted after 90 days, by the R2 lifecycle rule
+  `property-leads-90d` on `meta/leads/property/` and by the Worker's daily cron trigger (`scheduled`,
+  20:17 UTC) as a backup. A lead also goes at once with `#del`. An opt-out is a `#del` on that lead. The raw landing copy
   keeps the meta-intake rule of 30 days.
 - The bot replies only to chats in `META_CAPTURE_CHAT_IDS`, so leads reach only the owner and the team chats
   added there.
