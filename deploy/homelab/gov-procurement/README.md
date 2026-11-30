@@ -31,11 +31,14 @@ keep it apart from the e-GP run. Spec: `docs/specs/jobs-thai-pay-growth.md`. Ins
 `property-gov.timer` (daily 05:40 Asia/Bangkok; each source is asked at most once a week) runs `property-gov-run.sh`: the same checkout and env
 file, then `property_gov.py`, which refreshes the Treasury Department condo and building appraisal
 files and the NHIC housing transfer table in Bronze. It asks each dataset at most once a week, reads
-robots.txt first and keeps its Crawl-Delay. Spec: `docs/specs/property-gov.md`. Install with the files
-below, then `systemctl --user enable --now property-gov.timer`. For a manual refresh inside the week:
-`ssh $H 'cd ~/jobs/data-lake-pipelines && set -a && . ~/.config/gov-procurement/env && .venv/bin/python infra/scripts/data_lake/property_gov.py --force'`.
+robots.txt first and keeps its Crawl-Delay. It has its own checkout and venv
+(`~/jobs/data-lake-pipelines-property`) so it never moves the revision under the e-GP and NSO jobs, and a
+`flock` so two runs never overlap. Spec: `docs/specs/property-gov.md`. Install with the commands below.
+For a manual refresh inside the week, go through the wrapper so the lock applies:
+`ssh $H '~/.local/bin/property-gov-run.sh --force'`.
 
 ```bash
+ssh $H '[ -d ~/jobs/data-lake-pipelines-property/.git ] || git clone -q https://github.com/bookchaowalit/data-lake-pipelines.git ~/jobs/data-lake-pipelines-property'
 scp -q $D/property-gov-run.sh $H:.local/bin/ && ssh $H 'chmod 755 ~/.local/bin/property-gov-run.sh'
 scp -q $D/property-gov.service $D/property-gov.timer $H:.config/systemd/user/
 ssh $H 'systemctl --user daemon-reload && systemctl --user enable --now property-gov.timer'

@@ -109,7 +109,12 @@ class PropertyGovError(RuntimeError):
 
 def _check_url(url: str) -> urllib.parse.SplitResult:
     parts = urllib.parse.urlsplit(url)
-    if parts.scheme != "https" or (parts.hostname or "") not in ALLOWED_HOSTS:
+    try:
+        port = parts.port
+    except ValueError:
+        raise PropertyGovError("url not allowed") from None
+    # Port 443 only, so the robots.txt read from https://<host>/ is the one for the service we call.
+    if parts.scheme != "https" or (parts.hostname or "") not in ALLOWED_HOSTS or port not in (None, 443):
         raise PropertyGovError("url not allowed")
     return parts
 
@@ -171,14 +176,25 @@ class Polite:
 
     def _rules(self, host: str) -> Robots:
         if host not in self._robots:
-            try:
-                text = self._fetch(f"https://{host}/robots.txt").decode("utf-8", errors="replace")
-            except PropertyGovError as exc:
-                if str(exc) == "HTTP 404":  # no robots.txt: everything allowed
-                    text = ""
-                else:
-                    self._robots[host] = None
-                    raise PropertyGovError("robots unreadable") from None
+            text: str | None = None
+            url = f"https://{host}/robots.txt"
+            for _ in range(MAX_REDIRECTS + 1):  # RFC 9309: follow up to five redirects; we allow three
+                try:
+                    text = self._fetch(url).decode("utf-8", errors="replace")
+                    break
+                except Redirect as hop:
+                    url = urllib.parse.urljoin(url, hop.location)
+                    try:
+                        _check_url(url)  # only to https:443 on an allowed host
+                    except PropertyGovError:
+                        break
+                except PropertyGovError as exc:
+                    if str(exc) == "HTTP 404":  # no robots.txt: everything allowed
+                        text = ""
+                    break
+            if text is None:
+                self._robots[host] = None
+                raise PropertyGovError("robots unreadable")
             parser = Robots(text, ROBOTS_AGENT)
             self._robots[host] = None if parser.too_large else parser  # too large: fail closed
             self._last[host] = self._clock()
@@ -253,14 +269,18 @@ def validate_csv(raw: bytes, dataset: Dataset) -> int:
     except UnicodeDecodeError:
         raise PropertyGovError("not the expected encoding") from None
     text = text.lstrip("﻿")
-    reader = csv.DictReader(io.StringIO(text))
+    reader = csv.DictReader(io.StringIO(text), strict=True)  # an unclosed quote is an error, not a field
     header = [name.strip() for name in (reader.fieldnames or [])]
     missing = [c for c in dataset.columns if c not in header]
     if missing:
         raise PropertyGovError(f"missing columns: {', '.join(missing)}")
     reader.fieldnames = header
     rows = bad = 0
-    for row in reader:
+    try:
+        all_rows = list(reader)
+    except csv.Error:
+        raise PropertyGovError("malformed CSV") from None
+    for row in all_rows:
         rows += 1
         if dataset.numeric:
             value = (row.get(dataset.numeric) or "").strip().replace(",", "")
@@ -278,9 +298,9 @@ def validate_csv(raw: bytes, dataset: Dataset) -> int:
 
 def validate_json(raw: bytes, dataset: Dataset) -> int:
     try:
-        body = json.loads(raw)
+        body = json.loads(raw.decode("utf-8"))  # the manifest says utf-8, so the bytes must be utf-8
         items = body["result"]["items"]
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError):  # UnicodeDecodeError is a ValueError
         raise PropertyGovError("answer not understood") from None
     if body.get("success") is not True or not isinstance(items, list):
         raise PropertyGovError("answer not successful")
@@ -387,43 +407,61 @@ def _refresh(store: ObjectStore, polite: Polite, name: str, dataset: Dataset, no
 
 
 def run(store: ObjectStore, fetch: Fetch, now: datetime, *, force: bool = False,
-        only: list[str] | None = None, sleep: Callable[[float], None] = time.sleep) -> dict[str, dict[str, Any]]:
-    """Refresh each due dataset; one failing source never stops the others."""
+        only: list[str] | None = None, sleep: Callable[[float], None] = time.sleep,
+        clock: Callable[[], datetime] | None = None) -> dict[str, dict[str, Any]]:
+    """Refresh each due dataset; one failing source, or one unreadable state, never stops the others.
+
+    ``now`` is the time of the first dataset; ``clock`` (the CLI passes the wall clock) gives each later dataset
+    its own time, so a long download before it cannot shorten its 7-day interval.
+    """
     polite = Polite(fetch, sleep=sleep)
     report: dict[str, dict[str, Any]] = {}
+    first = True
     for name, dataset in DATASETS.items():
         if only and name not in only:
             continue
-        latest = _latest_check(store, name)
-        attempted = _latest_attempt(store, name)
-        entry: dict[str, Any]
-        if not force and attempted is not None and now - attempted < REFRESH:
-            failed = _last_attempt_failed(store, name)
-            entry = {"status": ("fallback" if latest else "missing") if failed else ("cached" if latest else "missing")}
-            if failed:
-                entry["error"] = failed
-        else:
-            # Reserve the attempt before any request, so a run killed mid-way still counts as an attempt.
-            # The token makes the marker unique: when another process wrote this second's marker, we stand down.
-            # Runs in different seconds are kept apart by the homelab wrapper's flock (property-gov-run.sh).
-            try:
-                store.put_bytes(f"{_state_prefix(name)}attempted_at={_stamp(now)}.json",
-                                (json.dumps({"started": True, "token": os.urandom(8).hex()}) + "\n").encode(),
-                                content_type="application/json")
-            except StorageConflict:
-                report[name] = {"status": "busy"}
-                continue
-            try:
-                latest, status = _refresh(store, polite, name, dataset, now, latest)
-                entry = {"status": status}
-            except Exception as exc:  # noqa: BLE001 - one source being down must not stop the rest
-                reason = str(exc) if isinstance(exc, PropertyGovError) else type(exc).__name__
-                _put_json(store, f"{_state_prefix(name)}failed_at={_stamp(now)}.json", {"error": reason}, marker=True)
-                entry = {"status": "fallback" if latest else "missing", "error": reason}
-        if latest:
-            entry.update(key=latest["bronze_key"], rows=latest["rows"])
-        report[name] = entry
+        current = now if first or clock is None else clock()
+        first = False
+        try:
+            report[name] = _run_one(store, polite, name, dataset, current, force=force)
+        except Exception as exc:  # noqa: BLE001 - state unreadable or unwritable: report it, ask nothing, go on
+            report[name] = {"status": "missing", "error": f"state: {type(exc).__name__}"}
     return report
+
+
+def _run_one(store: ObjectStore, polite: Polite, name: str, dataset: Dataset, now: datetime, *,
+             force: bool) -> dict[str, Any]:
+    latest = _latest_check(store, name)
+    attempted = _latest_attempt(store, name)
+    entry: dict[str, Any]
+    if not force and attempted is not None and now - attempted < REFRESH:
+        failed = _last_attempt_failed(store, name)
+        entry = {"status": ("fallback" if latest else "missing") if failed else ("cached" if latest else "missing")}
+        if failed:
+            entry["error"] = failed
+    else:
+        # Reserve the attempt before any request, so a run killed mid-way still counts as an attempt.
+        # The token makes the marker unique: when another process wrote this second's marker, we stand down.
+        # Runs in different seconds are kept apart by the homelab wrapper's flock (property-gov-run.sh).
+        try:
+            store.put_bytes(f"{_state_prefix(name)}attempted_at={_stamp(now)}.json",
+                            (json.dumps({"started": True, "token": os.urandom(8).hex()}) + "\n").encode(),
+                            content_type="application/json")
+        except StorageConflict:
+            return {"status": "busy"}
+        try:
+            latest, status = _refresh(store, polite, name, dataset, now, latest)
+            entry = {"status": status}
+        except Exception as exc:  # noqa: BLE001 - one source being down must not stop the rest
+            reason = str(exc) if isinstance(exc, PropertyGovError) else type(exc).__name__
+            entry = {"status": "fallback" if latest else "missing", "error": reason}
+            try:
+                _put_json(store, f"{_state_prefix(name)}failed_at={_stamp(now)}.json", {"error": reason}, marker=True)
+            except Exception:  # noqa: BLE001 - the attempted_at marker already stops a retry this week
+                pass
+    if latest:
+        entry.update(key=latest["bronze_key"], rows=latest["rows"])
+    return entry
 
 
 def main() -> int:
@@ -436,7 +474,7 @@ def main() -> int:
         print(json.dumps({"status": "failed", "error": "no data lake URI"}))
         return 2
     report = run(ObjectStore(args.data_lake_uri), http_fetch(), datetime.now(timezone.utc),
-                 force=args.force, only=args.only)
+                 force=args.force, only=args.only, clock=lambda: datetime.now(timezone.utc))
     ok = all(entry["status"] in ("fresh", "cached", "unchanged", "busy") for entry in report.values())
     print(json.dumps({"status": "ok" if ok else "degraded", "datasets": report}, sort_keys=True, ensure_ascii=False))
     return 0 if ok else 1

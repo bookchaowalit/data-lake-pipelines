@@ -4,7 +4,9 @@
 # writes Bronze only. Same checkout and env file as gov-procurement (README.md); counts, keys and error classes only.
 set -uo pipefail
 
-REPO_DIR="${GOV_PROC_REPO:-$HOME/jobs/data-lake-pipelines}"
+# Its own checkout and venv, so the e-GP and NSO jobs (which share ~/jobs/data-lake-pipelines) never see this one
+# move the revision under them, even when systemd starts missed runs together.
+REPO_DIR="${PROPERTY_GOV_REPO:-$HOME/jobs/data-lake-pipelines-property}"
 ENV_FILE="${GOV_PROC_ENV_FILE:-$HOME/.config/gov-procurement/env}"
 EXPECTED_ORIGIN="https://github.com/bookchaowalit/data-lake-pipelines.git"
 log() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
@@ -33,7 +35,8 @@ command -v aws >/dev/null || fail "aws CLI missing (uv tool install awscli)"
 cd "$REPO_DIR" || fail "cd"
 uv sync --quiet --frozen --no-dev || fail "uv sync"
 
-out="$(.venv/bin/python infra/scripts/data_lake/property_gov.py 2>/dev/null)"
+# Extra arguments (for example --force for a manual refresh) go to the collector, inside the lock.
+out="$(.venv/bin/python infra/scripts/data_lake/property_gov.py "$@" 2>/dev/null)"
 code=$?
 log "property-gov ${out:-none} exit $code"
 exit "$code"

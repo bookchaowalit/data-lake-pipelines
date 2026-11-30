@@ -53,8 +53,10 @@ delay can never push a refresh a whole week late; the script decides whether a s
 government hosts refuse GitHub-hosted runners: opend.data.go.th and the NSO already do.
 
 - **Politeness**: https only, and only to `data.go.th`, `catalog.treasury.go.th` and
-  `nhicservices.nha.co.th`. Redirects are never followed by the HTTP client. Each hop is a new
-  request with the same allowlist, robots and delay checks, at most 3 hops. User-Agent
+  `nhicservices.nha.co.th`. Port 443 only, so the robots.txt read for a host covers
+  the service actually called. Redirects are never followed by the HTTP client. Each hop is a new
+  request with the same allowlist, robots and delay checks, at most 3 hops. A redirect of robots.txt
+  itself is followed the same way, to https:443 on an allowed host, up to 3 hops. User-Agent
   `data-lake-pipelines-property-gov/1.0 (+https://bookchaowalit.com/crawler)`. robots.txt is read
   first with the gateway's RFC 9309 matcher (`crawl_gateway.robots`: the longest rule wins, decimal
   Crawl-delay). A disallow, an unreadable file or an oversized file stops that host, and a 404 means
@@ -67,12 +69,18 @@ government hosts refuse GitHub-hosted runners: opend.data.go.th and the NSO alre
   `fallback` (with the error, or `interrupted`) when the last attempt did not end in a good check,
   never `cached`. The marker is a write-once object with a random token. If another process already
   wrote the marker for that second, this run stands down (`busy`). On the homelab the wrapper also
-  takes a `flock`, so runs in different seconds never overlap either. The Treasury CSVs are found through data.go.th `package_show`, which
+  takes a `flock` (a manual `--force` goes through the wrapper too), so runs in different seconds
+  never overlap either. The wrapper uses its own checkout and venv, `~/jobs/data-lake-pipelines-property`,
+  so it never changes the revision under the e-GP and NSO jobs. Each dataset's 7 days are counted from
+  the time that dataset itself was reached in the run, not from when the process started. If the state
+  of one dataset cannot be read or reserved, that dataset reports `missing` with a `state:` error and
+  is not asked; the others still run. The Treasury CSVs are found through data.go.th `package_show`, which
   picks the newest CSV resource served from catalog.treasury.go.th (catalog.treasury.go.th disallows
   its own `/api/`, so its CKAN API is never used). When the URL and a real `last_modified` match the last good
   copy, the file is not downloaded again (status `unchanged`). Without `last_modified` the file is
   always downloaded; `created` is only used to pick the newest resource.
-- **Checks before landing**: the file decodes in its encoding and has the required columns. The
+- **Checks before landing**: the file decodes in its encoding and has the required columns. The CSV is parsed
+  strictly: an unclosed quote fails the file. The NHIC answer must be UTF-8 JSON. The
   price column holds a finite number in at least 99 % of rows; blank, missing, NaN and infinite values
   count as bad (the 2026-11-30 files have none). Minimum rows: condo 10,000, building 500, NHIC 500
   non-blank items, because the API pads its list with blank rows. A file that fails is not landed, and

@@ -463,12 +463,60 @@ class PropertyGovTests(unittest.TestCase):
         self.assertEqual(report["nhic-house-transfer"], {"status": "busy"})
         self.assertEqual(web.calls, [])
 
+    def test_unclosed_quote_is_malformed(self) -> None:
+        dataset = pg.DATASETS["treasury-building-valuation"]
+        body = building_csv(rows=600) + b'999,"broken'
+        with self.assertRaises(pg.PropertyGovError) as caught:
+            pg.validate_csv(body, dataset)
+        self.assertEqual(str(caught.exception), "malformed CSV")
+
+    def test_nhic_answer_must_be_utf8(self) -> None:
+        with self.assertRaises(pg.PropertyGovError):
+            pg.validate_json(nhic_json().decode("utf-8").encode("utf-16"), pg.DATASETS["nhic-house-transfer"])
+
+    def test_each_dataset_counts_its_week_from_its_own_time(self) -> None:
+        times = iter([NOW + timedelta(minutes=30), NOW + timedelta(minutes=60)])
+        self.run_once(FakeWeb(default_pages()), clock=lambda: next(times))
+        # 7 days after the process start but before 7 days after NHIC was reached (minute 60): not due.
+        web = FakeWeb(default_pages())
+        later = iter([NOW + timedelta(days=7, minutes=1), NOW + timedelta(days=7, minutes=2)])
+        report = self.run_once(web, NOW + timedelta(days=7), only=None, clock=lambda: next(later))
+        self.assertEqual(report["nhic-house-transfer"]["status"], "cached")
+        self.assertNotIn(NHIC_URL, web.calls)
+
+    def test_unreadable_state_skips_only_that_dataset(self) -> None:
+        original = self.store.list_keys
+
+        def flaky(prefix: str = "") -> list[str]:
+            if "treasury-condo-valuation" in prefix:
+                raise OSError("R2 down")
+            return original(prefix)
+
+        self.store.list_keys = flaky  # type: ignore[method-assign]
+        web = FakeWeb(default_pages())
+        report = self.run_once(web)
+        self.assertEqual(report["treasury-condo-valuation"], {"status": "missing", "error": "state: OSError"})
+        self.assertEqual(report["nhic-house-transfer"]["status"], "fresh")
+        self.assertNotIn(CONDO_URL, web.calls)
+
+    def test_robots_redirect_is_followed_inside_the_allowlist(self) -> None:
+        moved = "https://catalog.treasury.go.th/static/robots.txt"
+        pages = default_pages(**{"https://catalog.treasury.go.th/robots.txt": pg.Redirect(moved),
+                                 moved: b"User-agent: *\nDisallow: /dataset/\n"})
+        report = self.run_once(FakeWeb(pages))
+        self.assertEqual(report["treasury-condo-valuation"]["error"], "robots disallow")
+        off = default_pages(**{"https://catalog.treasury.go.th/robots.txt": pg.Redirect("https://evil.example/r")})
+        report = self.run_once(FakeWeb(off), NOW + timedelta(minutes=1), force=True)
+        self.assertEqual(report["treasury-condo-valuation"]["error"], "robots unreadable")
+
     def test_only_allowed_hosts_and_https(self) -> None:
         fetch = pg.http_fetch()
         for url in (
             "http://data.go.th/x",
             "https://example.com/x",
             "https://data.go.th.evil.example/x",
+            "https://data.go.th:8443/x",
+            "https://data.go.th:bad/x",
         ):
             with self.subTest(url), self.assertRaises(pg.PropertyGovError):
                 fetch(url)
