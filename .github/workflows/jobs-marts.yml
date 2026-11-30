@@ -8,8 +8,8 @@
 # to Cloudflare Pages (jobs-insights.pages.dev, behind Cloudflare Access) when the Gold run is
 # not the one already live.
 #
-# The run also reads two NSO Labour Force Survey tables (at most once a day, Bronze copy when the NSO is down) for
-# the Thai pay × growth mart (docs/specs/jobs-thai-pay-growth.md).
+# The run also reads the Bronze copies of two NSO Labour Force Survey tables for the Thai pay × growth mart
+# (docs/specs/jobs-thai-pay-growth.md); the homelab refreshes them, since the NSO refuses GitHub-hosted runners.
 #
 # Public repository: GitHub-hosted runner, and the log is public, so only counts and object
 # keys are printed. Failures and stale data reach Telegram through the uptime Worker
@@ -68,6 +68,9 @@ jobs:
           AWS_DEFAULT_REGION: auto
           DATA_LAKE_CLOUD_WRITE_ENABLED: "true"
           SOLO_EMPIRE_DATA_LAKE_URI: ${{ secrets.JOB_DATA_LAKE_URI }}
+          # The NSO answers GitHub-hosted runners with errors: the homelab refreshes its Bronze copies
+          # (deploy/homelab/gov-procurement) and this run only reads them.
+          SOLO_EMPIRE_NSO_FETCH: "0"
         run: |
           set +e
           # Dagster materializes the jobs assets (jobs_marts.py run + asset checks + lineage JSON)

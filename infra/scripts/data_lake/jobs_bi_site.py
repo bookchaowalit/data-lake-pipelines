@@ -619,18 +619,21 @@ def _pay_growth_chart(overall: float | None, points: list[dict[str, Any]], words
         return b[0] < px < b[2] and b[1] < py < b[3]
 
     def leader(x: float, y: float, tx: float, ty: float) -> list[tuple[float, float]]:
-        """Points every 2px along a leader, leaving out the part on its own dot (any other dot still counts)."""
+        """Points every 2px along the whole leader, from its dot to its label."""
         length = ((tx - x) ** 2 + (ty - y) ** 2) ** 0.5
-        own = (x - 9, y - 9, x + 9, y + 9)
-        points = [(x + (tx - x) * i * 2 / length, y + (ty - y) * i * 2 / length) for i in range(int(length // 2) + 1)]
-        return [p for p in points if not inside(p[0], p[1], own)]
+        return [(x + (tx - x) * i * 2 / length, y + (ty - y) * i * 2 / length) for i in range(int(length // 2) + 1)]
 
-    def clear(box: tuple[float, float, float, float], line: list[tuple[float, float]]) -> bool:
+    def clear(
+        box: tuple[float, float, float, float],
+        line: list[tuple[float, float]],
+        own: tuple[float, float, float, float] | None = None,
+    ) -> bool:
         if box[0] < left or box[2] > width - right or box[1] < top or box[3] > top + plot_h:
             return False
         if any(inside(px, py, box) for px, py in leader_points):
             return False
-        if any(inside(px, py, b) for px, py in line for b in placed):  # its leader crosses no label or dot
+        # Its leader crosses no label and no dot but its own, along its whole length.
+        if any(inside(px, py, b) for px, py in line for b in placed if b != own):
             return False
         return all(box[2] <= b[0] or box[0] >= b[2] or box[3] <= b[1] or box[1] >= b[3] for b in placed + fixed)
 
@@ -674,7 +677,7 @@ def _pay_growth_chart(overall: float | None, points: list[dict[str, Any]], words
              and clear(box(*c), [])
              or (c[1] or c[2])
              and not crosses_leader(x, y, anchor_x(c[0], c[2]), y + c[1])
-             and clear(box(*c), leader(x, y, anchor_x(c[0], c[2]), y + c[1]))),
+             and clear(box(*c), leader(x, y, anchor_x(c[0], c[2]), y + c[1]), (x - 9, y - 9, x + 9, y + 9))),
             None,
         )
         tip = f"<title>{escape(point['family'])}: {detail}</title>"
@@ -881,7 +884,8 @@ def render_thai_pay_growth(snapshot: Snapshot) -> str:
             f"<tr><th scope=\"row\">{escape(name)}</th>"
             f"<td class=\"num\">{_fmt_baht(row['wage_baht'])}</td>"
             f"<td class=\"num\">{_fmt_pct1(_relative(growth, overall))}</td><td class=\"num\">{_fmt_pct1(growth)}</td>"
-            f"<td class=\"num\">{_fmt_thousand(now)}</td><td class=\"num\">{_fmt_thousand(prev)}</td></tr>"
+            f"<td class=\"num\">{_fmt_thousand(now if int(row['quarters_4q']) == 4 else None)}</td>"
+            f"<td class=\"num\">{_fmt_thousand(prev if int(row['quarters_prev_4q']) == 4 else None)}</td></tr>"
         )
     body.append(
         _table(

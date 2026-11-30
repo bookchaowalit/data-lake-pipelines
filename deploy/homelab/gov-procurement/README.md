@@ -15,7 +15,9 @@ Actions. Owner decision 2026-11-29. Spec: `docs/specs/gov-procurement.md`.
 The script refuses an env file that is not mode 600, a checkout with local changes or another
 origin, then fetches `main`, runs `uv sync --frozen --no-dev` and the capture with
 `--require-cloud`, then the Silver/Gold marts (`gov_procurement_marts.py`, dbt in the same venv),
-logs counts only and posts heartbeat `gov-procurement` (uptime Worker, 26 h).
+logs counts only and posts heartbeat `gov-procurement` (uptime Worker, 26 h). It also refreshes the
+NSO Labour Force Survey tables in Bronze for the jobs Thai pay × growth page (`nso_labour.py`, best effort,
+at most once a day; the NSO refuses GitHub-hosted runners too; `docs/specs/jobs-thai-pay-growth.md`).
 
 ## Install or update (from the workstation)
 

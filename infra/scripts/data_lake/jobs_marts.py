@@ -272,8 +272,12 @@ def run_jobs_marts(
             "silver_run_id": silver["silver_run_id"],
             "silver_key": silver["silver_key"],
             "record_count": silver["record_count"],
+            # "key" so the lake audit (maintenance.py) counts the Bronze CSV as referenced.
             "nso_lfs": {
-                name: {k: v for k, v in entry.items() if k in ("table", "bronze_key", "sha256")}
+                name: {
+                    "table": entry["table"],
+                    **({"key": entry["bronze_key"], "sha256": entry["sha256"]} if "bronze_key" in entry else {}),
+                }
                 for name, entry in nso_input.items()
             },
         },

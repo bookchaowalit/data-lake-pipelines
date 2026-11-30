@@ -14,6 +14,7 @@ import hashlib
 import io
 import json
 import math
+import re
 import os
 import urllib.error
 import urllib.request
@@ -21,7 +22,15 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from data_lake.storage import ObjectNotFound, ObjectStore
+import argparse
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[3]
+if str(ROOT / "infra" / "scripts") not in sys.path:
+    sys.path.insert(0, str(ROOT / "infra" / "scripts"))
+
+from data_lake.storage import ObjectNotFound, ObjectStore  # noqa: E402
 
 SOURCE = "nso-lfs"
 API = "https://catalogapi.nso.go.th/api/index"
@@ -102,6 +111,14 @@ def validate(raw: bytes, columns: tuple[str, ...]) -> int:
         raise NsoError(f"missing columns: {', '.join(missing)}")
     rows = 0
     for row in reader:
+        # The key columns the marts group by: a file whose keys do not parse would empty the mart.
+        year = (row.get("year") or "").strip()
+        if not (year.isdigit() and 2500 <= int(year) <= 2700):  # Buddhist era
+            raise NsoError("bad year")
+        if not re.search(r"[1-4]", row.get("quarter") or ""):
+            raise NsoError("bad quarter")
+        if not (row.get("region") or "").strip() or not (row.get("industry") or "").strip():
+            raise NsoError("missing region or industry")
         value = (row.get("value") or "").strip()
         if value:  # a blank cell is a suppressed figure; dbt drops it
             try:
@@ -208,3 +225,29 @@ def resolve(store: ObjectStore, fetch: Fetch | None, workdir: Path, now: datetim
             used[name].pop("bronze_key", None)
             used[name].pop("sha256", None)
     return used
+
+
+def main() -> int:
+    """Refresh the Bronze copies (at most once a day). The NSO answers GitHub-hosted runners with errors, so this
+    runs on the homelab (deploy/homelab/gov-procurement); the jobs marts run then reads the Bronze copies."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data-lake-uri", default=os.environ.get("SOLO_EMPIRE_DATA_LAKE_URI", ""))
+    args = parser.parse_args()
+    if not args.data_lake_uri:
+        print(json.dumps({"status": "failed", "error": "no data lake URI"}))
+        return 2
+    with tempfile.TemporaryDirectory(prefix="nso-lfs-") as temp_dir:
+        used = resolve(ObjectStore(args.data_lake_uri), http_fetch(), Path(temp_dir), datetime.now(timezone.utc))
+    # Statuses, keys and error classes only (the log may be public).
+    tables = {
+        name: {"status": entry["status"], "key": entry.get("bronze_key"),
+               "error": entry["error"].split(":")[0] if entry.get("error") else None}
+        for name, entry in used.items()
+    }
+    ok = all(entry["status"] in ("fresh", "cached") for entry in tables.values())
+    print(json.dumps({"status": "ok" if ok else "degraded", "tables": tables}, sort_keys=True))
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

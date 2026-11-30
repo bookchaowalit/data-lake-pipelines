@@ -70,4 +70,10 @@ marts_code=$?
 log "marts ${marts:-none} exit $marts_code"
 [ "$marts_code" -eq 0 ] || fail "marts exit $marts_code"
 
+# NSO Labour Force Survey tables for the jobs Thai pay × growth page (docs/specs/jobs-thai-pay-growth.md): the
+# NSO refuses GitHub-hosted runners, so the homelab refreshes the Bronze copies (at most once a day) and the jobs
+# marts run reads them. Best effort: a failure is logged and never fails the e-GP run.
+nso="$(.venv/bin/python infra/scripts/data_lake/nso_labour.py 2>/dev/null)"
+log "nso-lfs ${nso:-none} exit $?"
+
 heartbeat '{"ok":true,"failed":[]}' || exit 1

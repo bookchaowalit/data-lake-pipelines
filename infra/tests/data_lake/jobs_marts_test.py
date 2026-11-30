@@ -350,7 +350,7 @@ class JobsMartsTests(unittest.TestCase):
             store = ObjectStore(root)
             manifest = json.loads(store.get_bytes(result["manifest_key"]))
             self.assertEqual(
-                manifest["input"]["nso_lfs"]["wages"]["bronze_key"],
+                manifest["input"]["nso_lfs"]["wages"]["key"],
                 result["nso_lfs"]["wages"]["bronze_key"],
             )
             # The raw bytes are in Bronze unchanged (byte-order marks and all).
@@ -372,11 +372,16 @@ class JobsMartsTests(unittest.TestCase):
         from nso_fixture import employment_csv, wages_csv
 
         employment = employment_csv().decode("utf-8").splitlines()
-        # The newest quarter loses its northern manufacturing row; a southern-only quarter would read as a fall.
+        # The newest quarter has a blank northern manufacturing figure (the region still reports other
+        # industries); a Bangkok-only sum would read as a fall.
         employment = [
-            line for line in employment
-            if not (line.startswith('2569,"ไตรมาส 3",ภาคเหนือ') and f'"{MANUFACTURING}"' in line)
+            line.replace(",110.00,", ",,")
+            if line.startswith('2569,"ไตรมาส 3",ภาคเหนือ') and f'"{MANUFACTURING}"' in line else line
+            for line in employment
         ]
+        # Construction has no northern figure at all: kept, with no means.
+        employment = [line for line in employment if not (line.startswith(tuple(f"{y}," for y in range(2560, 2570)))
+                      and ",ภาคเหนือ," in line and '"การก่อสร้าง"' in line)]
         # Professional services appear twice in one quarter: averaged, not added.
         repeat = next(line for line in employment if line.startswith('2569,"ไตรมาส 2",กรุงเทพมหานคร')
                       and f'"{PROFESSIONAL}"' in line)
@@ -397,6 +402,9 @@ class JobsMartsTests(unittest.TestCase):
             self.assertEqual(rows[MANUFACTURING]["employed_k_4q"], 220.0)  # the three complete quarters
             self.assertEqual(rows[PROFESSIONAL]["employed_k_4q"], 100.0)
             self.assertIsNone(rows[PROFESSIONAL]["wage_baht"])
+            self.assertEqual(
+                (rows["การก่อสร้าง"]["employed_k_4q"], rows["การก่อสร้าง"]["quarters_4q"]), (None, 0)
+            )
             self.assertEqual(result["status"] in ("success", "stale"), True)
 
     def test_nso_is_fetched_once_a_day_and_its_outage_never_stops_gold(self):
@@ -446,6 +454,7 @@ class JobsMartsTests(unittest.TestCase):
                 (24, lambda table: b"<html>maintenance</html>"),
                 (26, lambda table: bad[table]),
                 (28, lambda table: bad[table].replace(b",-1.00,", b",inf,", 1)),
+                (30, lambda table: bad[table].replace(b",-1.00,", b",30000.00,").replace(b"2569,", b"xx,")),
             ):
                 result = self._run(root, nso_fetch=fetch, now=NOW.replace(day=day))
                 self.assertEqual(result["nso_lfs"]["wages"]["status"], "fallback", day)

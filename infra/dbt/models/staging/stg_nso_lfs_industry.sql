@@ -39,7 +39,7 @@ cleaned as (
         try_cast(regexp_extract(quarter, '([1-4])', 1) as integer) as quarter,
         trim(region) as region,
         replace(trim(industry), 'อื่น ๆ', 'อื่นๆ') as industry_raw,
-        try_cast(value as double) as value
+        try_cast(value as decimal(18, 2)) as value
     from employment_raw
     union all
     select
@@ -48,7 +48,7 @@ cleaned as (
         try_cast(regexp_extract(quarter, '([1-4])', 1) as integer),
         trim(region),
         replace(trim(industry), 'อื่น ๆ', 'อื่นๆ'),
-        try_cast(value as double)
+        try_cast(value as decimal(18, 2))
     from wages_raw
     where trim(region) in ('ทั่วประเทศ', 'ทั่วราชอาณาจักร')
 ),
@@ -67,15 +67,17 @@ matched as (
          where n.industry = c.industry_raw or starts_with(n.industry, c.industry_raw)
          order by n.industry <> c.industry_raw, length(n.industry) limit 1) as industry
     from cleaned as c
-    where c.year_be is not null and c.quarter is not null and c.value is not null
+    where c.year_be is not null and c.quarter is not null
 )
 
 -- One row per key: a repeated row (or two spellings that normalise to one name) is averaged, never added twice.
--- A wage of 0 is not a figure the survey reports for employees: it is read as missing.
+-- A wage of 0 is not a figure the survey reports for employees: it is read as missing. Rows with no figure stay
+-- (value null): the mart learns from them which regions a quarter has. Values are exact decimals, so every run
+-- sums them to the same bytes whatever the thread count.
 select
     measure, year_be, quarter, year_be * 4 + quarter - 1 as quarter_index, region, industry,
-    avg(case when measure = 'wage_baht' and value = 0 then null else value end) as value
+    cast(round(avg(case when measure = 'wage_baht' and value = 0 then null else value end), 2) as decimal(18, 2))
+        as value
 from matched
 where industry is not null
 group by measure, year_be, quarter, region, industry
-having value is not null

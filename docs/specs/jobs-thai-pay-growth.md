@@ -25,9 +25,12 @@ Creative Commons Attribution, no credential, one request each:
 `https://catalogapi.nso.go.th/api/index?table=<table>&format=csv`. The NSO publishes no wage table by
 occupation, so the unit is the industry (21 ISIC sections), not the job.
 
-## Capture (inside the jobs marts run)
+## Capture
 
-`infra/scripts/data_lake/nso_labour.py`, called by `jobs_marts.py` before dbt:
+The NSO answers GitHub-hosted runners with errors (first deploy run 46346278522, 2026-11-30), so the
+homelab refreshes Bronze: `infra/scripts/data_lake/nso_labour.py` runs after the daily e-GP capture
+(`deploy/homelab/gov-procurement`, best effort). The jobs marts workflow sets `SOLO_EMPIRE_NSO_FETCH=0` and only
+reads the Bronze copies; `jobs_marts.py` calls the same code (`nso_labour.resolve`) before dbt:
 
 - At most one request per table per 24 h, failed ones included: a good file writes
   `control/state/source=nso-lfs/dataset=<table>/checked_at=<UTC>.json` (it names the Bronze copy), a failed request
