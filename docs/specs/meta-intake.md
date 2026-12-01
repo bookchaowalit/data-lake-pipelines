@@ -130,9 +130,17 @@ tags and notes are joined). Re-running the cron on the same landing files writes
   - `x_intel.meta_posts`: rows whose `last_captured_at` is older than 365 days deleted;
   - raw `meta/raw/meta_capture/` files whose `date=` is more than 365 days old deleted.
   It logs counts only and never fails the lake run.
-- `#del` (a reply to the bot's confirmation) deletes that capture everywhere at the next cron run: the curated
-  row, its landing JSON and images, and its raw files (one per message, so nothing is rewritten). The capture id goes to `x_intel.meta_deleted` (id and time only) so a later landing or replay of the same
-  capture is refused.
+- `#del` (a reply to the bot's confirmation) deletes the capture and any copies already merged into its
+  curated row at the next cron run. It removes the associated landing JSON, images and raw files. When
+  the capture identifies a canonical Meta post, the drain also removes other captures of that post sent
+  through the request's Telegram timestamp, including queued copies and older messages delivered later.
+  A distinct capture sent after that timestamp can enter the lake. A capture already linked to a different
+  canonical post requires its own deletion request.
+- The drain commits affected capture IDs to `x_intel.meta_deleted` and the canonical URL hash and cutoff
+  time to `x_intel.meta_deleted_posts` before removing storage objects. Retries finish object cleanup and
+  refuse the same capture IDs. Post hashes and cutoff times support delayed deliveries without storing
+  the URL in the tombstone table. The first actual Meta post link supplies the canonical URL when a
+  profile link is also present.
 
 ### Digest
 
@@ -180,7 +188,9 @@ Worker code, cron step, migration, digest section.
   the step deletes older ones it finds).
 - M10 with a clock 366 days after `captured_at`, `meta_retention` removes the curated row and its raw files;
   a 364-day-old capture is kept.
-- M11 `#del` removes the curated row, landing files and the raw row; replaying the same landing JSON is refused.
+- M11 `#del` removes the curated row, landing files and raw rows. Replaying the same capture or delivering
+  an older share of the same canonical post is refused, a later share can land, and an object-store retry
+  finishes cleanup after the deletion has been committed.
 
 ## Decisions (2026-11-11, owner delegated: "คุณคิดเลย")
 
