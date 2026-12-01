@@ -94,7 +94,8 @@ repo นี้ไม่มี symlink ไปยัง solo-empire. สิ่ง�
 และ test ที่ต้องใช้ product repo จะ **skip** พร้อมเหตุผล (ไม่ fail). `BOOK_JOB_DATA_ROOT` override path ของ book-job-data ได้.
 
 Discovery portfolio ใช้ `SOLO_BOOK_DEV_ROOT` เพื่อหา opportunity repos ใน `github/bookchaowalit/public/book-apps/tools/`.
-CLI ของแต่ละ product ใช้ shared capture runtime จาก checkout นี้โดยปริยาย ตั้ง `SOLO_DATA_LAKE_ROOT` เพื่อเลือก runtime อื่นได้
+เมื่อเรียกผ่าน portfolio ตัว product CLI จะใช้ shared capture runtime จาก checkout นี้โดยปริยาย
+ตั้ง `SOLO_DATA_LAKE_ROOT` เพื่อเลือก runtime อื่น หรือเมื่อต้องการเรียก product CLI โดยตรง
 ถ้า workspace ไม่มีบาง repo ผลของ portfolio จะรายงาน source ของ repo นั้นเป็น `unavailable` และคืน exit code 1.
 
 ## ติดตั้งและทดสอบ
