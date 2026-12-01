@@ -113,6 +113,7 @@ def url_key(url: str) -> str:
 RESERVED = {"g", "feed", "page", "profile", "ig", "threads", "note", "author", "del"}
 LINE_TAGS = ("g", "note", "author")  # take the rest of the line (up to the next #tag)
 TAG_RE = re.compile(r"(?<![\w#])#([^\s#]+)")
+AUTHOR_TAG_RE = re.compile(r"(?<![\w#])#author(?=\s|#|$)[^\r\n#]*", re.I)
 
 
 @dataclass
@@ -244,6 +245,10 @@ def land(store: Any, prefix: str, *, deleted: set[str], curated: set[str], write
         rk = _raw_key(prefix, part)
         if rk in curated:
             continue
+        text = part["text"]
+        if AUTHOR_TAG_RE.search(text) and parse_message(text, part["urls"]).surface == "group":
+            # Legacy landing parts can still contain the tag. Preserve links carried on its line.
+            part["text"] = AUTHOR_TAG_RE.sub(lambda tag: " ".join(URL_RE.findall(tag.group(0))), text)
         if write and rk not in have:
             store.put_new(rk, _parquet(part))
         out.append(part | {"raw_key": rk})

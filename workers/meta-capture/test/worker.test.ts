@@ -227,9 +227,26 @@ describe('webhook', () => {
     expect(replies()[0]).toContain('ไม่ได้เก็บ');
   });
 
-  it('notes that group authors are not kept', async () => {
-    await post(msg({ text: '#g A #author นาย ก ข่าว' }));
+  it.each([
+    '#g Sample group',
+    'https://l.facebook.com/l.php?u=https%3A%2F%2Ffacebook.com%2Fgroups%2F1%2Fposts%2F2',
+    'https://l.facebook.com/l.php?u=https%253A%252F%252Ffacebook.com%252Fgroups%252F1%252Fposts%252F2',
+  ])('drops group author tags before writing landing JSON (%s)', async (surface) => {
+    const link = 'https://news.example/article';
+    await post(msg({ text: `Sample content\n${surface}\n#author Synthetic Author ${link}\n#AUTHOR Second Author\n#note keep this` }));
+    const rec = bucket.json(keys().find((k) => k.endsWith('.json'))!);
+    expect(rec.text).not.toMatch(/#author|Synthetic Author|Second Author/i);
+    expect(rec.text).toContain('Sample content');
+    expect(rec.text).toContain(link);
+    expect(rec.text).toContain('#note keep this');
     expect(replies()[0]).toContain('ไม่เก็บชื่อผู้โพสต์ในกลุ่ม');
+  });
+
+  it.each(['feed', 'page', 'profile'])('keeps author tags on %s posts', async (surface) => {
+    const text = `#${surface}\n#author Public Author`;
+    await post(msg({ text }));
+    expect(bucket.json(keys().find((k) => k.endsWith('.json'))!).text).toBe(text);
+    expect(replies()[0]).not.toContain('ไม่เก็บชื่อผู้โพสต์ในกลุ่ม');
   });
 
   it('#del as a reply to the bot confirmation writes a delete request', async () => {
