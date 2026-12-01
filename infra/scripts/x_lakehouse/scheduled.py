@@ -5,8 +5,8 @@ One run = catch-up ``backfill --execute`` (Sheet -> R2 raw + Supabase curated; i
 rows not stored yet), then ``validate --since <yesterday ICT>`` against all three stores, then the
 serving view as a DRY RUN (row counts only; the Sheet is never written by this job).
 
-Logs carry counts only, never row content. Exit 0 = written and validated; 1 = validate failed or a
-write was refused. With ``HEARTBEAT_TOKEN`` set it posts the result to the uptime monitor; with
+Logs carry counts only, never row content. Exit 1 covers failed validation, a refused write, or a
+failed Meta step. With ``HEARTBEAT_TOKEN`` set it posts the result to the uptime monitor; with
 ``SENTRY_DSN`` set a failed run is reported (scrubbed, see data_lake/observability.py).
 
     python -m x_lakehouse.scheduled            # what the cron runs
@@ -23,7 +23,7 @@ private inbox (private.py; skipped while schema x_intel_private does not exist) 
 ``x_intel.drain_log`` row per run (counts only).
 ``X_LAKE_SERVE=execute`` refreshes the serving tabs after an ok run (default: dry run, counts only).
 ``X_LAKE_META=dry|write`` lands owner-shared Meta posts (meta.py, spec docs/specs/meta-intake.md) before the digest.
-``X_LAKE_DIGEST=dry|send`` builds (and sends) the Telegram digest at the end of every run (digest.py).
+``X_LAKE_DIGEST=dry|send`` builds (and sends) the Telegram digest when Meta completes or is off (digest.py).
 ``X_LAKE_WEEKLY=dry|write`` builds the weekly analyses and triage audit into lh_* tables (weekly.py).
 ``X_LAKE_OPS_ALERT`` (default ``on``) sends one Telegram note when a hook above had a problem.
 ``X_LAKE_GOLD=write`` lands the queries/ results as Gold Parquet on the lake (gold.py).
@@ -189,12 +189,11 @@ def _digest(cfg: Config) -> None:
         _log(event="digest", mode=mode, status="error", error=f"{type(exc).__name__}: {str(exc)[:200]}")
 
 
-def _meta(cfg: Config) -> None:
-    """X_LAKE_META=dry|write: Meta captures -> raw + meta_posts (meta.py). Counts only in the log; never
-    fatal to the lake run."""
+def _meta(cfg: Config) -> bool:
+    """Report whether the Meta step completed or was disabled, with counts and error types in the log."""
     mode = cfg.get("X_LAKE_META", "off").lower() or "off"
     if mode == "off":
-        return
+        return True
     try:
         from . import meta
 
@@ -204,8 +203,10 @@ def _meta(cfg: Config) -> None:
             _log(event="meta", **meta.run(conn, cfg, mode=mode, store=store, prefix=prefix))
         finally:
             conn.close()
-    except Exception as exc:  # noqa: BLE001 - reported, the lake run's result stands
+    except Exception as exc:  # noqa: BLE001 - report the failure and let later hooks continue
         _log(event="meta", mode=mode, status="error", error=type(exc).__name__)
+        return False
+    return True
 
 
 def _hour() -> datetime:
@@ -338,8 +339,11 @@ def _finish(ok: bool, started: datetime, cfg: Config) -> int:
         ok = _serve_execute() == 0
     else:
         _log(event="serve_dry_run", rows=_serve_counts(cfg))
-    _meta(cfg)
-    _digest(cfg)
+    if _meta(cfg):
+        _digest(cfg)
+    else:
+        _log(event="digest", status="skipped", reason="meta_failed")
+        ok = False
     _weekly(cfg)
     _gold(cfg)
     _bi(cfg)

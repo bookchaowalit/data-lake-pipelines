@@ -202,10 +202,14 @@ def _date_of(k: str) -> date | None:
     return date.fromisoformat(m.group(1)) if m else None
 
 
-def _read_part(store: Any, k: str) -> dict[str, Any] | None:
+def _read_part(store: Any, k: str, *, require_read: bool = False) -> dict[str, Any] | None:
     try:
         rec = json.loads(store.read(k))
-    except (ValueError, OSError):
+    except OSError:
+        if require_read:
+            raise
+        return None
+    except ValueError:
         return None
     if not isinstance(rec, dict) or not _ID.match(str(rec.get("capture_id", ""))):
         return None
@@ -245,9 +249,20 @@ def _delete(store: Any, keys: Iterable[str]) -> int:
     return n
 
 
-def _parts(store: Any, prefix: str, sub: str) -> list[dict[str, Any]]:
-    out = [_read_part(store, k) for k in store.list(key(prefix, f"landing/{sub}")) if k.endswith(".json")]
+def _parts(store: Any, prefix: str, sub: str, *, require_read: bool = False) -> list[dict[str, Any]]:
+    out = [_read_part(store, k, require_read=require_read or sub == "meta_capture_del")
+           for k in store.list(key(prefix, f"landing/{sub}")) if k.endswith(".json")]
     return sorted((p for p in out if p), key=lambda p: (p["captured_at"], p["message_id"]))
+
+
+def _without_group_author(part: dict[str, Any]) -> dict[str, Any]:
+    text = part["text"]
+    if "#author" in text.lower() and parse_message(text, part["urls"]).surface == "group":
+        # Legacy landing and raw parts can still contain the tag. Keep URLs from its line.
+        return part | {"text": AUTHOR_OR_URL_RE.sub(
+            lambda match: match.group("url") or " ".join(URL_RE.findall(match.group(0))), text
+        )}
+    return part
 
 
 def land(store: Any, prefix: str, *, deleted: set[str], curated: set[str], write: bool = True,
@@ -266,12 +281,7 @@ def land(store: Any, prefix: str, *, deleted: set[str], curated: set[str], write
         rk = _raw_key(prefix, part)
         if rk in curated:
             continue
-        text = part["text"]
-        if "#author" in text.lower() and parse_message(text, part["urls"]).surface == "group":
-            # Legacy landing parts can still contain the tag. Preserve links carried on its line.
-            part["text"] = AUTHOR_OR_URL_RE.sub(
-                lambda match: match.group("url") or " ".join(URL_RE.findall(match.group(0))), text
-            )
+        part = _without_group_author(part)
         if write and rk not in have:
             store.put_new(rk, _parquet(part))
         out.append(part | {"raw_key": rk})
@@ -331,10 +341,13 @@ create table if not exists {S}.meta_parts (
     captured_at timestamptz not null,
     curated_at timestamptz not null default now()
 );
+create index if not exists meta_parts_capture_idx on {S}.meta_parts (capture_id);
 create table if not exists {S}.meta_deleted (
     capture_id text primary key,
     deleted_at timestamptz not null default now()
 );
+alter table {S}.meta_deleted add column if not exists requested_at timestamptz;
+alter table {S}.meta_deleted add column if not exists identity_resolved boolean not null default false;
 create table if not exists {S}.meta_deleted_posts (
     url_key text primary key,
     captured_through timestamptz not null
@@ -456,7 +469,8 @@ def full_hit(texts: Iterable[Any], denylist: Sequence[str] | None) -> bool:
     return any_term(items, denylist)
 
 
-def upsert(conn: Any, parts: list[dict[str, Any]], denylist: Sequence[str] | None = None) -> int:
+def upsert(conn: Any, parts: list[dict[str, Any]], denylist: Sequence[str] | None = None,
+           *, rebuild: bool = False) -> int:
     """Merge newly landed parts into meta_posts. Returns the number of posts written. ``full_hit`` is
     sticky: once any capture of a post matched on its full text, the post never leaves the lake."""
     by_capture: dict[str, list[dict[str, Any]]] = {}
@@ -522,11 +536,12 @@ def upsert(conn: Any, parts: list[dict[str, Any]], denylist: Sequence[str] | Non
                 c.execute(f"update {S}.meta_posts set {', '.join(f'{k} = %s' for k in upd)}, updated_at = now() "
                           f"where post_key = %s", [*upd.values(), r["post_key"]])
         written += 1
-    with conn.cursor() as c:  # checkpoint, same transaction as the posts
-        for p in parts:
-            c.execute(f"insert into {S}.meta_parts (raw_key, capture_id, captured_at) values (%s, %s, %s) "
-                      f"on conflict do nothing", (p["raw_key"], p["capture_id"], p["captured_at"]))
-    conn.commit()
+    if not rebuild:
+        with conn.cursor() as c:  # checkpoint, same transaction as the posts
+            for p in parts:
+                c.execute(f"insert into {S}.meta_parts (raw_key, capture_id, captured_at) values (%s, %s, %s) "
+                          f"on conflict do nothing", (p["raw_key"], p["capture_id"], p["captured_at"]))
+        conn.commit()
     return written
 
 
@@ -727,74 +742,162 @@ def label(conn: Any, cfg: Config, http: httpx.Client, now: datetime | None = Non
 
 # --------------------------------------------------------------------------------- delete, retention
 
-def _copy_identities(parts: list[dict[str, Any]]) -> dict[str, tuple[str, datetime]]:
+def _by_capture(parts: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
     captures: dict[str, list[dict[str, Any]]] = {}
     for part in parts:
         captures.setdefault(part["capture_id"], []).append(part)
-    identities = {}
-    for cid, parts in captures.items():
+    return captures
+
+
+def _post_identity(parts: list[dict[str, Any]]) -> tuple[str, datetime] | None:
+    if parts:
         capture = _merge_capture(parts)
         if _is_meta_post(capture["post_url"]):
-            identities[cid] = (url_key(capture["post_url"]), capture["first_at"])
-    return identities
+            return url_key(capture["post_url"]), capture["first_at"]
+    return None
 
 
-def apply_deletes(conn: Any, store: Any, prefix: str, pending: list[dict[str, Any]]) -> tuple[int, set[str]]:
+def _checkpoints(conn: Any, ids: set[str]) -> dict[str, list[tuple[str, datetime]]]:
+    if not ids:
+        return {}
+    parts: dict[str, list[tuple[str, datetime]]] = {}
     with conn.cursor() as c:
-        c.execute(f"select capture_id from {S}.meta_deleted")
-        done = {r[0] for r in c.fetchall()}
+        c.execute(f"select capture_id, raw_key, captured_at from {S}.meta_parts where capture_id = any(%s)",
+                  (list(ids),))
+        for cid, raw_key, captured_at in c.fetchall():
+            parts.setdefault(cid, []).append((raw_key, captured_at))
+    return parts
+
+
+def _retained_parts(store: Any, landing: list[dict[str, Any]], checkpoints: list[tuple[str, datetime]],
+                    cid: str) -> list[dict[str, Any]]:
+    parts = {p["message_id"]: p for p in landing}
+    for raw_key, _ in checkpoints:
+        try:
+            payload = store.read(raw_key)
+        except FileNotFoundError:
+            continue
+        try:
+            table = pq.ParquetFile(pa.BufferReader(payload)).read(columns=RAW_SCHEMA.names)
+        except (pa.ArrowInvalid, pa.ArrowTypeError):
+            continue
+        if not set(RAW_SCHEMA.names).issubset(table.column_names):
+            continue
+        for part in table.to_pylist():
+            if part["capture_id"] == cid and part["captured_at"] is not None:
+                parts[part["message_id"]] = part
+    return sorted(parts.values(), key=lambda part: (part["captured_at"], part["message_id"]))
+
+
+def _legacy_link_keys(parts: Iterable[dict[str, Any]]) -> set[str]:
+    urls = (u for part in parts for u in [*part["urls"], *URL_RE.findall(part["text"])])
+    return {url_key(link) for url in urls if (link := _safe_url(url))
+            and platform_of(link) != "unknown" and not _is_meta_post(link)}
+
+
+def apply_deletes(conn: Any, store: Any, prefix: str, pending: list[dict[str, Any]],
+                  denylist: Sequence[str] | None = None) -> tuple[int, set[str]]:
+    with conn.cursor() as c:
+        c.execute(f"select capture_id, requested_at, identity_resolved from {S}.meta_deleted")
+        done = {cid: (requested_at, resolved) for cid, requested_at, resolved in c.fetchall()}
         c.execute(f"select url_key, captured_through from {S}.meta_deleted_posts")
         cutoffs = dict(c.fetchall())
-    targets = {}
+
+    captures = _by_capture(pending)
+    targets = {cid: cutoff for cid, (cutoff, resolved) in done.items()
+               if cutoff is not None and not resolved and cid in captures}
     for request in _parts(store, prefix, "meta_capture_del"):
-        if request["capture_id"] not in done:
-            targets.setdefault(request["capture_id"], request["captured_at"])
-    identities = _copy_identities(pending) if targets or cutoffs else {}
+        cid = request["capture_id"]
+        known_cutoff, resolved = done.get(cid, (None, False))
+        if not resolved and known_cutoff is None:
+            targets.setdefault(cid, request["captured_at"])
+
+    needs_identity = bool(targets or cutoffs)
+    identities = {cid: identity for cid, parts in captures.items()
+                  if needs_identity and (identity := _post_identity(parts)) is not None}
     ids = set(targets)
-    doomed_posts = set()
-    changed_cutoffs = {}
+    rows = _fetch(conn, "capture_ids && %s", (list(targets),)) if targets else []
+    target_urls = {cid: row["url_key"] for row in rows if _is_meta_post(row["post_url"])
+                   for cid in row["capture_ids"] if cid in targets}
+    target_checkpoints = _checkpoints(conn, set(targets))
+    retained: dict[str, list[dict[str, Any]]] = {}
+    resolved_targets = set()
+    changed_cutoffs: dict[str, datetime] = {}
+    lookup_keys: set[str] = set()
     for cid, cutoff in targets.items():
-        rows = _fetch(conn, "%s = any(capture_ids)", (cid,))
-        for row in rows:
-            ids.update(row["capture_ids"])
-            doomed_posts.add(row["post_key"])
-        # A profile or group homepage is not a post identity. Use the pending capture when an old row
-        # recorded a profile before it learned the link to the actual post.
-        post = next((row["url_key"] for row in rows if _is_meta_post(row["post_url"])), None)
-        if post is None and cid in identities:
-            post = identities[cid][0]
-        if post is not None and (post not in cutoffs or cutoff > cutoffs[post]):
-            cutoffs[post] = changed_cutoffs[post] = cutoff
+        post = target_urls.get(cid)
+        parts = captures.get(cid, [])
+        if post is None or not parts:
+            parts = retained[cid] = _retained_parts(store, parts, target_checkpoints.get(cid, []), cid)
+        if post is None and (identity := _post_identity(parts)) is not None:
+            post = identity[0]
+        if post is not None:
+            resolved_targets.add(cid)
+            lookup_keys.update({post, *_legacy_link_keys(parts)})
+            if post not in cutoffs or cutoff > cutoffs[post]:
+                cutoffs[post] = changed_cutoffs[post] = cutoff
 
-    for cid, (post, captured_at) in identities.items():
-        if cid in done or cid in ids or post not in cutoffs or captured_at > cutoffs[post]:
-            continue
-        rows = _fetch(conn, "%s = any(capture_ids)", (cid,))
-        if any(row["url_key"] not in (None, post) for row in rows):
-            continue  # an existing checkpoint already ties this capture to a different post
-        ids.add(cid)
-        for row in rows:
-            ids.update(row["capture_ids"])
-            doomed_posts.add(row["post_key"])
+    aliases = {cid: post for cid, (post, at) in identities.items()
+               if cid not in done and cid not in targets and post in cutoffs and at <= cutoffs[post]}
+    lookup_keys.update(aliases.values())
+    if lookup_keys or aliases:
+        rows += _fetch(conn, "url_key = any(%s) or capture_ids && %s", (list(lookup_keys), list(aliases)))
+    affected = {row["post_key"]: row for row in rows}
+    attached = {cid for row in affected.values() for cid in row["capture_ids"]}
+    ids.update(aliases.keys() - attached)
+    checkpoints = _checkpoints(conn, attached)
+    doomed_posts = []
+    rebuild_ids = set()
+    for row in affected.values():
+        row_post = row["url_key"] if _is_meta_post(row["post_url"]) else None
+        row_ids = set(row["capture_ids"])
+        for cid in row_ids - ids - done.keys():
+            if row_post is None:
+                if cid not in retained:
+                    retained[cid] = _retained_parts(store, captures.get(cid, []), checkpoints.get(cid, []), cid)
+                identity = _post_identity(retained[cid])
+                post = identity[0] if identity is not None else None
+            else:
+                post = row_post
+            dates = [at for _, at in checkpoints.get(cid, [])]
+            dates.extend(part["captured_at"] for part in retained.get(cid, captures.get(cid, [])))
+            if not dates and len(row_ids) == 1:
+                dates.append(row["first_captured_at"])
+            if post in cutoffs and dates and min(dates) <= cutoffs[post]:
+                ids.add(cid)
+        if row_ids & (ids | done.keys()):
+            doomed_posts.append(row["post_key"])
+            rebuild_ids.update(row_ids - ids - done.keys())
 
-    if ids or changed_cutoffs:
+    survivors = []
+    for cid in sorted(rebuild_ids - ids):
+        if cid not in retained:
+            retained[cid] = _retained_parts(store, captures.get(cid, []), checkpoints.get(cid, []), cid)
+        survivors.extend(_without_group_author(part) for part in retained[cid])
+
+    if ids or doomed_posts:
         with conn.cursor() as c:
             c.executemany(f"insert into {S}.meta_deleted_posts as d (url_key, captured_through) values (%s, %s) "
                           "on conflict (url_key) do update set captured_through = "
                           "greatest(d.captured_through, excluded.captured_through)", list(changed_cutoffs.items()))
-            c.execute(f"delete from {S}.meta_posts where post_key = any(%s)", (list(doomed_posts),))
+            c.execute(f"delete from {S}.meta_posts where post_key = any(%s)", (doomed_posts,))
             c.execute(f"delete from {S}.meta_parts where capture_id = any(%s)", (list(ids),))
-            c.executemany(f"insert into {S}.meta_deleted (capture_id) values (%s) on conflict do nothing",
-                          [(cid,) for cid in ids])
+            c.executemany(f"insert into {S}.meta_deleted as d (capture_id, requested_at, identity_resolved) "
+                          "values (%s, %s, %s) on conflict (capture_id) do update set "
+                          "requested_at = coalesce(d.requested_at, excluded.requested_at), "
+                          "identity_resolved = d.identity_resolved or excluded.identity_resolved",
+                          [(cid, targets.get(cid), cid in resolved_targets) for cid in ids])
+        if survivors:
+            upsert(conn, survivors, denylist, rebuild=True)
     conn.commit()
-    deleted = done | ids
+    deleted = done.keys() | ids
     if deleted:
         # Commit the decision before deleting objects. Repeat cleanup for all tombstones on retry,
         # including media uploaded before its landing manifest or while the previous drain ran.
         locations = ("raw/meta_capture", "landing/meta_capture", "landing/meta_capture_media")
         _delete(store, (k for location in locations for k in store.list(key(prefix, location))
                         if (m := _CAPTURE_KEY.search(k)) and m.group(1) in deleted))
-    return len(targets), deleted
+    return len(targets.keys() - done.keys()), deleted
 
 
 def retention(conn: Any, store: Any, prefix: str, now: datetime) -> dict[str, int]:
@@ -844,13 +947,14 @@ def run(conn: Any, cfg: Config, *, mode: str, store: Any, prefix: str, now: date
         return {"mode": "dry", "pending": len(land(store, prefix, deleted=deleted, curated=_curated(conn), write=False)),
                 "delete_requests": len([p for p in _parts(store, prefix, "meta_capture_del")
                                         if p["capture_id"] not in deleted])}
-    pending = _parts(store, prefix, "meta_capture")
-    delete_count, deleted = apply_deletes(conn, store, prefix, pending)
-    rep: dict[str, Any] = {"mode": "write", "deleted": delete_count}
     try:
         denylist: tuple[str, ...] | None = load_denylist(cfg)
     except (DigestError, OSError, ValueError):  # unreadable or non-UTF-8 file: fail closed, cleanup still runs
         denylist = None
+    # A failed read must not make the only available copy of a target look absent before cleanup.
+    pending = _parts(store, prefix, "meta_capture", require_read=True)
+    delete_count, deleted = apply_deletes(conn, store, prefix, pending, denylist)
+    rep: dict[str, Any] = {"mode": "write", "deleted": delete_count}
     try:
         parts = land(store, prefix, deleted=deleted, curated=_curated(conn),
                      pending=[part for part in pending if part["capture_id"] not in deleted])
