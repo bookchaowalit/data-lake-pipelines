@@ -57,6 +57,11 @@ FOLD = {"fb.com": "facebook.com", "instagr.am": "instagram.com", "threads.net": 
 # Query params that identify a post; every other param on a Meta host is tracking and is dropped.
 KEEP_PARAMS = {"story_fbid", "id", "fbid", "v", "set", "multi_permalinks"}
 URL_RE = re.compile(r"https?://[^\s<>\"']+", re.I)
+# Match the Worker property parser's post-path rules so a profile can precede the first actual post.
+META_POST_PATH = re.compile(
+    r"(?:^|/)(?:posts|permalink\.php|story\.php|photo\.php|photo|photos|reel|reels|videos|watch|share|p|tv|post)"
+    r"(?:/|$)|/marketplace/item/"
+)
 
 
 def _host(netloc: str) -> str:
@@ -113,7 +118,8 @@ def url_key(url: str) -> str:
 RESERVED = {"g", "feed", "page", "profile", "ig", "threads", "note", "author", "del"}
 LINE_TAGS = ("g", "note", "author")  # take the rest of the line (up to the next #tag)
 TAG_RE = re.compile(r"(?<![\w#])#([^\s#]+)")
-AUTHOR_TAG_RE = re.compile(r"(?<![\w#])#author(?=\s|#|$)[^\r\n#]*", re.I)
+AUTHOR_TAG = rf"(?<![\w#])#author(?=\s|#|$)(?:{URL_RE.pattern}|[^\r\n#])*"
+AUTHOR_OR_URL_RE = re.compile(rf"(?P<url>{URL_RE.pattern})|{AUTHOR_TAG}", re.I)
 
 
 @dataclass
@@ -151,8 +157,14 @@ def parse_message(text: str, urls: Sequence[str]) -> Parsed:
             p.surface = t
     if p.platform == "unknown":
         p.platform = "instagram" if "ig" in words else "threads" if "threads" in words else "unknown"
-    if p.surface == "unknown" and p.post_url and urlsplit(p.post_url).path.startswith("/groups/"):
-        p.surface = "group"
+    if p.surface == "unknown" and p.post_url:
+        primary = next(
+            (link for link in map(urlsplit, meta_links)
+             if link.path.startswith("/groups/") or link.hostname == "fb.watch" or META_POST_PATH.search(link.path)),
+            urlsplit(p.post_url),
+        )
+        if primary.path.startswith("/groups/"):
+            p.surface = "group"
     p.tags = [t for t in dict.fromkeys(TAG_RE.findall(body)) if t.lower() not in RESERVED]
     body = TAG_RE.sub(" ", body)
     p.text = re.sub(r"[ \t]+", " ", "\n".join(line.strip() for line in body.splitlines())).strip()
@@ -246,9 +258,11 @@ def land(store: Any, prefix: str, *, deleted: set[str], curated: set[str], write
         if rk in curated:
             continue
         text = part["text"]
-        if AUTHOR_TAG_RE.search(text) and parse_message(text, part["urls"]).surface == "group":
+        if "#author" in text.lower() and parse_message(text, part["urls"]).surface == "group":
             # Legacy landing parts can still contain the tag. Preserve links carried on its line.
-            part["text"] = AUTHOR_TAG_RE.sub(lambda tag: " ".join(URL_RE.findall(tag.group(0))), text)
+            part["text"] = AUTHOR_OR_URL_RE.sub(
+                lambda match: match.group("url") or " ".join(URL_RE.findall(match.group(0))), text
+            )
         if write and rk not in have:
             store.put_new(rk, _parquet(part))
         out.append(part | {"raw_key": rk})

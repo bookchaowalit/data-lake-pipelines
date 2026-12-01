@@ -180,18 +180,22 @@ class LandingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             store = LocalStore(Path(tmp))
             group_link = "https://facebook.com/groups/1/posts/2"
+            profile_link = "https://facebook.com/profile.php?id=42"
             landing(store, "", msg_id=1,
-                    text=f"Sample content\n#author Synthetic Author {group_link}\n#AUTHOR Second Author\n#note keep this")
-            public_text = "#page\n#author Public Author"
+                    text=f"Sample content {profile_link}\n{group_link}/#author keep this text\n"
+                         f"#author Synthetic Author {group_link}\n#AUTHOR Second Author\n#note keep this")
+            public_text = f"https://facebook.com/public/posts/3\n{group_link}\n#author Public Author"
             landing(store, "", msg_id=2, text=public_text)
             group, public = meta.land(store, "", deleted=set(), curated=set())
             for part in (group, public):
                 with pa.BufferReader(store.read(part["raw_key"])) as reader:
                     raw_text = pq.ParquetFile(reader).read(columns=["text"])["text"][0].as_py()
                 self.assertEqual(raw_text, part["text"])
-            self.assertNotRegex(group["text"], r"(?i)#author|Synthetic Author|Second Author")
+            self.assertNotRegex(group["text"], r"(?im)^#author|Synthetic Author|Second Author")
             self.assertIn("Sample content", group["text"])
+            self.assertIn(profile_link, group["text"])
             self.assertIn(group_link, group["text"])
+            self.assertIn(f"{group_link}/#author keep this text", group["text"])
             self.assertIn("#note keep this", group["text"])
             self.assertEqual(public["text"], public_text)
 
