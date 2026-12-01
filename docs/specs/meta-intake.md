@@ -134,18 +134,23 @@ tags and notes are joined). Re-running the cron on the same landing files writes
   raw files at the next cron run. When the capture identifies a canonical Meta post, the drain also removes
   copies of that post sent through the request's Telegram timestamp, including curated copies whose landing
   files have expired, queued copies and older messages delivered later. Distinct captures sent after that
-  timestamp can enter the lake. When a row already contains captures that should survive, the drain rebuilds
-  it from their retained raw or landing parts in the same database transaction.
+  timestamp can enter the lake. When a row contains captures that should survive, the drain rebuilds it
+  in the same database transaction using only parts recorded in `meta_parts`. A matching landing manifest
+  can recover a checkpointed part whose raw object is unavailable. New parts go through the normal raw
+  write and checkpoint steps on a successful drain or retry.
 - The drain commits affected capture IDs to `x_intel.meta_deleted` and the canonical URL hash and cutoff
   time to `x_intel.meta_deleted_posts` before removing storage objects. Retries finish object cleanup and
   refuse the same capture IDs. If the exact target has not arrived, its tombstone retains the original
   request timestamp so a late target can establish the post guard. A transient failure reading either
   landing snapshot stops the drain before cleanup or curation.
 - The first actual Meta post link supplies the canonical URL when a profile link is also present. A legacy
-  profile-keyed row can mix unrelated posts. The drain uses retained per-capture parts to resolve them. If
-  no surviving source parts remain, the mixed row is removed from silver while unresolved capture IDs and
-  any remaining objects are kept for recovery. An old exact tombstone whose target and delete request have
-  both expired still blocks that capture ID. Its original URL cutoff cannot be recovered from the ID alone.
+  row can mix unrelated posts and acquire a canonical URL when a later album part arrives. The drain uses
+  each capture's own retained parts as post evidence. A newly recorded cutoff also checks older merged and
+  profile-keyed rows for aliases whose landing has expired. A row URL can supply missing evidence for a row that
+  contains just one capture. When surviving checkpointed parts cannot be recovered, the mixed row is removed
+  from silver and surviving capture IDs and any remaining objects are kept for recovery. An old exact
+  tombstone whose target and delete request have both expired still blocks that capture ID. Its original URL
+  cutoff cannot be recovered from the ID alone.
 
 ### Digest
 
