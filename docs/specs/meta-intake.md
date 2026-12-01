@@ -189,6 +189,9 @@ Worker code, cron step, migration, digest section.
 2. **Author names: never for `surface = group`.** `#author` is ignored on group captures (the bot says so in
    its reply). On feed, page and profile captures `#author` is kept. Group members never agreed to be in the
    lake, and the post text is what matters for intel.
+   For a group part, the Worker discards the tag and its text before writing landing JSON. The drain applies
+   the same rule when it reads an older landing part. URLs from the line are retained as capture inputs.
+   Existing raw objects follow the retention policy above.
 3. **Digest: a section inside the X digest.** No extra messages, and the existing screens (denylist, host
    check, byte budget) apply unchanged. Revisit if Meta items pass 5 a day for a week.
 4. **v2 (Threads) waits for two weeks of v1 use.** Review on or after the 14th day from the first capture: if

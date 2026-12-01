@@ -18,6 +18,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import httpx
+import pyarrow as pa
+import pyarrow.parquet as pq
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "infra" / "scripts"))
@@ -173,6 +175,25 @@ class LandingTests(unittest.TestCase):
             again = meta.land(store, "", deleted=set(), curated=set())
             self.assertEqual([p["raw_key"] for p in again], raw)
             self.assertEqual(meta.land(store, "", deleted=set(), curated={first[0]["raw_key"]}), [])  # M6
+
+    def test_group_author_tags_in_legacy_landing_never_enter_raw_parquet(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = LocalStore(Path(tmp))
+            group_link = "https://facebook.com/groups/1/posts/2"
+            landing(store, "", msg_id=1,
+                    text=f"Sample content\n#author Synthetic Author {group_link}\n#AUTHOR Second Author\n#note keep this")
+            public_text = "#page\n#author Public Author"
+            landing(store, "", msg_id=2, text=public_text)
+            group, public = meta.land(store, "", deleted=set(), curated=set())
+            for part in (group, public):
+                with pa.BufferReader(store.read(part["raw_key"])) as reader:
+                    raw_text = pq.ParquetFile(reader).read(columns=["text"])["text"][0].as_py()
+                self.assertEqual(raw_text, part["text"])
+            self.assertNotRegex(group["text"], r"(?i)#author|Synthetic Author|Second Author")
+            self.assertIn("Sample content", group["text"])
+            self.assertIn(group_link, group["text"])
+            self.assertIn("#note keep this", group["text"])
+            self.assertEqual(public["text"], public_text)
 
     def test_batches_fit_the_gateway_budget(self):
         posts = [{"platform": "facebook", "surface": "group", "text": "ก" * 5000} for _ in range(30)]
