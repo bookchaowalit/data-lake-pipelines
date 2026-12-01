@@ -76,7 +76,8 @@ export function linksOf(text: string, entities: Entity[] = []): string[] {
 const FOLD: Record<string, string> = { 'fb.com': 'facebook.com', 'instagr.am': 'instagram.com', 'threads.net': 'threads.com' };
 const PLATFORM: Record<string, string> = { 'facebook.com': 'facebook', 'fb.watch': 'facebook', 'instagram.com': 'instagram', 'threads.com': 'threads' };
 const INLINE_URL = /https?:\/\/[^\s<>"']+/gi;
-const AUTHOR_TAG = /(?<![\p{L}\p{N}_#])#author(?=\s|#|$)[^\r\n#]*/giu;
+const AUTHOR_TAG = new RegExp(String.raw`(?<![\p{L}\p{N}_#])#author(?=\s|#|$)(?:${INLINE_URL.source}|[^\r\n#])*`, 'giu');
+const AUTHOR_OR_URL = new RegExp(`(${INLINE_URL.source})|${AUTHOR_TAG.source}`, 'giu');
 
 function hostOf(url: string): string {
   try {
@@ -108,7 +109,10 @@ function metaLink(input: string): { url: URL; platform: string } | undefined {
       }
       continue;
     }
-    if (PLATFORM[host]) return { url, platform: PLATFORM[host] };
+    if (PLATFORM[host]) {
+      url.hostname = host;
+      return { url, platform: PLATFORM[host] };
+    }
     return undefined;
   }
   return undefined;
@@ -116,12 +120,17 @@ function metaLink(input: string): { url: URL; platform: string } | undefined {
 
 /** Classify a capture before its author metadata reaches the lake. */
 export function describe(text: string, links: string[]): { platform: string; surface: string; authorIgnored: boolean } {
-  const meta = [...links, ...(text.match(INLINE_URL) ?? [])].map(metaLink).find((link) => link !== undefined);
-  const tags = new Set([...text.matchAll(/(?<![\w#])#([^\s#]+)/g)].map((m) => m[1].toLowerCase()));
-  const platform = meta?.platform ?? (tags.has('ig') ? 'instagram' : tags.has('threads') ? 'threads' : 'unknown');
+  const meta = [...links, ...(text.match(INLINE_URL) ?? [])].map(metaLink).filter((link) => link !== undefined);
+  const body = text.replace(INLINE_URL, ' ');
+  const tags = new Set([...body.matchAll(/(?<![\w#])#([^\s#]+)/g)].map((m) => m[1].toLowerCase()));
+  const platform = meta[0]?.platform ?? (tags.has('ig') ? 'instagram' : tags.has('threads') ? 'threads' : 'unknown');
   let surface = tags.has('g') ? 'group' : tags.has('feed') ? 'feed' : tags.has('page') ? 'page' : tags.has('profile') ? 'profile' : 'unknown';
-  if (surface === 'unknown' && meta?.url.pathname.startsWith('/groups/')) surface = 'group';
-  return { platform, surface, authorIgnored: surface === 'group' && text.match(AUTHOR_TAG) !== null };
+  if (surface === 'unknown') {
+    // A profile may precede the post. A later group reference should not reclassify a public post.
+    const primary = meta.find(({ url }) => url.pathname.startsWith('/groups/') || linksSplit([url.href]).post_url);
+    if (primary?.url.pathname.startsWith('/groups/')) surface = 'group';
+  }
+  return { platform, surface, authorIgnored: surface === 'group' && body.match(AUTHOR_TAG) !== null };
 }
 
 async function telegram(env: Env, method: string, body: Record<string, unknown>): Promise<Response> {
@@ -322,7 +331,7 @@ async function handleCapture(env: Env, msg: TelegramMessage, hash: string): Prom
   }
   const description = describe(text, links);
   const capturedText = description.authorIgnored
-    ? text.replace(AUTHOR_TAG, (tag) => (tag.match(INLINE_URL) ?? []).join(' '))
+    ? text.replace(AUTHOR_OR_URL, (token, url) => url ?? (token.match(INLINE_URL) ?? []).join(' '))
     : text;
   const rec = { v: 1, kind: 'capture', capture_id: id, message_id: msg.message_id, chat_hash: hash, date: msg.date,
     media_group_id: msg.media_group_id ?? null, text: capturedText, urls: links, image_keys: imageKeys };

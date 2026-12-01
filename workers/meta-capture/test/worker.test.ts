@@ -231,6 +231,7 @@ describe('webhook', () => {
     '#g Sample group',
     'https://l.facebook.com/l.php?u=https%3A%2F%2Ffacebook.com%2Fgroups%2F1%2Fposts%2F2',
     'https://l.facebook.com/l.php?u=https%253A%252F%252Ffacebook.com%252Fgroups%252F1%252Fposts%252F2',
+    'https://facebook.com/profile.php?id=42 https://facebook.com/groups/1/posts/2',
   ])('drops group author tags before writing landing JSON (%s)', async (surface) => {
     const link = 'https://news.example/article';
     await post(msg({ text: `Sample content\n${surface}\n#author Synthetic Author ${link}\n#AUTHOR Second Author\n#note keep this` }));
@@ -244,6 +245,25 @@ describe('webhook', () => {
 
   it.each(['feed', 'page', 'profile'])('keeps author tags on %s posts', async (surface) => {
     const text = `#${surface}\n#author Public Author`;
+    await post(msg({ text }));
+    expect(bucket.json(keys().find((k) => k.endsWith('.json'))!).text).toBe(text);
+    expect(replies()[0]).not.toContain('ไม่เก็บชื่อผู้โพสต์ในกลุ่ม');
+  });
+
+  it('treats URL fragments as link text instead of group or author tags', async () => {
+    const text = 'https://facebook.com/groups/1/posts/2/#author keep this text\n#author Synthetic Name';
+    await post(msg({ text }));
+    const rec = bucket.json(keys().find((k) => k.endsWith('.json'))!);
+    expect(rec.text).toContain('https://facebook.com/groups/1/posts/2/#author keep this text');
+    expect(rec.text).not.toContain('Synthetic Name');
+
+    const publicText = 'https://facebook.com/42/posts/2/#g\n#author Public Author';
+    await post(msg({ message_id: 11, text: publicText }));
+    expect(bucket.json(keys().find((k) => k.endsWith('/11.json'))!).text).toBe(publicText);
+  });
+
+  it('keeps a public post author when a group link is only a later reference', async () => {
+    const text = 'https://facebook.com/public/posts/3\nhttps://facebook.com/groups/1/posts/2\n#author Public Author';
     await post(msg({ text }));
     expect(bucket.json(keys().find((k) => k.endsWith('.json'))!).text).toBe(text);
     expect(replies()[0]).not.toContain('ไม่เก็บชื่อผู้โพสต์ในกลุ่ม');
