@@ -1,11 +1,13 @@
 """Offline ownership and local scaffold checks; no live source claims."""
 import json
+import os
 import subprocess
 import sys
 import unittest
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 from unittest.mock import patch
 
@@ -51,7 +53,8 @@ class DiscoveryPortfolioTests(unittest.TestCase):
         published = {p['id'] for p in catalog['projects']}
         for product in self.products:
             self.assertNotIn(product['id'], published)
-            self.assertEqual(staging[product['id']]['local_path'], product['local_path'])
+            # The vendored staging snapshot predates the public checkouts. Compare repo identity.
+            self.assertEqual(Path(staging[product['id']]['local_path']).name, Path(product['local_path']).name)
             self.assertEqual(staging[product['id']]['schema_version'], product['schema_version'])
             self.assertEqual(staging[product['id']]['status'], product['status'])
 
@@ -73,6 +76,7 @@ class DiscoveryPortfolioTests(unittest.TestCase):
                 result = subprocess.run(['git', '-C', str(repo), 'rev-parse', '--show-toplevel'], capture_output=True, text=True, check=True)
                 self.assertEqual(Path(result.stdout.strip()).resolve(), repo.resolve())
                 package = repo / 'src' / product['id'].replace('-', '_')
+                self.assertTrue((package / 'capture.py').is_file())
                 schema = json.loads((package / 'schema.json').read_text())
                 self.assertEqual(schema['properties']['schema_version']['const'], product['schema_version'])
                 terms = schema['properties']['items']['items']['properties']['terms']
@@ -139,6 +143,62 @@ class DiscoveryPortfolioTests(unittest.TestCase):
         for kwargs in calls:
             self.assertEqual(kwargs.get('encoding'), 'utf-8')
             self.assertEqual(kwargs['env'].get('PYTHONIOENCODING'), 'utf-8')
+
+    def test_child_cli_receives_lake_runtime_from_portfolio(self):
+        from discovery import portfolio
+
+        for override, expected in [('', ROOT), ('../explicit-runtime', Path.cwd().parent / 'explicit-runtime')]:
+            with self.subTest(override=override), patch.dict(os.environ, {'SOLO_DATA_LAKE_ROOT': override}):
+                completed = subprocess.CompletedProcess([], 0, stdout='{"status":"ready"}', stderr='')
+                with redirect_stdout(StringIO()), patch.object(portfolio.subprocess, 'run', return_value=completed) as runner:
+                    self.assertEqual(portfolio.main(['status', '--domain', 'scholarship']), 0)
+                self.assertTrue(runner.called)
+                for call in runner.call_args_list:
+                    self.assertEqual(call.kwargs['env'].get('SOLO_DATA_LAKE_ROOT'), str(expected.resolve()))
+
+    def test_portfolio_routes_public_checkout_and_reports_missing_products(self):
+        with TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            repo = workspace / 'github/bookchaowalit/public/book-apps/tools/opportunity-scholarship-data'
+            package = repo / 'src/book_scholarship_data'
+            package.mkdir(parents=True)
+            (package / 'capture.py').write_text(
+                'import json\n'
+                'from pathlib import Path\n'
+                'import os\n'
+                'runtime = Path(os.environ["SOLO_DATA_LAKE_ROOT"])\n'
+                'assert (runtime / "infra/scripts/discovery/capture_runtime.py").is_file()\n'
+                'print(json.dumps({"status": "ready"}))\n',
+                encoding='utf-8',
+            )
+            result = subprocess.run(
+                [sys.executable, str(ROOT / 'infra/scripts/discovery/portfolio.py'), 'status'],
+                cwd=ROOT,
+                env={**os.environ, 'SOLO_BOOK_DEV_ROOT': str(workspace), 'SOLO_DATA_LAKE_ROOT': ''},
+                capture_output=True, text=True, check=False,
+            )
+        self.assertEqual(result.returncode, 1)
+        payload = json.loads(result.stdout)
+        routed = [source for source in payload['sources'] if source['status'] == 'ready']
+        scholarship = next(product for product in self.products if product['domain'] == 'scholarship')
+        self.assertEqual([source['source_id'] for source in routed], scholarship['enabled_source_ids'])
+        self.assertTrue(all(source['product'] == scholarship['id'] for source in routed))
+        missing = [source for source in payload['sources'] if source['status'] == 'unavailable']
+        self.assertEqual(len(missing), sum(len(p['enabled_source_ids']) for p in self.products if p != scholarship))
+        self.assertTrue(payload['partial'])
+
+    def test_portfolio_without_workspace_reports_sources_unavailable(self):
+        result = subprocess.run(
+            [sys.executable, str(ROOT / 'infra/scripts/discovery/portfolio.py'), 'status', '--domain', 'scholarship'],
+            cwd=ROOT,
+            env={**os.environ, 'SOLO_BOOK_DEV_ROOT': ''},
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(result.returncode, 1)
+        payload = json.loads(result.stdout)
+        self.assertTrue(payload['partial'])
+        self.assertTrue(payload['sources'])
+        self.assertEqual({source['status'] for source in payload['sources']}, {'unavailable'})
 
     def test_coverage_command_is_offline_and_filterable(self):
         script = ROOT / 'infra/scripts/discovery/portfolio.py'

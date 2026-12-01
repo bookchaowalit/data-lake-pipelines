@@ -132,6 +132,7 @@ def main(argv=None):
         profile = load_profile(profile_path)
     else:
         profile = None
+    runtime_root = Path((os.environ.get('SOLO_DATA_LAKE_ROOT') or '').strip() or ROOT).expanduser().resolve()
     for product in products:
         repo=product_path(product['local_path']).resolve()
         if not repo.is_relative_to(WORKSPACE.resolve()):
@@ -151,6 +152,7 @@ def main(argv=None):
                         **os.environ,
                         'PYTHONPATH':str(repo/'src'),
                         'PYTHONIOENCODING':'utf-8',
+                        'SOLO_DATA_LAKE_ROOT':str(runtime_root),
                     },
                     capture_output=True,
                     text=True,
