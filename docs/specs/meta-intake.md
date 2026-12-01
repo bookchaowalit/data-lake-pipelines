@@ -130,17 +130,22 @@ tags and notes are joined). Re-running the cron on the same landing files writes
   - `x_intel.meta_posts`: rows whose `last_captured_at` is older than 365 days deleted;
   - raw `meta/raw/meta_capture/` files whose `date=` is more than 365 days old deleted.
   It logs counts only and never fails the lake run.
-- `#del` (a reply to the bot's confirmation) deletes the capture and any copies already merged into its
-  curated row at the next cron run. It removes the associated landing JSON, images and raw files. When
-  the capture identifies a canonical Meta post, the drain also removes other captures of that post sent
-  through the request's Telegram timestamp, including queued copies and older messages delivered later.
-  A distinct capture sent after that timestamp can enter the lake. A capture already linked to a different
-  canonical post requires its own deletion request.
+- `#del` (a reply to the bot's confirmation) removes the exact capture and its landing JSON, images and
+  raw files at the next cron run. When the capture identifies a canonical Meta post, the drain also removes
+  copies of that post sent through the request's Telegram timestamp, including curated copies whose landing
+  files have expired, queued copies and older messages delivered later. Distinct captures sent after that
+  timestamp can enter the lake. When a row already contains captures that should survive, the drain rebuilds
+  it from their retained raw or landing parts in the same database transaction.
 - The drain commits affected capture IDs to `x_intel.meta_deleted` and the canonical URL hash and cutoff
   time to `x_intel.meta_deleted_posts` before removing storage objects. Retries finish object cleanup and
-  refuse the same capture IDs. Post hashes and cutoff times support delayed deliveries without storing
-  the URL in the tombstone table. The first actual Meta post link supplies the canonical URL when a
-  profile link is also present.
+  refuse the same capture IDs. If the exact target has not arrived, its tombstone retains the original
+  request timestamp so a late target can establish the post guard. A transient failure reading either
+  landing snapshot stops the drain before cleanup or curation.
+- The first actual Meta post link supplies the canonical URL when a profile link is also present. A legacy
+  profile-keyed row can mix unrelated posts. The drain uses retained per-capture parts to resolve them. If
+  no surviving source parts remain, the mixed row is removed from silver while unresolved capture IDs and
+  any remaining objects are kept for recovery. An old exact tombstone whose target and delete request have
+  both expired still blocks that capture ID. Its original URL cutoff cannot be recovered from the ID alone.
 
 ### Digest
 
