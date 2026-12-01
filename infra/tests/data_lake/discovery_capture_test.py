@@ -13,6 +13,7 @@ ROOT=Path(__file__).resolve().parents[3]
 sys.path.insert(0,str(ROOT/'infra/scripts'))
 from discovery import capture_runtime as runtime
 from discovery.portfolio import select_items
+from data_lake.workspace import product_path
 from datetime import datetime, timezone
 
 
@@ -20,7 +21,7 @@ class CaptureTests(unittest.TestCase):
     def setUp(self):
         manifest=json.loads((ROOT/'systems/architecture/discovery-portfolio-v1.json').read_text())
         product=next(p for p in manifest['products'] if p['domain']=='scholarship')
-        repo=ROOT/product['local_path']
+        repo=product_path(product['local_path'])
         if not repo.exists():self.skipTest('ignored source pilot absent')
         sys.path.insert(0,str(repo/'src'))
         self.domain=importlib.import_module('book_scholarship_data.capture')
