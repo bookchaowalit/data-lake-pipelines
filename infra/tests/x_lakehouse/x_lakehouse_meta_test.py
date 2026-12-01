@@ -16,6 +16,7 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
+from unittest.mock import patch
 
 import httpx
 import pyarrow as pa
@@ -570,6 +571,64 @@ class PgTests(unittest.TestCase):
             self.store.put_new(k, v)
         self.run_meta()
         self.assertEqual(self.rows(), [])
+
+    def test_del_blocks_queued_and_late_old_shares_but_keeps_a_new_share(self):
+        url = "https://facebook.com/a/posts/1"
+        other_url = "https://facebook.com/a/posts/2"
+        profile = "https://facebook.com/profile.php?id=42"
+        cid = landing(self.store, "", msg_id=117, text="original", urls=[profile, url], images=[b"old"])
+        self.run_meta()
+        alias = landing(self.store, "", msg_id=118, text="queued", urls=[url + "?fbclid=x"], images=[b"queued"],
+                        when=NOW + timedelta(minutes=1))
+        landing(self.store, "", msg_id=119, kind="delete", target=cid, when=NOW + timedelta(minutes=2))
+        later = landing(self.store, "", msg_id=120, text="shared again", urls=[profile, url],
+                        when=NOW + timedelta(minutes=3))
+        unrelated = landing(self.store, "", msg_id=121, text="other post", urls=[profile, other_url],
+                            when=NOW + timedelta(minutes=1))
+        self.run_meta(now=NOW + timedelta(minutes=4))
+        late = landing(self.store, "", msg_id=122, text="late old delivery", urls=[url],
+                       when=NOW + timedelta(seconds=90))
+        self.run_meta(now=NOW + timedelta(minutes=5))
+        self.assertEqual({tuple(row["capture_ids"]) for row in self.rows()}, {(later,), (unrelated,)})
+        payload_keys = [k for k in self.store.list("meta") if "/meta_capture_del/" not in k]
+        for deleted in (cid, alias, late):
+            self.assertFalse([k for k in payload_keys if deleted in k])
+        with self.conn.cursor() as cur_:
+            cur_.execute("select capture_id from x_intel.meta_deleted")
+            self.assertEqual({row[0] for row in cur_.fetchall()}, {cid, alias, late})
+        self.conn.commit()
+
+    def test_del_before_first_drain_cleans_all_existing_shares_of_the_post(self):
+        url = "https://threads.com/@example/post/1"
+        first = landing(self.store, "", msg_id=123, text="first", urls=[url], images=[b"first"])
+        landing(self.store, "", msg_id=124, text="alias", urls=[url.replace("threads.com", "threads.net")],
+                when=NOW + timedelta(seconds=15))
+        landing(self.store, "", msg_id=125, kind="delete", target=first, when=NOW + timedelta(seconds=30))
+        self.run_meta(now=NOW + timedelta(minutes=1))
+        self.assertEqual(self.rows(), [])
+        self.assertEqual(self.store.list("meta/raw/meta_capture"), [])
+        self.assertEqual(self.store.list("meta/landing/meta_capture_media"), [])
+
+    def test_del_retries_r2_cleanup_after_committing_the_deletion(self):
+        url = "https://facebook.com/a/posts/3"
+        original = landing(self.store, "", msg_id=126, text="original", urls=[url], images=[b"x"])
+        self.run_meta()
+        queued = landing(self.store, "", msg_id=127, text="still queued", urls=[url], images=[b"x"],
+                         when=NOW + timedelta(seconds=15))
+        landing(self.store, "", msg_id=128, kind="delete", target=original, when=NOW + timedelta(seconds=30))
+        with patch.object(self.store, "delete", side_effect=OSError("temporary test store failure")):
+            with self.assertRaises(OSError):
+                self.run_meta(now=NOW + timedelta(minutes=1))
+
+        self.assertEqual(self.rows(), [])
+        with self.conn.cursor() as cur_:
+            cur_.execute("select capture_id from x_intel.meta_deleted")
+            self.assertEqual({row[0] for row in cur_.fetchall()}, {original, queued})
+        self.conn.commit()
+        self.run_meta(now=NOW + timedelta(minutes=2))
+        self.assertEqual(self.rows(), [])
+        self.assertEqual(self.store.list("meta/raw/meta_capture"), [])
+        self.assertEqual(self.store.list("meta/landing/meta_capture_media"), [])
 
     def test_m7_mart_lists_digest_items_only(self):
         landing(self.store, "", msg_id=19, text="ข่าวด่วน #g กลุ่ม A", urls=["https://facebook.com/groups/1/posts/9"])
