@@ -769,10 +769,12 @@ def _checkpoints(conn: Any, ids: set[str]) -> dict[str, list[tuple[str, datetime
     return parts
 
 
-def _retained_parts(store: Any, landing: list[dict[str, Any]], checkpoints: list[tuple[str, datetime]],
-                    cid: str) -> list[dict[str, Any]]:
-    parts = {p["message_id"]: p for p in landing}
-    for raw_key, _ in checkpoints:
+def _checkpointed_parts(store: Any, prefix: str, landing: list[dict[str, Any]],
+                        checkpoints: list[tuple[str, datetime]], cid: str) -> list[dict[str, Any]]:
+    captured_at = dict(checkpoints)
+    # A landing manifest can replace a missing raw object only for the same checkpointed part.
+    parts = {p["message_id"]: p for p in landing if captured_at.get(_raw_key(prefix, p)) == p["captured_at"]}
+    for raw_key, expected_at in checkpoints:
         try:
             payload = store.read(raw_key)
         except FileNotFoundError:
@@ -784,8 +786,15 @@ def _retained_parts(store: Any, landing: list[dict[str, Any]], checkpoints: list
         if not set(RAW_SCHEMA.names).issubset(table.column_names):
             continue
         for part in table.to_pylist():
-            if part["capture_id"] == cid and part["captured_at"] is not None:
+            if (part["capture_id"] == cid and part["captured_at"] == expected_at
+                    and _raw_key(prefix, part) == raw_key):
                 parts[part["message_id"]] = part
+    return sorted(parts.values(), key=lambda part: (part["captured_at"], part["message_id"]))
+
+
+def _capture_evidence(checkpointed: list[dict[str, Any]], landing: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    # Later, uncheckpointed album parts may supply identity evidence, but only normal landing can curate them.
+    parts = {part["message_id"]: part for part in [*landing, *checkpointed]}
     return sorted(parts.values(), key=lambda part: (part["captured_at"], part["message_id"]))
 
 
@@ -793,6 +802,16 @@ def _legacy_link_keys(parts: Iterable[dict[str, Any]]) -> set[str]:
     urls = (u for part in parts for u in [*part["urls"], *URL_RE.findall(part["text"])])
     return {url_key(link) for url in urls if (link := _safe_url(url))
             and platform_of(link) != "unknown" and not _is_meta_post(link)}
+
+
+def _legacy_rows(conn: Any, cutoff: datetime) -> list[dict[str, Any]]:
+    """A legacy row's key may name a profile or the wrong post after absorbing multiple captures."""
+    with conn.cursor() as c:
+        c.execute(f"select post_key, post_url, cardinality(capture_ids) from {S}.meta_posts "
+                  "where first_captured_at <= %s and (cardinality(capture_ids) > 1 or post_url is not null)",
+                  (cutoff,))
+        keys = [key for key, url, count in c.fetchall() if count > 1 or not _is_meta_post(url)]
+    return _fetch(conn, "post_key = any(%s)", (keys,)) if keys else []
 
 
 def apply_deletes(conn: Any, store: Any, prefix: str, pending: list[dict[str, Any]],
@@ -817,7 +836,9 @@ def apply_deletes(conn: Any, store: Any, prefix: str, pending: list[dict[str, An
                   if needs_identity and (identity := _post_identity(parts)) is not None}
     ids = set(targets)
     rows = _fetch(conn, "capture_ids && %s", (list(targets),)) if targets else []
-    target_urls = {cid: row["url_key"] for row in rows if _is_meta_post(row["post_url"])
+    # A single-capture row can supply a fallback. A merged row may have unrelated legacy captures.
+    target_urls = {cid: row["url_key"] for row in rows
+                   if len(row["capture_ids"]) == 1 and _is_meta_post(row["post_url"])
                    for cid in row["capture_ids"] if cid in targets}
     target_checkpoints = _checkpoints(conn, set(targets))
     retained: dict[str, list[dict[str, Any]]] = {}
@@ -825,15 +846,14 @@ def apply_deletes(conn: Any, store: Any, prefix: str, pending: list[dict[str, An
     changed_cutoffs: dict[str, datetime] = {}
     lookup_keys: set[str] = set()
     for cid, cutoff in targets.items():
-        post = target_urls.get(cid)
-        parts = captures.get(cid, [])
-        if post is None or not parts:
-            parts = retained[cid] = _retained_parts(store, parts, target_checkpoints.get(cid, []), cid)
-        if post is None and (identity := _post_identity(parts)) is not None:
-            post = identity[0]
+        landing = captures.get(cid, [])
+        retained[cid] = _checkpointed_parts(store, prefix, landing, target_checkpoints.get(cid, []), cid)
+        evidence = _capture_evidence(retained[cid], landing)
+        identity = _post_identity(retained[cid]) or _post_identity(evidence)
+        post = identity[0] if identity is not None else target_urls.get(cid)
         if post is not None:
             resolved_targets.add(cid)
-            lookup_keys.update({post, *_legacy_link_keys(parts)})
+            lookup_keys.update({post, *_legacy_link_keys(evidence)})
             if post not in cutoffs or cutoff > cutoffs[post]:
                 cutoffs[post] = changed_cutoffs[post] = cutoff
 
@@ -842,6 +862,9 @@ def apply_deletes(conn: Any, store: Any, prefix: str, pending: list[dict[str, An
     lookup_keys.update(aliases.values())
     if lookup_keys or aliases:
         rows += _fetch(conn, "url_key = any(%s) or capture_ids && %s", (list(lookup_keys), list(aliases)))
+    if changed_cutoffs:
+        # Find aliases whose landing expired and whose merged row is indexed under a different key.
+        rows += _legacy_rows(conn, max(changed_cutoffs.values()))
     affected = {row["post_key"]: row for row in rows}
     attached = {cid for row in affected.values() for cid in row["capture_ids"]}
     ids.update(aliases.keys() - attached)
@@ -849,18 +872,17 @@ def apply_deletes(conn: Any, store: Any, prefix: str, pending: list[dict[str, An
     doomed_posts = []
     rebuild_ids = set()
     for row in affected.values():
-        row_post = row["url_key"] if _is_meta_post(row["post_url"]) else None
         row_ids = set(row["capture_ids"])
+        row_post = row["url_key"] if len(row_ids) == 1 and _is_meta_post(row["post_url"]) else None
         for cid in row_ids - ids - done.keys():
-            if row_post is None:
-                if cid not in retained:
-                    retained[cid] = _retained_parts(store, captures.get(cid, []), checkpoints.get(cid, []), cid)
-                identity = _post_identity(retained[cid])
-                post = identity[0] if identity is not None else None
-            else:
-                post = row_post
+            landing = captures.get(cid, [])
+            if cid not in retained:
+                retained[cid] = _checkpointed_parts(store, prefix, landing, checkpoints.get(cid, []), cid)
+            evidence = _capture_evidence(retained[cid], landing)
+            identity = _post_identity(retained[cid]) or _post_identity(evidence)
+            post = identity[0] if identity is not None else row_post
             dates = [at for _, at in checkpoints.get(cid, [])]
-            dates.extend(part["captured_at"] for part in retained.get(cid, captures.get(cid, [])))
+            dates.extend(part["captured_at"] for part in evidence)
             if not dates and len(row_ids) == 1:
                 dates.append(row["first_captured_at"])
             if post in cutoffs and dates and min(dates) <= cutoffs[post]:
@@ -871,8 +893,6 @@ def apply_deletes(conn: Any, store: Any, prefix: str, pending: list[dict[str, An
 
     survivors = []
     for cid in sorted(rebuild_ids - ids):
-        if cid not in retained:
-            retained[cid] = _retained_parts(store, captures.get(cid, []), checkpoints.get(cid, []), cid)
         survivors.extend(_without_group_author(part) for part in retained[cid])
 
     if ids or doomed_posts:
