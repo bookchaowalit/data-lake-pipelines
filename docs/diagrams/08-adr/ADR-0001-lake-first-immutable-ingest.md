@@ -12,6 +12,8 @@ data product ของ owner มาจาก scraping, API และ collector �
 - `ingest.py` เขียน artifact immutable สามชิ้นต่อ batch: `landing/` (bytes ต้นทางตรงตัว), `bronze/` (Parquet envelope หนึ่งแถวต่อ record), `control/manifests/` (audit manifest เป็น commit marker)
 - ไม่มี SQLite หรือ Ops table ถูกเขียนในขั้นนี้; Silver/Gold/ตาราง operational project จาก Bronze หลัง ingest สำเร็จเท่านั้น
 - batch id อิงเนื้อหา รันซ้ำบนข้อมูลเดิมไม่เขียนอะไรใหม่
+- เมื่อ batch เดียวกันเริ่มพร้อมกัน ผู้เขียนยึดเวลา, run ID และ object keys จาก checkpoint แรกที่บันทึกสำเร็จ หลังตรวจ checksum ของ bytes ต้นทางและเงื่อนไขชุดข้อมูลกับ checkpoint แล้ว จึงสร้าง Parquet ตาม checkpoint นั้น
+- เมื่อ S3-compatible storage ตอบ `412 PreconditionFailed` จาก conditional create ผู้เขียนอ่าน object ที่บันทึกสำเร็จและเทียบ SHA-256 ผลเหมือนกันถือว่าเขียนสำเร็จก่อนหน้า ผลต่างถือเป็น immutable conflict
 - pattern เดียวกันใช้กับ stream (Avro landing → Bronze) และ consumer ภายนอก (sales-crm job-radar)
 
 ## Consequences

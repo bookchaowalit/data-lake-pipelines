@@ -4,10 +4,13 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import sys
 import tempfile
+import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
@@ -152,6 +155,85 @@ class DataLakeContractTests(unittest.TestCase):
             self.assertEqual(resumed["checkpoint_existed"], True)
             self.assertTrue(resumed["raw_existed"])
             self.assertTrue(resumed["bronze_existed"])
+
+    def test_concurrent_ingest_adopts_one_checkpoint_across_utc_midnight(self):
+        try:
+            import pyarrow  # noqa: F401
+        except ImportError:
+            self.skipTest("pyarrow not installed")
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            reaches_checkpoint = threading.Barrier(2, timeout=10)
+            worker = threading.local()
+            original_put = ObjectStore.put_bytes
+
+            def race(store, key, data, **kwargs):
+                if key.startswith("control/checkpoints/"):
+                    reaches_checkpoint.wait()
+                return original_put(store, key, data, **kwargs)
+
+            def capture(stamp):
+                worker.stamp = stamp
+                return ingest_payload(
+                    b'{"id":"shared"}', [{"id": "shared"}],
+                    source="racing-writers",
+                    domain="test",
+                    dataset="race",
+                    data_lake_uri=temp_dir,
+                    input_format="json",
+                )
+
+            with (
+                patch.object(ObjectStore, "put_bytes", race),
+                patch("data_lake.ingest.utc_now", side_effect=lambda: worker.stamp),
+                ThreadPoolExecutor(max_workers=2) as executor,
+            ):
+                first, second = executor.map(capture, ("2026-12-01T23:59:59Z", "2026-12-02T00:00:00Z"))
+
+            self.assertEqual(first["status"], second["status"])
+            self.assertEqual(first["status"], "success")
+            self.assertEqual(first["run_id"], second["run_id"])
+            store = ObjectStore(temp_dir)
+            for prefix, field in (
+                ("landing", "raw_key"), ("bronze", "bronze_key"),
+                ("control/checkpoints", "checkpoint_key"), ("control/manifests", "manifest_key"),
+            ):
+                self.assertEqual(first[field], second[field])
+                self.assertEqual(store.list_keys(prefix), [first[field]])
+            self.assertEqual(sum(result["checkpoint_existed"] for result in (first, second)), 1)
+
+    def test_checkpoint_race_does_not_accept_a_different_privacy_class(self):
+        try:
+            import pyarrow  # noqa: F401
+        except ImportError:
+            self.skipTest("pyarrow not installed")
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            original_put = ObjectStore.put_bytes
+
+            def other_writer_wins(store, key, data, **kwargs):
+                if key.startswith("control/checkpoints/"):
+                    winner = json.loads(data)
+                    winner["privacy_class"] = "internal"
+                    original_put(store, key, canonical_json(winner).encode("utf-8"), **kwargs)
+                return original_put(store, key, data, **kwargs)
+
+            with patch.object(ObjectStore, "put_bytes", other_writer_wins):
+                with self.assertRaisesRegex(StorageError, "checkpoint does not match privacy_class"):
+                    ingest_payload(
+                        b'{"id":"shared"}', [{"id": "shared"}],
+                        source="racing-writers",
+                        domain="test",
+                        dataset="race",
+                        data_lake_uri=temp_dir,
+                        input_format="json",
+                        privacy_class="public",
+                    )
+
+            store = ObjectStore(temp_dir)
+            self.assertEqual(len(store.list_keys("control/checkpoints")), 1)
+            for prefix in ("landing", "bronze", "control/manifests"):
+                self.assertEqual(store.list_keys(prefix), [])
 
     def test_html_landing_keeps_structured_bronze_payload(self):
         try:
