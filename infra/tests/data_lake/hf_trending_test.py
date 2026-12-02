@@ -112,8 +112,18 @@ class EdgeTests(unittest.TestCase):
             collect(lambda url: [], "2026-11-12")
 
     def test_malformed_and_duplicate_public_items_fail_before_capture(self):
-        for invalid in ([MODEL, None], [MODEL, dict(MODEL)], [dict(MODEL, id=23)]):
-            with self.subTest(invalid=invalid), tempfile.TemporaryDirectory() as tmp:
+        invalid_lists = {
+            "not an object": [MODEL, None],
+            "duplicate": [MODEL, dict(MODEL)],
+            "numeric id": [dict(MODEL, id=23)],
+            "id with whitespace": [MODEL, dict(MODEL, id=" org/model-a ")],
+            "string tags": [dict(MODEL, tags="nlp")],
+            "object likes": [dict(MODEL, likes={"count": 1})],
+            "non-finite score": [dict(MODEL, trendingScore=float("nan"))],
+            "object author": [dict(MODEL, author={})],
+        }
+        for case, invalid in invalid_lists.items():
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
 
                 def fetch(url):
                     return invalid if "/spaces?" in url else FakeHub()(url)
@@ -175,46 +185,51 @@ class CaptureTests(unittest.TestCase):
                 {"status": "error", "error": "BronzeVerificationError"},
             )
 
-    def test_valid_checksum_with_wrong_snapshot_date_fails_capture(self):
+    def test_valid_checksum_with_wrong_snapshot_contents_fails_capture(self):
         import pyarrow as pa
         import pyarrow.parquet as pq
 
-        with (
-            tempfile.TemporaryDirectory() as tmp,
-            contextlib.redirect_stdout(io.StringIO()) as out,
+        for column, replacement in (
+            ("event_time", "2026-11-11"),
+            ("payload_json", "{}"),
         ):
-
-            def change_snapshot(rows, **kwargs):
-                result = ingest_records(rows, **kwargs)
-                bronze = Path(tmp) / result["bronze_key"]
-                table = pq.ParquetFile(bronze).read()
-                table = table.set_column(
-                    table.schema.get_field_index("event_time"),
-                    "event_time",
-                    pa.array(["2026-11-11"] * table.num_rows),
-                )
-                pq.write_table(table, bronze)
-                body = bronze.read_bytes()
-                manifest_path = Path(tmp) / result["manifest_key"]
-                manifest = json.loads(manifest_path.read_text())
-                manifest["bronze"].update(
-                    bytes=len(body), sha256=hashlib.sha256(body).hexdigest()
-                )
-                manifest_path.write_text(json.dumps(manifest))
-                return result
-
-            with patch(
-                "data_lake.hf_trending.ingest_records", side_effect=change_snapshot
+            with (
+                self.subTest(column=column),
+                tempfile.TemporaryDirectory() as tmp,
+                contextlib.redirect_stdout(io.StringIO()) as out,
             ):
-                code = main(
-                    ["--data-lake-uri", tmp, "--snapshot-date", "2026-11-12"],
-                    fetch=FakeHub(),
+
+                def change_snapshot(rows, **kwargs):
+                    result = ingest_records(rows, **kwargs)
+                    bronze = Path(tmp) / result["bronze_key"]
+                    table = pq.ParquetFile(bronze).read()
+                    table = table.set_column(
+                        table.schema.get_field_index(column),
+                        column,
+                        pa.array([replacement] * table.num_rows),
+                    )
+                    pq.write_table(table, bronze)
+                    body = bronze.read_bytes()
+                    manifest_path = Path(tmp) / result["manifest_key"]
+                    manifest = json.loads(manifest_path.read_text())
+                    manifest["bronze"].update(
+                        bytes=len(body), sha256=hashlib.sha256(body).hexdigest()
+                    )
+                    manifest_path.write_text(json.dumps(manifest))
+                    return result
+
+                with patch(
+                    "data_lake.hf_trending.ingest_records", side_effect=change_snapshot
+                ):
+                    code = main(
+                        ["--data-lake-uri", tmp, "--snapshot-date", "2026-11-12"],
+                        fetch=FakeHub(),
+                    )
+                self.assertEqual(code, 2)
+                self.assertEqual(
+                    json.loads(out.getvalue()),
+                    {"status": "error", "error": "BronzeVerificationError"},
                 )
-            self.assertEqual(code, 2)
-            self.assertEqual(
-                json.loads(out.getvalue()),
-                {"status": "error", "error": "BronzeVerificationError"},
-            )
 
     def test_errors_exit_2(self):
         out = io.StringIO()

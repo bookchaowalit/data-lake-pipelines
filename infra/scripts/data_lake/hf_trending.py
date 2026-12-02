@@ -15,6 +15,7 @@ import argparse
 import hashlib
 import io
 import json
+import math
 import os
 import sys
 import urllib.error
@@ -28,7 +29,7 @@ SCRIPTS = ROOT / "infra" / "scripts"
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
-from data_lake.ingest import ingest_records  # noqa: E402
+from data_lake.ingest import canonical_json, ingest_records  # noqa: E402
 from data_lake.storage import ObjectStore, StorageError  # noqa: E402
 
 SOURCE = "huggingface"
@@ -81,9 +82,37 @@ def _row(
     repo_id = item.get("id")
     if repo_id is None or repo_id == "":
         repo_id = item.get("modelId")
-    if not isinstance(repo_id, str) or not repo_id.strip():
-        raise HubError("item without a repository id")
-    tags = [str(t) for t in (item.get("tags") or [])][:MAX_TAGS]
+    if (
+        not isinstance(repo_id, str)
+        or not repo_id
+        or any(char.isspace() for char in repo_id)
+    ):
+        raise HubError("item without a valid repository id")
+    for field in (
+        "author",
+        "pipeline_tag",
+        "library_name",
+        "sdk",
+        "createdAt",
+        "lastModified",
+    ):
+        value = item.get(field)
+        if value is not None and not isinstance(value, str):
+            raise HubError(f"invalid {field}")
+    for field in ("trendingScore", "likes", "downloads"):
+        number = item.get(field)
+        if number is not None and not (
+            type(number) is int or (type(number) is float and math.isfinite(number))
+        ):
+            raise HubError(f"invalid {field}")
+    tags = item.get("tags")
+    if tags is not None and (
+        not isinstance(tags, list) or not all(isinstance(tag, str) for tag in tags)
+    ):
+        raise HubError("invalid tags")
+    gated = item.get("gated")
+    if gated is not None and not isinstance(gated, (bool, str)):
+        raise HubError("invalid gated")
     return {
         "id": f"{kind.rstrip('s')}:{repo_id}@{snapshot_date}",
         "repo_id": repo_id,
@@ -97,10 +126,8 @@ def _row(
         "pipeline_tag": item.get("pipeline_tag"),
         "library_name": item.get("library_name"),
         "sdk": item.get("sdk"),
-        "gated": item.get("gated")
-        if isinstance(item.get("gated"), (bool, str))
-        else None,
-        "tags": tags,
+        "gated": gated,
+        "tags": (tags or [])[:MAX_TAGS],
         "created_at": item.get("createdAt"),
         "last_modified": item.get("lastModified"),
     }
@@ -138,7 +165,7 @@ def verify_snapshot(
     result: dict[str, Any],
     dataset: str,
     day: str,
-    record_ids: set[str],
+    rows: list[dict[str, Any]],
 ) -> None:
     """Read the commit marker and part, and verify the public snapshot's grain."""
     import pyarrow as pa
@@ -159,7 +186,7 @@ def verify_snapshot(
         ):
             raise BronzeVerificationError("manifest dataset does not match")
         count = manifest.get("record_count")
-        if type(count) is not int or count != len(record_ids):
+        if type(count) is not int or count != len(rows):
             raise BronzeVerificationError("manifest record count does not match")
         part = manifest.get("bronze")
         if not isinstance(part, dict) or part.get("key") != result["bronze_key"]:
@@ -179,18 +206,24 @@ def verify_snapshot(
 
         columns = {key: {value} for key, value in expected.items()}
         table = pq.ParquetFile(io.BytesIO(body)).read(
-            columns=[*columns, "event_time", "source_record_id"]
+            columns=[*columns, "event_time", "source_record_id", "payload_json"]
         )
         if table.num_rows != count or any(
             set(table[key].to_pylist()) != values for key, values in columns.items()
         ):
             raise BronzeVerificationError("Bronze rows do not match manifest")
-        if (
-            set(table["event_time"].to_pylist()) != {day}
-            or set(table["source_record_id"].to_pylist()) != record_ids
-        ):
+        if set(table["event_time"].to_pylist()) != {day}:
+            raise BronzeVerificationError("Bronze snapshot date does not match")
+        committed_records = set(
+            zip(
+                table["source_record_id"].to_pylist(),
+                table["payload_json"].to_pylist(),
+                strict=True,
+            )
+        )
+        if committed_records != {(row["id"], canonical_json(row)) for row in rows}:
             raise BronzeVerificationError(
-                "Bronze snapshot date or record identities do not match"
+                "Bronze record identities or payloads do not match"
             )
     except (StorageError, OSError, ValueError, KeyError, pa.ArrowException) as exc:
         raise BronzeVerificationError(
@@ -228,7 +261,7 @@ def capture(
             privacy_class="public",
             retention_class="operational",
         )
-        verify_snapshot(store, result, dataset, day, {row["id"] for row in rows})
+        verify_snapshot(store, result, dataset, day, rows)
         results[dataset] = {
             "records": len(rows),
             "new": not result["manifest_existed"],
