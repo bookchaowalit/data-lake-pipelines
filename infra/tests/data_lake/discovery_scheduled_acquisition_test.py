@@ -74,6 +74,17 @@ class DiscoveryScheduledAcquisitionTests(unittest.TestCase):
                 self.assertEqual(scheduled.main(), 1)
                 self.assertEqual(json.loads(status_file.read_text(encoding="utf-8"))["status"], "failed")
 
+                portfolio.write_text("import time\ntime.sleep(30)\n", encoding="utf-8")
+                self._close_log(logger)
+                with mock.patch.object(scheduled, "ACQUISITION_TIMEOUT_SECONDS", 0.1):
+                    self.assertEqual(scheduled.main(), 124)
+                report = json.loads(status_file.read_text(encoding="utf-8"))
+                self.assertEqual((report["status"], report["sources"], report["captured"], report["exit_code"]),
+                                 ("failed", 0, 0, 124))
+
+    def test_child_timeout_leaves_time_to_publish_before_windows_ends_task(self) -> None:
+        self.assertLessEqual(scheduled.ACQUISITION_TIMEOUT_SECONDS, 3 * 60 * 60 - 60)
+
     @staticmethod
     def _close_log(logger: logging.Logger) -> None:
         for handler in list(logger.handlers):
