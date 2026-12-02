@@ -21,7 +21,8 @@ PORTFOLIO = ROOT / "infra/scripts/discovery/portfolio.py"
 LOG_FILE = ROOT / "data/logs/discovery-portfolio-scheduled.log"
 STATUS_FILE = ROOT / "data/control/discovery-portfolio-scheduled.json"
 STATUS_CONTRACT = "discovery.scheduled-acquisition.v1"
-ACQUISITION_TIMEOUT_SECONDS = 3 * 60 * 60
+# Leave a minute to publish a timeout before the Windows task's hard stop.
+ACQUISITION_TIMEOUT_SECONDS = 3 * 60 * 60 - 60
 
 
 def utc_timestamp() -> str:
