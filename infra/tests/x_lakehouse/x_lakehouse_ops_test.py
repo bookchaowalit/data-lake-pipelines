@@ -138,6 +138,7 @@ class MetaHeartbeatTests(unittest.TestCase):
         self.assertEqual(body["meta_intake"]["status"], "failed")
         self.assertEqual(body["meta_intake"]["parts_ingested"], 1)
         self.assertEqual(body["meta_intake"]["invalid_parts"], 2)
+        self.assertEqual(scheduled._issues(scheduled._EVENTS), [])
 
     def test_a_telegram_failure_is_logged_without_the_url(self):
         scheduled._EVENTS.append({"event": "bi", "status": "error", "error": "X"})
