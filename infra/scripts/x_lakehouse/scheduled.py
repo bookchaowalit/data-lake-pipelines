@@ -83,8 +83,6 @@ def _issues(events: list[dict[str, object]]) -> list[str]:
         if ev == "intake_checks":  # fixed-vocabulary lines built from counts and run ids (intake_checks.py)
             out.extend(str(i) for i in e.get("issues") or [])
         if ev == "meta":  # step-level errors inside an ok run (counts and exception types only)
-            if e.get("invalid_parts"):
-                out.append(f"meta landing: {e['invalid_parts']} invalid parts")
             if e.get("ocr_errors"):
                 out.append(f"meta ocr: {e.get('ocr_errors')} failed")
             for part in ("landing", "ocr", "labelling"):
