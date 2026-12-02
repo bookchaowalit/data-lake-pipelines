@@ -56,6 +56,13 @@ owner (phone) --share/forward--> Telegram bot @<meta-capture>
 No new database role, no new always-on server: the Worker only writes to R2 (bucket binding),
 and the cron that already runs does the rest (ADR-0013: one lake).
 
+The scheduled write step includes a `solo-empire.meta-intake.v1` observation in the
+`x-lakehouse` heartbeat. It reports the observation time, number of parts committed
+to curated storage, and number of malformed landing parts. A successful scan
+with no pending captures is idle. A failed commit fails the cron and skips the
+digest. A malformed part triggers an intake finding, and valid parts can still
+commit and reach the digest. Dry runs provide no ingestion evidence.
+
 ### What the owner sends
 
 One Telegram message, or one album of photos, is one capture. Everything Meta lives under its own `meta/`

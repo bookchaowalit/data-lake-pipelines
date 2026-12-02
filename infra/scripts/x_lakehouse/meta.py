@@ -249,10 +249,15 @@ def _delete(store: Any, keys: Iterable[str]) -> int:
     return n
 
 
-def _parts(store: Any, prefix: str, sub: str, *, require_read: bool = False) -> list[dict[str, Any]]:
+def _scan_parts(store: Any, prefix: str, sub: str, *, require_read: bool = False) -> tuple[list[dict[str, Any]], int]:
     out = [_read_part(store, k, require_read=require_read or sub == "meta_capture_del")
            for k in store.list(key(prefix, f"landing/{sub}")) if k.endswith(".json")]
-    return sorted((p for p in out if p), key=lambda p: (p["captured_at"], p["message_id"]))
+    valid = sorted((p for p in out if p), key=lambda p: (p["captured_at"], p["message_id"]))
+    return valid, len(out) - len(valid)
+
+
+def _parts(store: Any, prefix: str, sub: str, *, require_read: bool = False) -> list[dict[str, Any]]:
+    return _scan_parts(store, prefix, sub, require_read=require_read)[0]
 
 
 def _without_group_author(part: dict[str, Any]) -> dict[str, Any]:
@@ -976,9 +981,9 @@ def run(conn: Any, cfg: Config, *, mode: str, store: Any, prefix: str, now: date
     except (DigestError, OSError, ValueError):  # unreadable or non-UTF-8 file: fail closed, cleanup still runs
         denylist = None
     # A failed read must not make the only available copy of a target look absent before cleanup.
-    pending = _parts(store, prefix, "meta_capture", require_read=True)
+    pending, invalid_parts = _scan_parts(store, prefix, "meta_capture", require_read=True)
     delete_count, deleted = apply_deletes(conn, store, prefix, pending, denylist)
-    rep: dict[str, Any] = {"mode": "write", "deleted": delete_count}
+    rep: dict[str, Any] = {"mode": "write", "deleted": delete_count, "invalid_parts": invalid_parts}
     try:
         parts = land(store, prefix, deleted=deleted, curated=_curated(conn),
                      pending=[part for part in pending if part["capture_id"] not in deleted])
