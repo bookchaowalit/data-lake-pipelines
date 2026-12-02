@@ -3,11 +3,14 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 from unittest.mock import patch
 
@@ -30,7 +33,8 @@ from data_lake.engines.suite import (  # noqa: E402
     run_equivalence,
 )
 from data_lake.ingest import ingest_payload  # noqa: E402
-from data_lake.multi_engine_lab import seed_demo_lake  # noqa: E402
+from data_lake.multi_engine_lab import main, seed_demo_lake  # noqa: E402
+from data_lake.storage import StorageError  # noqa: E402
 
 
 def _deps_ok() -> bool:
@@ -125,6 +129,37 @@ class MultiEngineLabTests(unittest.TestCase):
                 self.assertTrue(part.name.endswith(".parquet"))
             # No CSV as lake input.
             self.assertEqual(list(lake.rglob("*.csv")), [])
+
+    def test_discovery_excludes_parts_without_batch_or_stream_commit_manifests(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lake = Path(tmp) / "lake"
+            seeded = seed_demo_lake(lake)
+            batch_parts = sorted(Path(part) for part in seeded["parquet_parts"])
+            stream_part = shutil.copyfile(batch_parts[0], batch_parts[0].with_name("part-stream.parquet"))
+            shutil.copyfile(batch_parts[0], batch_parts[0].with_name("part-uncommitted.parquet"))
+            manifest = lake / "control/manifests/stream-parquet/source=fixture/conversion_id=stream.json"
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text(json.dumps({
+                "manifest_version": "1",
+                "kind": "stream-parquet-conversion",
+                "domain": "market",
+                "dataset": "crypto_prices",
+                "schema_version": "1",
+                "bronze": {"key": stream_part.relative_to(lake).as_posix()},
+            }), encoding="utf-8")
+            self.assertEqual(discover_bronze_parquet(lake), sorted([*batch_parts, stream_part]))
+
+    def test_discovery_fails_if_a_committed_part_is_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lake = Path(tmp) / "lake"
+            seeded = seed_demo_lake(lake)
+            Path(seeded["parquet_parts"][0]).unlink()
+            with self.assertRaisesRegex(StorageError, "Committed Bronze part is missing"):
+                discover_bronze_parquet(lake)
+            with redirect_stderr(io.StringIO()) as stderr:
+                self.assertEqual(main(["benchmark", "--lake-root", str(lake), "--engines", "duckdb"]), 2)
+            self.assertIn("Committed Bronze part is missing", stderr.getvalue())
+            self.assertNotIn("Traceback", stderr.getvalue())
 
     @_requires_chdb()
     def test_duckdb_and_clickhouse_equivalence(self):

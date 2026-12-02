@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import concurrent.futures
+import json
 import statistics
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Optional, Sequence
+
+from data_lake.storage import StorageError
 
 from .base import (
     LakeQueryEngine,
@@ -73,7 +76,8 @@ def discover_bronze_parquet(
     dataset: str = "crypto_prices",
     schema_version: str = "1",
 ) -> list[Path]:
-    root = Path(lake_root)
+    """Return local Bronze paths committed by batch or stream conversion manifests."""
+    root = Path(lake_root).resolve()
     base = (
         root
         / "bronze"
@@ -81,9 +85,37 @@ def discover_bronze_parquet(
         / f"dataset={dataset}"
         / f"schema_version={schema_version}"
     )
-    if not base.exists():
-        return []
-    return sorted(path for path in base.rglob("*.parquet") if path.is_file())
+    identity = {"domain": domain, "dataset": dataset, "schema_version": schema_version}
+    manifests = root / "control" / "manifests"
+    parts: set[Path] = set()
+    for pattern in ("source=*/batch_id=*.json", "stream-parquet/source=*/conversion_id=*.json"):
+        for path in manifests.glob(pattern):
+            label = path.relative_to(root)
+            if not path.resolve().is_relative_to(manifests):
+                raise StorageError(f"Bronze commit manifest is outside its directory: {label}")
+            try:
+                manifest = json.loads(path.read_bytes())
+            except FileNotFoundError:
+                continue
+            except (OSError, ValueError) as exc:
+                raise StorageError(f"Cannot read Bronze commit manifest: {label}") from exc
+            if not isinstance(manifest, dict):
+                raise StorageError(f"Invalid Bronze commit manifest: {label}")
+            if any(manifest.get(field) != value for field, value in identity.items()):
+                continue
+
+            bronze = manifest.get("bronze")
+            key = bronze.get("key") if isinstance(bronze, dict) else None
+            if not isinstance(key, str):
+                raise StorageError(f"Bronze commit manifest is missing its part key: {label}")
+            key_path = Path(key)
+            part = (root / key_path).resolve()
+            if key_path.is_absolute() or not part.is_relative_to(base) or part.suffix != ".parquet":
+                raise StorageError(f"Bronze commit manifest points outside its dataset: {label}")
+            if not part.is_file():
+                raise StorageError(f"Committed Bronze part is missing: {label}")
+            parts.add(part)
+    return sorted(parts)
 
 
 def compare_results(
