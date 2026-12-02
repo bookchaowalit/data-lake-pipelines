@@ -8,7 +8,11 @@ import subprocess
 import sys
 import tempfile
 import base64
+import io
+import json
 import unittest
+from contextlib import redirect_stdout
+from hashlib import sha256
 from pathlib import Path
 from unittest import mock
 
@@ -23,6 +27,13 @@ from data_lake.registry_lake_export import DATASETS  # noqa: E402
 
 FIXTURES = ROOT / "infra" / "tests" / "fixtures" / "registry_lake_export"
 FIXTURE_DIRS = {"registries": FIXTURES / "registries", "catalog": FIXTURES / "metadata-catalog"}
+FIXTURE_REVISION = "ab" * 20
+
+
+def fixture_revision(repo: str, ref: str, token: str) -> str:
+    if repo != "bookchaowalit-empire":
+        raise AssertionError(f"unexpected repo {repo}")
+    return FIXTURE_REVISION
 
 
 def fixture_fetch(repo: str, path: str, ref: str, token: str) -> bytes:
@@ -38,7 +49,9 @@ STORE_ENV = {"EMPIRE_KNOWLEDGE_API": "https://store.test", "SOLO_WEB_PUBLIC_ORIG
 
 def fixture_store(env):
     def fetch(path):
-        return fixture_fetch(job.STORE, path, "main", "")
+        content = fixture_fetch(job.STORE, path, "main", "")
+        version = 12 if path.endswith("/catalog.yaml") else 9
+        return knowledge_store.Document(content, version, sha256(content).hexdigest())
     return fetch
 
 
@@ -51,9 +64,10 @@ class ScheduledRegistryExportTests(unittest.TestCase):
         self.pages.append(text)
         return "committed"
 
-    def run_job(self, env: dict[str, str], fetch=fixture_fetch, argv=None, store=fixture_store) -> int:
+    def run_job(self, env: dict[str, str], fetch=fixture_fetch, argv=None, store=fixture_store,
+                resolve=fixture_revision) -> int:
         return job.run(argv or [], env=env, fetch=fetch, heartbeat=self.beats.append, publish=self.publish,
-                       fetch_store=store)
+                       fetch_store=store, resolve_ref=resolve)
 
     def test_exports_and_reports_ok(self):
         try:
@@ -62,36 +76,94 @@ class ScheduledRegistryExportTests(unittest.TestCase):
             self.skipTest("pyarrow not installed")
         with tempfile.TemporaryDirectory() as temp_dir:
             lake = Path(temp_dir) / "lake"
-            code = self.run_job({**STORE_ENV, "GITHUB_TOKEN": "t", "SOLO_EMPIRE_DATA_LAKE_URI": lake.as_uri()})
+            output = io.StringIO()
+            with redirect_stdout(output):
+                code = self.run_job({**STORE_ENV, "GITHUB_TOKEN": "t", "SOLO_EMPIRE_DATA_LAKE_URI": lake.as_uri()})
             self.assertEqual(code, 0)
             self.assertEqual(self.beats, [True])
             self.assertEqual(len(list((lake / "control" / "manifests").rglob("*.json"))), len(DATASETS))
             self.assertEqual(len(self.pages), 1)
             self.assertIn("# Solo Empire — Generated System Landscape", self.pages[0])
+            report = json.loads(output.getvalue())
+            self.assertEqual(report["inputs"]["registry_commit"], FIXTURE_REVISION)
+            self.assertEqual(report["landscape_sha256"], sha256(self.pages[0].encode()).hexdigest())
+            for file, version in (("catalog.yaml", 12), ("lineage.yaml", 9)):
+                self.assertEqual(report["inputs"]["catalog"][file], {
+                    "version": version,
+                    "sha256": sha256((FIXTURE_DIRS["catalog"] / file).read_bytes()).hexdigest(),
+                })
+            self.assertTrue(all((lake / row["manifest_key"]).is_file() for row in report["datasets"].values()))
 
-    def test_fetches_only_the_five_source_files(self):
+    def test_pins_commit_and_reads_each_hosted_source_twice(self):
         seen: list[tuple[str, str]] = []
+        resolved = []
+
+        def resolve(repo, ref, token):
+            resolved.append((repo, ref, token))
+            return FIXTURE_REVISION
 
         def recording_fetch(repo, path, ref, token):
+            self.assertEqual(ref, FIXTURE_REVISION)
             seen.append((repo, path))
             return fixture_fetch(repo, path, ref, token)
 
         def recording_store(env):
+            fixture = fixture_store(env)
+
             def fetch(path):
                 seen.append((job.STORE, path))
-                return fixture_fetch(job.STORE, path, "main", "")
+                return fixture(path)
             return fetch
 
         self.run_job({**STORE_ENV, "GITHUB_TOKEN": "t", "SOLO_EMPIRE_DATA_LAKE_URI": "s3://unused"}, recording_fetch,
-                     ["--dry-run"], store=recording_store)
+                     ["--dry-run"], store=recording_store, resolve=resolve)
+        self.assertEqual(resolved, [("bookchaowalit-empire", "main", "t")])
         self.assertEqual(sorted(seen), [
             ("bookchaowalit-empire", "repository-catalog/registries/business-capabilities.yaml"),
             ("bookchaowalit-empire", "repository-catalog/registries/data-sources.yaml"),
             ("bookchaowalit-empire", "repository-catalog/registries/online-systems.yaml"),
             ("store:architecture-docs", "systems/ai-data/metadata-catalog/catalog.yaml"),
+            ("store:architecture-docs", "systems/ai-data/metadata-catalog/catalog.yaml"),
+            ("store:architecture-docs", "systems/ai-data/metadata-catalog/lineage.yaml"),
             ("store:architecture-docs", "systems/ai-data/metadata-catalog/lineage.yaml"),
         ])
         self.assertTrue(seen)
+
+    def test_catalog_change_or_wrong_checksum_aborts_before_writing(self):
+        for change in ("version", "checksum"):
+            with self.subTest(change=change), mock.patch.object(job, "export") as export:
+                self.beats.clear()
+                seen: set[str] = set()
+
+                def read_catalog(env):
+                    fixture = fixture_store(env)
+
+                    def fetch(path):
+                        document = fixture(path)
+                        if path.endswith("/catalog.yaml") and change == "checksum":
+                            return knowledge_store.Document(document.content, document.version, "f" * 64)
+                        if path.endswith("/catalog.yaml") and path in seen:
+                            return knowledge_store.Document(document.content, document.version + 1, document.sha256)
+                        seen.add(path)
+                        return document
+
+                    return fetch
+
+                code = self.run_job({**STORE_ENV, "GITHUB_TOKEN": "t", "SOLO_EMPIRE_DATA_LAKE_URI": "s3://unused"},
+                                    store=read_catalog)
+                self.assertEqual(code, 1)
+                self.assertEqual(self.beats, [False])
+                export.assert_not_called()
+                self.assertEqual(self.pages, [])
+
+    def test_branch_resolution_rejects_invalid_sha_and_uses_the_commit_endpoint(self):
+        with mock.patch.object(job.httpx, "get", return_value=httpx.Response(200, text=FIXTURE_REVISION)) as get:
+            self.assertEqual(job.github_revision("bookchaowalit-empire", "review/a", "fixture"), FIXTURE_REVISION)
+        self.assertTrue(get.call_args.args[0].endswith("/commits/review%2Fa"))
+        self.assertEqual(get.call_args.kwargs["headers"]["Accept"], "application/vnd.github.sha")
+        with mock.patch.object(job.httpx, "get", return_value=httpx.Response(200, text="untrusted payload")):
+            with self.assertRaisesRegex(job.FetchError, "invalid commit SHA"):
+                job.github_revision("bookchaowalit-empire", "main", "fixture")
 
     def test_dry_run_sends_no_heartbeat(self):
         code = self.run_job({**STORE_ENV, "GITHUB_TOKEN": "t", "SOLO_EMPIRE_DATA_LAKE_URI": "s3://unused"}, argv=["--dry-run"])
@@ -111,7 +183,7 @@ class ScheduledRegistryExportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             env = {**STORE_ENV, "GITHUB_TOKEN": "t", "SOLO_EMPIRE_DATA_LAKE_URI": (Path(temp_dir) / "lake").as_uri()}
             code = job.run([], env=env, fetch=fixture_fetch, heartbeat=self.beats.append, publish=broken_publish,
-                           fetch_store=fixture_store)
+                           fetch_store=fixture_store, resolve_ref=fixture_revision)
         self.assertEqual(code, 1)
         self.assertEqual(self.beats, [False])
 
@@ -261,7 +333,7 @@ class StorePublishTests(unittest.TestCase):
         store = FakeStore({"systems/ai-data/metadata-catalog/catalog.yaml": (b"x: 1\n", 2)})
         with mock.patch.object(knowledge_store.httpx, "request", store):
             fetch = job.store_fetch(self.env)
-            self.assertEqual(fetch("systems/ai-data/metadata-catalog/catalog.yaml"), b"x: 1\n")
+            self.assertEqual(fetch("systems/ai-data/metadata-catalog/catalog.yaml").content, b"x: 1\n")
             with self.assertRaisesRegex(job.FetchError, "not found"):
                 fetch("systems/ai-data/metadata-catalog/lineage.yaml")
 
