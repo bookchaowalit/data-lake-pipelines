@@ -113,11 +113,14 @@ class CollectTests(unittest.TestCase):
             "not-an-object",
             {"views": 3, "rank": 1},
             {"article": "", "views": 3, "rank": 1},
+            {"article": 42, "views": 3, "rank": 1},
         ):
             body = ranking(5)
             articles: list[object] = body["items"][0]["articles"]
             articles.insert(2, bad)
-            with self.subTest(bad=bad), self.assertRaises(WikimediaError):
+            with self.subTest(bad=bad), self.assertRaisesRegex(
+                WikimediaError, "malformed ranking entry"
+            ):
                 collect(lambda url, body=body: body, DAY, pause=0)
 
     def test_missing_or_bad_rank_or_views_is_an_error(self):
@@ -136,7 +139,9 @@ class CollectTests(unittest.TestCase):
                     del first[key]
                 else:
                     first[key] = value
-            with self.subTest(bad=bad), self.assertRaises(WikimediaError):
+            with self.subTest(bad=bad), self.assertRaisesRegex(
+                WikimediaError, "bad rank or views"
+            ):
                 collect(lambda url, body=body: body, DAY, pause=0)
 
     def test_fetch_refuses_other_hosts(self):
