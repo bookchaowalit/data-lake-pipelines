@@ -29,6 +29,7 @@ if str(SCRIPTS) not in sys.path:
 
 from data_lake.ingest import canonical_json, ingest_records  # noqa: E402
 from data_lake.storage import ObjectNotFound, ObjectStore  # noqa: E402
+from data_lake.verify_bronze import verify_public_batch  # noqa: E402
 
 SOURCE = "wikimedia"
 DOMAIN = "market-intelligence"
@@ -83,9 +84,19 @@ def collect(
             time.sleep(pause)  # one request at a time, as the access policy asks
         body = fetch(_url(project, day))
         try:
-            articles = body["items"][0]["articles"]
+            item_group = body["items"][0]
+            articles = item_group["articles"]
         except (KeyError, IndexError, TypeError):
             raise WikimediaError("unexpected response shape") from None
+        expected = {
+            "project": project,
+            "access": "all-access",
+            "year": f"{day:%Y}",
+            "month": f"{day:%m}",
+            "day": f"{day:%d}",
+        }
+        if any(item_group.get(key) != value for key, value in expected.items()):
+            raise WikimediaError("response date or project does not match the request")
         if not isinstance(articles, list) or not articles:
             raise WikimediaError(f"empty ranking for {project}")
         before = len(rows)
@@ -129,6 +140,43 @@ def _snapshot_key(day: date) -> str:
     return f"control/state/source={SOURCE}/dataset={DATASET}/view_date={day.isoformat()}.snapshot.json"
 
 
+def _validate_snapshot(rows: Any, day: date) -> list[dict[str, Any]]:
+    if not isinstance(rows, list):
+        raise WikimediaError("ranking snapshot must be a list")
+    counts = dict.fromkeys(PROJECTS, 0)
+    seen: set[str] = set()
+    view_date = day.isoformat()
+    for row in rows:
+        if not isinstance(row, dict):
+            raise WikimediaError("ranking snapshot contains an invalid entry")
+        project, title = row.get("project"), row.get("article")
+        rank, views = row.get("rank"), row.get("views")
+        if (
+            not isinstance(project, str)
+            or project not in PROJECTS
+            or not isinstance(title, str)
+            or not title
+            or row.get("view_date") != view_date
+            or row.get("namespace_page") is not (":" in title)
+            or not _count(rank)
+            or rank < 1
+            or not _count(views)
+        ):
+            raise WikimediaError(
+                "ranking snapshot does not match the date and project contract"
+            )
+        record_id = f"{project}:{title}@{view_date}"
+        if row.get("id") != record_id or record_id in seen:
+            raise WikimediaError(
+                "ranking snapshot has unexpected or repeated article IDs"
+            )
+        counts[project] += 1
+        seen.add(record_id)
+    if any(not 1 <= count <= TOP_N for count in counts.values()):
+        raise WikimediaError("ranking snapshot has an unexpected project row count")
+    return rows
+
+
 def capture(
     fetch: Fetch,
     data_lake_uri: str,
@@ -136,64 +184,97 @@ def capture(
     day: date,
     dry_run: bool = False,
     pause: float = PAUSE_SECONDS,
+    observed_at: datetime | None = None,
 ) -> dict[str, Any]:
+    observed_at = observed_at or datetime.now(timezone.utc)
     store = ObjectStore(data_lake_uri)
-    marker = _marker_key(day)
-    if not dry_run:
-        try:
-            done = json.loads(store.get_bytes(marker))
-        except ObjectNotFound:
-            done = None
-        if done is not None:
-            # One ranking per view_date: a later fetch with revised numbers must not add a second one.
-            return {
-                "status": "exists",
-                "view_date": day.isoformat(),
-                "records": done.get("records"),
-                "new": False,
-                "manifest_key": done.get("manifest_key"),
-            }
     if dry_run:
-        rows = collect(fetch, day, pause=pause)
-        return {"status": "dry-run", "view_date": day.isoformat(), "records": len(rows)}
-    # The fetched ranking is checkpointed before Bronze is written. If the marker write below fails,
-    # a retry ingests this same snapshot (same content, same batch) instead of a re-fetch whose
-    # revised numbers would add a second ranking for the day.
-    snapshot = _snapshot_key(day)
+        preview = _validate_snapshot(collect(fetch, day, pause=pause), day)
+        return {
+            "status": "dry-run",
+            "view_date": day.isoformat(),
+            "records": len(preview),
+        }
+    marker = _marker_key(day)
     try:
-        rows = json.loads(store.get_bytes(snapshot))
+        done = json.loads(store.get_bytes(marker))
+        if (
+            not isinstance(done, dict)
+            or not isinstance(done.get("manifest_key"), str)
+            or not _count(done.get("records"))
+        ):
+            raise WikimediaError("invalid ranking marker")
     except ObjectNotFound:
-        rows = collect(fetch, day, pause=pause)
-        store.put_bytes(
-            snapshot,
-            canonical_json(rows).encode("utf-8"),
-            content_type="application/json",
+        done = None
+
+    snapshot = _snapshot_key(day)
+    rows: list[dict[str, Any]] | None
+    try:
+        rows = _validate_snapshot(json.loads(store.get_bytes(snapshot)), day)
+    except ObjectNotFound:
+        rows = None
+
+    if done is not None:
+        # Older committed days predate the snapshot file. Their immutable JSONL landing
+        # can supply the original rows, keeping this path read-only and independent of the API.
+        result = done
+    else:
+        if rows is None:
+            rows = _validate_snapshot(collect(fetch, day, pause=pause), day)
+            store.put_bytes(
+                snapshot,
+                canonical_json(rows).encode("utf-8"),
+                content_type="application/json",
+            )
+        result = ingest_records(
+            rows,
+            source=SOURCE,
+            domain=DOMAIN,
+            dataset=DATASET,
+            data_lake_uri=data_lake_uri,
+            source_record_id_field="id",
+            event_time_field="view_date",
+            metadata={"provider": SOURCE, "licence": "CC0-1.0"},
+            privacy_class="public",
+            retention_class="operational",
         )
-    result = ingest_records(
+
+    verified = verify_public_batch(
+        store,
+        result,
         rows,
         source=SOURCE,
         domain=DOMAIN,
         dataset=DATASET,
-        data_lake_uri=data_lake_uri,
-        source_record_id_field="id",
         event_time_field="view_date",
-        metadata={"provider": SOURCE, "licence": "CC0-1.0"},
-        privacy_class="public",
-        retention_class="operational",
     )
-    store.put_bytes(
-        marker,
-        canonical_json(
-            {"manifest_key": result["manifest_key"], "records": len(rows)}
-        ).encode("utf-8"),
-        content_type="application/json",
-    )
+    if rows is None:
+        _validate_snapshot(verified, day)
+    records = len(verified)
+    if done is not None:
+        if done["records"] != records:
+            raise WikimediaError("ranking marker record count does not match")
+    else:
+        store.put_bytes(
+            marker,
+            canonical_json(
+                {"manifest_key": result["manifest_key"], "records": records}
+            ).encode("utf-8"),
+            content_type="application/json",
+        )
     return {
-        "status": "captured",
+        "status": "exists" if done is not None else "captured",
         "view_date": day.isoformat(),
-        "records": len(rows),
-        "new": not result["manifest_existed"],
+        "records": records,
+        "new": done is None and not result["manifest_existed"],
         "manifest_key": result["manifest_key"],
+        "bronze_snapshot": {
+            "observed_at": observed_at.astimezone(timezone.utc)
+            .isoformat(timespec="seconds")
+            .replace("+00:00", "Z"),
+            "snapshot_date": day.isoformat(),
+            "datasets": {DATASET: records},
+        },
     }
 
 
@@ -226,13 +307,19 @@ def main(
         print(json.dumps({"status": "error", "error": "LakeUriNotConfigured"}))
         return 2
     try:
+        observed_at = datetime.now(timezone.utc)
         day = (
             datetime.strptime(args.date, "%Y-%m-%d").date()
             if args.date
-            else datetime.now(timezone.utc).date() - timedelta(days=LAG_DAYS)
+            else observed_at.date() - timedelta(days=LAG_DAYS)
         )
         report = capture(
-            fetch or http_fetch(), uri, day=day, dry_run=args.dry_run, pause=pause
+            fetch or http_fetch(),
+            uri,
+            day=day,
+            dry_run=args.dry_run,
+            pause=pause,
+            observed_at=observed_at,
         )
     except Exception as exc:  # noqa: BLE001 — public log: the exception type only
         print(json.dumps({"status": "error", "error": type(exc).__name__}))
