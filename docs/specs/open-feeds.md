@@ -111,6 +111,9 @@ the latest `fetched_at` per indicator and date is the current value.
 `items_new`, `items_skipped`, `items_truncated` (past the row's `max_items`: default 300, which keeps the newest entries and drops only the archive of podcast-style feeds; arXiv 1000, CISA KEV 5000),
 `duration_ms`, `bytes`, `consecutive_errors`.
 
+New `not-modified` rows also contain `validated_not_modified: true` after the matching conditional
+request check. Existing rows without the field remain readable.
+
 Landing (ADR-0001 exception, owner request 2026-11-18): the landing object is the normalised JSONL of
 the new items, not the publisher's response. Raw RSS bodies carry article summaries and author names
 that the headline-only rule must not keep (copyright and personal data), so the raw response is not
@@ -184,6 +187,32 @@ commit manifest names (ADR-0001), so a part left by an interrupted run is never 
 prefix is listed once per report (one recursive copy); about 50 manifests a day accumulate, so after a
 year or more a per-day manifest index is the next step if `report` gets slow. Any other question is SQL on
 `bronze/domain=open-data/dataset=feed_items/**/*.parquet` (`json_extract_string(payload_json, '$.title')`).
+
+### Freshness by feed cadence
+
+```bash
+.venv/bin/python infra/scripts/data_lake/open_feeds.py freshness --only hn-front,hn-show
+```
+
+Omit `--only` to include every enabled feed. Use `--data-lake-uri` for a local or S3-compatible lake
+and the global `--registry` option to choose the registry. The read-only command uses the registry
+and committed `feed_runs` as its inputs.
+
+The output includes the UTC evaluation time and the start of the 14-day evidence window. Each row
+uses the current registry's cadence for that feed ID and reports its latest attempt, its last
+confirmed success, and whether the collector missed an expected attempt. Each feed's deadline is
+its cadence plus the capture workflow's 25-minute allowance. A success within the deadline is
+`fresh`. A recorded success outside it is `overdue`. `no-success` means the window contains at
+least one attempt without a confirmed success. `unobserved` means the window has no valid attempt,
+which can happen after enabling a feed, during an outage, or when its records predate the window.
+The age refers to the collection observation time.
+
+HTTP 304 counts as success when its row carries `validated_not_modified: true`. Older 304 rows show
+the recorded attempt and mark `success_confirmed: false`. When attempts for one feed share an
+observation time, the later Bronze receipt wins. Failures take precedence if the receipt times are
+identical. The command exits 0 after reading the evidence, including when rows indicate overdue
+feeds, and 2 for a registry or lake read error. The manifest prefix is listed once and only
+`feed_runs` Parquet parts in the lookback are scanned.
 
 ## Adding a source
 
