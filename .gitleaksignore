@@ -1,5 +1,7 @@
-# Reviewed Gitleaks false positives (generic-api-key) in history.
+# Reviewed Gitleaks false positives in history.
 # Test fixture idempotency key for the diary intake test, not a credential.
 9576e088f78b0f7eea5908bbe484d359beb53d65:data_intake_test.py:generic-api-key:78
 # Job category label tuple returned by the job scraper's classifier, not a credential.
 20e639b512d7c12fdf90feaadf15ff57fd112ea5:import_job_scraper.py:generic-api-key:82
+# Synthetic JWT with an invalid signature length in the Preset redaction test.
+522f547168cb8efc20985f9f22c79fcb75895a8c:infra/tests/data_lake/preset_jobs_test.py:jwt:235
