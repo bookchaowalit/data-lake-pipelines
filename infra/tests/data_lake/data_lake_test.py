@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "infra" / "scripts"))
 
 from data_lake.ingest import canonical_json, ingest_payload, slug  # noqa: E402
+from data_lake.iceberg import register_bronze_file  # noqa: E402
 from data_lake.query import _s3_settings, _sql_string_literal, query_parquet  # noqa: E402
 from data_lake.storage import ObjectStore, StorageConflict, StorageError  # noqa: E402
 
@@ -234,6 +235,53 @@ class DataLakeContractTests(unittest.TestCase):
             self.assertEqual(len(store.list_keys("control/checkpoints")), 1)
             for prefix in ("landing", "bronze", "control/manifests"):
                 self.assertEqual(store.list_keys(prefix), [])
+
+    def test_iceberg_conflict_rechecks_the_file_in_the_committed_snapshot(self):
+        try:
+            import pyarrow  # noqa: F401
+            from pyiceberg.catalog import load_catalog
+            from pyiceberg.table import Table, TableProperties
+        except ImportError:
+            self.skipTest("PyArrow and PyIceberg SQL runtime are required")
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            lake = root / "lake"
+            target = {"data_lake_uri": str(lake), "domain": "test", "dataset": "concurrent"}
+            uri = f"sqlite:///{root / 'catalog.db'}"
+            catalog_config = {"catalog_uri": uri, "warehouse_uri": lake.as_uri()}
+            retry_property = TableProperties.COMMIT_NUM_RETRIES
+
+            def ingest(row_id):
+                raw = canonical_json({"id": row_id}).encode("utf-8")
+                return ingest_payload(raw, [{"id": row_id}], source="iceberg-drill", input_format="json", **target)
+
+            seed = register_bronze_file(bronze_key=ingest("seed")["bronze_key"], **target, **catalog_config)
+            catalog = load_catalog("solo_empire", type="sql", uri=uri, warehouse=lake.as_uri())
+            self.addCleanup(catalog.close)
+            table_id = seed["table_identifier"]
+            catalog.load_table(table_id).transaction().set_properties({retry_property: "2"}).commit_transaction()
+
+            part = ingest("concurrent")["bronze_key"]
+            barrier = threading.Barrier(2, timeout=10)
+            original_add = Table.add_files
+
+            def append_together(table, *args, **kwargs):
+                barrier.wait()
+                return original_add(table, *args, **kwargs)
+
+            def register(_):
+                return register_bronze_file(bronze_key=part, **target, **catalog_config)
+
+            with patch.object(Table, "add_files", append_together), ThreadPoolExecutor(max_workers=2) as executor:
+                results = list(executor.map(register, range(2)))
+
+            self.assertEqual(sorted(result["status"] for result in results), ["already_registered", "registered"])
+            table = catalog.load_table(table_id)
+            references = [row["file_path"] for row in table.inspect.data_files().to_pylist()]
+            self.assertEqual(references.count(str(lake / part)), 1)
+            self.assertEqual(table.metadata.properties[retry_property], "2")
+            self.assertEqual(results[0]["snapshot_id"], results[1]["snapshot_id"])
 
     def test_html_landing_keeps_structured_bronze_payload(self):
         try:

@@ -15,6 +15,7 @@ data product ของ owner มาจาก scraping, API และ collector �
 - เมื่อ batch เดียวกันเริ่มพร้อมกัน ผู้เขียนยึดเวลา, run ID และ object keys จาก checkpoint แรกที่บันทึกสำเร็จ หลังตรวจ checksum ของ bytes ต้นทางและเงื่อนไขชุดข้อมูลกับ checkpoint แล้ว จึงสร้าง Parquet ตาม checkpoint นั้น
 - เมื่อ S3-compatible storage ตอบ `412 PreconditionFailed` จาก conditional create ผู้เขียนอ่าน object ที่บันทึกสำเร็จและเทียบ SHA-256 ผลเหมือนกันถือว่าเขียนสำเร็จก่อนหน้า ผลต่างถือเป็น immutable conflict
 - Multi-engine lab เลือก Parquet จาก batch และ stream conversion manifests ของ dataset ที่ระบุ ถ้า manifest อ้างถึง part ที่หาย ให้หยุดการเปรียบเทียบและ benchmark เพื่อรักษาขอบเขตชุดข้อมูลที่รายงาน
+- เมื่อ Iceberg พบ commit conflict ให้เปิด snapshot ล่าสุดและตรวจรายการ data files ก่อนสร้าง append ครั้งใหม่ ถ้าไฟล์เดียวกันอยู่ใน snapshot แล้ว ให้คืนสถานะว่าลงทะเบียนไว้แล้ว การตั้งค่า retry ของ table ยังใช้กำหนดจำนวนครั้งและระยะรอของรอบ append
 - pattern เดียวกันใช้กับ stream (Avro landing → Bronze) และ consumer ภายนอก (sales-crm job-radar)
 
 ## Consequences
