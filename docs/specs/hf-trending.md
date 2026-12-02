@@ -25,7 +25,7 @@ signal: what the open model ecosystem is building and using each day. No credent
 
 | Field | Meaning |
 |---|---|
-| `id` | `<repo_id>@<snapshot_date>` (the `source_record_id`) |
+| `id` | `<kind>:<repo_id>@<snapshot_date>` (the `source_record_id`) |
 | `repo_id`, `kind`, `author` | repository identity (`kind` is `model`, `dataset` or `space`) |
 | `rank` | position in that day's trending list, starting at 1 |
 | `snapshot_date` | the UTC date of the run (`event_time`) |
@@ -36,21 +36,29 @@ signal: what the open model ecosystem is building and using each day. No credent
 
 - Free text such as dataset descriptions and card data is dropped. Private items are dropped.
   Usernames and organisation names are public. `privacy_class=public`.
+- Malformed entries and duplicate public repository IDs fail validation before any dataset is
+  written. The job requires a nonempty list of at most 100 entries for each kind.
 - **Idempotence**: every day is its own snapshot. A same-day re-run with the same numbers writes
   nothing, because the batch is content-addressed.
-- **Cost**: about 3 objects per run (6 R2 Class A writes) and well under 1 MB/day. Both are far
-  below the ADR-0013 §7 triggers.
+- **Readback**: after each commit the job reads its manifest and Bronze Parquet part. It verifies
+  the declared dataset and count, the part checksum and size, and the stored snapshot date and
+  record IDs. This adds six object reads per successful run, also on an unchanged same-day capture.
 
 ## Failure and heartbeat
 
-- Exit `0` means ok. Exit `2` covers an API or storage error, an empty or local lake URI with
-  `--require-cloud`, and a bad `--snapshot-date`. The public log shows only the exception type.
-- Heartbeat `hf-trending` goes to `monitor.bookchaowalit.com`, which alerts after 26 h without a run.
+- The workflow pins the UTC date at capture start. It publishes the verified snapshot date and
+  row counts for all three datasets with a successful `hf-trending` heartbeat. The monitor alerts
+  after 26 h without a run.
+- Exit `2` covers API, capture, and readback failures, an empty or local lake URI with
+  `--require-cloud`, and an invalid date. The public failure output carries only the exception type.
+  Datasets commit individually. A retry reuses each committed part, and a missing or damaged part
+  under a committed manifest requires storage recovery.
 
 ## Tests
 
-`infra/tests/data_lake/hf_trending_test.py` checks four things offline:
+`infra/tests/data_lake/hf_trending_test.py` runs the checks offline:
 - trimming and ranking
 - the host pin
-- that a same-day re-run writes nothing while a new day writes
-- the exit codes
+- same-day replay and new snapshots
+- rejection of malformed entries, missing parts, and mismatched Bronze dates
+- capture exit codes and the workflow heartbeat payload

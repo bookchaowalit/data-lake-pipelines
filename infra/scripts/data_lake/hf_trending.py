@@ -12,6 +12,8 @@ Only counts and object keys are printed, because the workflow log is public.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import io
 import json
 import os
 import sys
@@ -27,6 +29,7 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
 from data_lake.ingest import ingest_records  # noqa: E402
+from data_lake.storage import ObjectStore, StorageError  # noqa: E402
 
 SOURCE = "huggingface"
 DOMAIN = "market-intelligence"
@@ -42,6 +45,10 @@ Fetch = Callable[[str], Any]
 
 class HubError(RuntimeError):
     """The Hub API answered with an error or an unexpected shape."""
+
+
+class BronzeVerificationError(RuntimeError):
+    """The committed Bronze snapshot does not match this capture."""
 
 
 def http_fetch() -> Fetch:
@@ -71,9 +78,11 @@ def http_fetch() -> Fetch:
 def _row(
     kind: str, item: dict[str, Any], rank: int, snapshot_date: str
 ) -> dict[str, Any]:
-    repo_id = str(item.get("id") or item.get("modelId") or "")
-    if not repo_id:
-        raise HubError("item without id")
+    repo_id = item.get("id")
+    if repo_id is None or repo_id == "":
+        repo_id = item.get("modelId")
+    if not isinstance(repo_id, str) or not repo_id.strip():
+        raise HubError("item without a repository id")
     tags = [str(t) for t in (item.get("tags") or [])][:MAX_TAGS]
     return {
         "id": f"{kind.rstrip('s')}:{repo_id}@{snapshot_date}",
@@ -101,17 +110,92 @@ def collect(fetch: Fetch, snapshot_date: str) -> dict[str, list[dict[str, Any]]]
     out: dict[str, list[dict[str, Any]]] = {}
     for kind in KINDS:
         body = fetch(f"{API}/{kind}?sort=trendingScore&limit={LIMIT}")
-        if not isinstance(body, list):
-            raise HubError("expected a JSON list")
-        items = [i for i in body if isinstance(i, dict) and not i.get("private")]
+        if not isinstance(body, list) or len(body) > LIMIT:
+            raise HubError(f"expected a JSON list of at most {LIMIT} items")
+        items = []
+        for item in body:
+            if not isinstance(item, dict) or (
+                "private" in item and not isinstance(item["private"], bool)
+            ):
+                raise HubError(f"malformed {kind} item")
+            if not item.get("private"):
+                items.append(item)
         if not items:
             # The top-100 list is never empty; an empty answer is an outage, not a quiet day.
             raise HubError(f"empty {kind} list")
-        out[f"hf_trending_{kind}"] = [
+        rows = [
             _row(kind, item, rank, snapshot_date)
             for rank, item in enumerate(items, start=1)
         ]
+        if len({row["id"] for row in rows}) != len(rows):
+            raise HubError(f"duplicate {kind} repository id")
+        out[f"hf_trending_{kind}"] = rows
     return out
+
+
+def verify_snapshot(
+    store: ObjectStore,
+    result: dict[str, Any],
+    dataset: str,
+    day: str,
+    record_ids: set[str],
+) -> None:
+    """Read the commit marker and part, and verify the public snapshot's grain."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    try:
+        manifest = json.loads(store.get_bytes(result["manifest_key"]))
+        if not isinstance(manifest, dict):
+            raise BronzeVerificationError("manifest root must be an object")
+        expected = {
+            "source": SOURCE,
+            "domain": DOMAIN,
+            "dataset": dataset,
+            "privacy_class": "public",
+        }
+        if manifest.get("manifest_version") != "1" or any(
+            manifest.get(key) != value for key, value in expected.items()
+        ):
+            raise BronzeVerificationError("manifest dataset does not match")
+        count = manifest.get("record_count")
+        if type(count) is not int or count != len(record_ids):
+            raise BronzeVerificationError("manifest record count does not match")
+        part = manifest.get("bronze")
+        if not isinstance(part, dict) or part.get("key") != result["bronze_key"]:
+            raise BronzeVerificationError(
+                "manifest does not name the committed Bronze part"
+            )
+        body = store.get_bytes(result["bronze_key"])
+        size = part.get("bytes")
+        if (
+            type(size) is not int
+            or size != len(body)
+            or part.get("sha256") != hashlib.sha256(body).hexdigest()
+        ):
+            raise BronzeVerificationError(
+                "Bronze part does not match manifest bytes and checksum"
+            )
+
+        columns = {key: {value} for key, value in expected.items()}
+        table = pq.ParquetFile(io.BytesIO(body)).read(
+            columns=[*columns, "event_time", "source_record_id"]
+        )
+        if table.num_rows != count or any(
+            set(table[key].to_pylist()) != values for key, values in columns.items()
+        ):
+            raise BronzeVerificationError("Bronze rows do not match manifest")
+        if (
+            set(table["event_time"].to_pylist()) != {day}
+            or set(table["source_record_id"].to_pylist()) != record_ids
+        ):
+            raise BronzeVerificationError(
+                "Bronze snapshot date or record identities do not match"
+            )
+    except (StorageError, OSError, ValueError, KeyError, pa.ArrowException) as exc:
+        raise BronzeVerificationError(
+            "could not verify committed Bronze snapshot"
+        ) from exc
 
 
 def capture(
@@ -129,11 +213,9 @@ def capture(
             "snapshot_date": day,
             "datasets": {k: {"records": len(v)} for k, v in records.items()},
         }
+    store = ObjectStore(data_lake_uri)
     results: dict[str, Any] = {}
     for dataset, rows in records.items():
-        if not rows:
-            results[dataset] = {"records": 0, "new": False, "manifest_key": None}
-            continue
         result = ingest_records(
             rows,
             source=SOURCE,
@@ -146,10 +228,12 @@ def capture(
             privacy_class="public",
             retention_class="operational",
         )
+        verify_snapshot(store, result, dataset, day, {row["id"] for row in rows})
         results[dataset] = {
             "records": len(rows),
             "new": not result["manifest_existed"],
             "manifest_key": result["manifest_key"],
+            "verified_snapshot_date": day,
         }
     return {"status": "captured", "snapshot_date": day, "datasets": results}
 
