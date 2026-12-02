@@ -93,13 +93,15 @@ jobs:
 
       - name: Run full product API evidence when nested sources are available
         id: product-evidence
+        env:
+          SOURCE_READINESS_STATUS: ${{ steps.source-readiness.outputs.status }}
         run: |
-          if test "${{ steps.source-readiness.outputs.status }}" = "available"; then
+          if test "$SOURCE_READINESS_STATUS" = "available"; then
             python infra/scripts/data_lake/silver_parity_evidence.py \
               --output artifacts/silver-parity/summary.json
             echo "available=true" >> "${GITHUB_OUTPUT}"
           else
-            echo "Product source status is '${{ steps.source-readiness.outputs.status }}'; core Silver contract remains enforced."
+            echo "Product source status is '$SOURCE_READINESS_STATUS'; core Silver contract remains enforced."
             echo "available=false" >> "${GITHUB_OUTPUT}"
           fi
 

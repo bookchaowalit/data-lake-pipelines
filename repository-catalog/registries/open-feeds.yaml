@@ -900,12 +900,12 @@ feeds:
 - {id: feed-2, name: देश | दैनिक भास्कर, kind: rss, url: 'https://www.bhaskar.com/rss-feed/1061/', category: news-india}
 - {id: feed-3, name: ઈન્ડિયા | દિવ્ય ભાસ્કર, kind: rss, url: 'https://www.divyabhaskar.co.in/rss-feed/1037/', category: news-india}
 - {id: republika-online-rss-feed, name: Republika Online RSS Feed, kind: rss, url: 'https://www.republika.co.id/rss/', category: news-indonesia}
-- {id: yjc, name: خبرگزاری باشگاه خبرنگاران | آخرین اخبار ایران و جهان | YJC, kind: rss, url: 'https://www.yjc.ir/fa/rss/allnews', category: news-iran}
-- {id: tabnak, name: تابناک | TABNAK, kind: rss, url: 'https://www.tabnak.ir/fa/rss/allnews', category: news-iran}
-- {id: isna-news-agency, name: خبرگزاری ایسنا | صفحه اصلی |  ISNA News Agency, kind: rss, url: 'https://www.isna.ir/rss', category: news-iran}
-- {id: mehr-news-agency, name: خبرگزاری مهر | اخبار ایران و جهان | Mehr News Agency, kind: rss, url: 'https://www.mehrnews.com/rss', category: news-iran}
-- {id: khabaronline, name: خبرگزاری خبرآنلاین - آخرین اخبار ایران و جهان | Khabaronline, kind: rss, url: 'https://www.khabaronline.ir/rss', category: news-iran}
-- {id: feed-5, name: عصر ايران, kind: rss, url: 'https://www.asriran.com/fa/rss/allnews', category: news-iran}
+- {id: yjc, name: 'خبرگزاری باشگاه خبرنگاران | آخرین اخبار ایران و جهان | YJC', kind: rss, url: 'https://www.yjc.ir/fa/rss/allnews', category: news-iran}
+- {id: tabnak, name: 'تابناک | TABNAK', kind: rss, url: 'https://www.tabnak.ir/fa/rss/allnews', category: news-iran}
+- {id: isna-news-agency, name: 'خبرگزاری ایسنا | صفحه اصلی |  ISNA News Agency', kind: rss, url: 'https://www.isna.ir/rss', category: news-iran}
+- {id: mehr-news-agency, name: 'خبرگزاری مهر | اخبار ایران و جهان | Mehr News Agency', kind: rss, url: 'https://www.mehrnews.com/rss', category: news-iran}
+- {id: khabaronline, name: 'خبرگزاری خبرآنلاین - آخرین اخبار ایران و جهان | Khabaronline', kind: rss, url: 'https://www.khabaronline.ir/rss', category: news-iran}
+- {id: feed-5, name: 'عصر ايران', kind: rss, url: 'https://www.asriran.com/fa/rss/allnews', category: news-iran}
 - {id: thejournal-ie, name: TheJournal.ie, kind: rss, url: 'https://www.thejournal.ie/feed/', category: news-ireland}
 - {id: all-breakingnews-ie, name: 'All: BreakingNews.ie', kind: rss, url: 'https://feeds.breakingnews.ie/bntopstories', category: news-ireland}
 - {id: the42, name: The42, kind: rss, url: 'https://www.the42.ie/feed/', category: news-ireland}
@@ -924,13 +924,13 @@ feeds:
 - {id: japan-times-latest-articles, name: Japan Times latest articles, kind: rss, url: 'https://www.japantimes.co.jp/feed/topstories/', category: news-japan}
 - {id: japan-today, name: Japan Today, kind: rss, url: 'https://japantoday.com/feed', category: news-japan}
 - {id: news-on-japan, name: News On Japan, kind: rss, url: 'https://www.newsonjapan.com/rss/top.xml', category: news-japan}
-- {id: bridge, name: BRIDGE（ブリッジ）テクノロジー＆スタートアップ情報, kind: rss, url: 'https://feeds.feedburner.com/SdJapan', category: news-japan}
+- {id: bridge, name: 'BRIDGE（ブリッジ）テクノロジー＆スタートアップ情報', kind: rss, url: 'https://feeds.feedburner.com/SdJapan', category: news-japan}
 - {id: nyt-japan, name: NYT > Japan, kind: rss, url: 'https://www.nytimes.com/svc/collections/v1/publish/http://www.nytimes.com/topic/destination/japan/rss.xml',
   category: news-japan}
-- {id: feed-7, name: 朝日新聞デジタル, kind: rss, url: 'https://rss.asahi.com/rss/asahi/newsheadlines.rdf', category: news-japan}
+- {id: feed-7, name: '朝日新聞デジタル', kind: rss, url: 'https://rss.asahi.com/rss/asahi/newsheadlines.rdf', category: news-japan}
 - {id: mexico-the-guardian, name: Mexico | The Guardian, kind: rss, url: 'https://www.theguardian.com/world/mexico/rss', category: news-mexico}
 - {id: reforma, name: Reforma, kind: rss, url: 'https://www.reforma.com/rss/portada.xml', category: news-mexico}
-- {id: lo-ltimo-en-vanguardia-mx, name: Lo último en Vanguardia MX, kind: rss, url: 'https://vanguardia.com.mx/rss.xml', category: news-mexico}
+- {id: lo-ltimo-en-vanguardia-mx, name: 'Lo último en Vanguardia MX', kind: rss, url: 'https://vanguardia.com.mx/rss.xml', category: news-mexico}
 - {id: portada-el-siglo-de-torre-n, name: 'Portada, El Siglo de Torreón', kind: rss, url: 'https://www.elsiglodetorreon.com.mx/index.xml', category: news-mexico}
 - {id: el-financiero, name: El Financiero, kind: rss, url: 'https://www.elfinanciero.com.mx/arc/outboundfeeds/rss/?outputType=xml', category: news-mexico}
 - {id: elnorte, name: ElNorte, kind: rss, url: 'https://www.elnorte.com/rss/portada.xml', category: news-mexico}
@@ -946,11 +946,11 @@ feeds:
 - {id: tribune-online, name: Tribune Online, kind: rss, url: 'https://tribuneonlineng.com/feed/', category: news-nigeria}
 - {id: the-express-tribune, name: The Express Tribune, kind: rss, url: 'https://tribune.com.pk/feed/home', category: news-pakistan}
 - {id: the-nation-top-stories, name: The Nation - Top Stories, kind: rss, url: 'https://nation.com.pk/rss/top-stories', category: news-pakistan}
-- {id: feed-8, name: قومی خبریں, kind: rss, url: 'https://jang.com.pk/rss/1/1', category: news-pakistan}
+- {id: feed-8, name: 'قومی خبریں', kind: rss, url: 'https://jang.com.pk/rss/1/1', category: news-pakistan}
 - {id: the-news-international-pakistan, name: The News International - Pakistan, kind: rss, url: 'https://www.thenews.com.pk/rss/1/1', category: news-pakistan}
 - {id: news-blog, name: News Blog, kind: rss, url: 'https://newsnblogs.com/feed/', category: news-pakistan}
 - {id: urdupoint-com-all-urdu-news, name: UrduPoint.com All Urdu News, kind: rss, url: 'https://www.urdupoint.com/rss/urdupoint.rss', category: news-pakistan}
-- {id: feed-9, name: ایکسپریس اردو, kind: rss, url: 'https://www.express.pk/feed/', category: news-pakistan}
+- {id: feed-9, name: 'ایکسپریس اردو', kind: rss, url: 'https://www.express.pk/feed/', category: news-pakistan}
 - {id: inquirer-net, name: INQUIRER.net, kind: rss, url: 'https://www.inquirer.net/fullfeed', category: news-philippines}
 - {id: interaksyon, name: Interaksyon, kind: rss, url: 'https://www.interaksyon.com/feed/', category: news-philippines}
 - {id: philstar-com-rss-headlines, name: philstar.com - RSS Headlines, kind: rss, url: 'https://www.philstar.com/rss/headlines', category: news-philippines}
@@ -971,8 +971,8 @@ feeds:
 - {id: rmf24-pl, name: RMF24.pl, kind: rss, url: 'https://www.rmf24.pl/feed', category: news-poland}
 - {id: lenta-ru, name: 'Lenta.ru : Новости', kind: rss, url: 'https://lenta.ru/rss', category: news-russia}
 - {id: ru-2, name: Газета.Ru - Первая полоса, kind: rss, url: 'https://www.gazeta.ru/export/rss/first.xml', category: news-russia}
-- {id: feed-10, name: Все материалы - Московский Комсомолец, kind: rss, url: 'https://www.mk.ru/rss/index.xml', category: news-russia}
-- {id: feed-11, name: Российская Газета, kind: rss, url: 'https://rg.ru/xml/index.xml', category: news-russia}
+- {id: feed-10, name: 'Все материалы - Московский Комсомолец', kind: rss, url: 'https://www.mk.ru/rss/index.xml', category: news-russia}
+- {id: feed-11, name: 'Российская Газета', kind: rss, url: 'https://rg.ru/xml/index.xml', category: news-russia}
 - {id: newsru-com, name: 'NEWSru.com :: Главные новости', kind: rss, url: 'https://rss.newsru.com/top/big/', category: news-russia}
 - {id: rt-daily-news, name: RT - Daily news, kind: rss, url: 'https://www.rt.com/rss/', category: news-russia}
 - {id: meduza-io, name: Meduza.io, kind: rss, url: 'https://meduza.io/rss/all', category: news-russia}
@@ -997,11 +997,11 @@ feeds:
 - {id: euro-weekly-news-spain, name: Euro Weekly News Spain, kind: rss, url: 'https://www.euroweeklynews.com/feed/', category: news-spain}
 - {id: news-agency-unian, name: News Agency UNIAN, kind: rss, url: 'https://rss.unian.net/site/news_eng.rss', category: news-ukraine}
 - {id: tsn-ua, name: Новини на tsn.ua, kind: rss, url: 'https://tsn.ua/rss/full.rss', category: news-ukraine}
-- {id: feed-15, name: Українська правда, kind: rss, url: 'https://www.pravda.com.ua/rss/', category: news-ukraine}
-- {id: feed-16, name: Гордон - Самые популярные материалы, kind: rss, url: 'https://gordonua.com/xml/rss_category/top.html', category: news-ukraine}
+- {id: feed-15, name: 'Українська правда', kind: rss, url: 'https://www.pravda.com.ua/rss/', category: news-ukraine}
+- {id: feed-16, name: 'Гордон - Самые популярные материалы', kind: rss, url: 'https://gordonua.com/xml/rss_category/top.html', category: news-ukraine}
 - {id: feed-17, name: НВ, kind: rss, url: 'https://nv.ua/rss/all.xml', category: news-ukraine}
-- {id: feed-18, name: Информационное агентство УНИАН, kind: rss, url: 'https://rss.unian.net/site/news_rus.rss', category: news-ukraine}
-- {id: feed-19, name: Еспресо - український погляд на світ!, kind: rss, url: 'https://espreso.tv/rss', category: news-ukraine}
+- {id: feed-18, name: 'Информационное агентство УНИАН', kind: rss, url: 'https://rss.unian.net/site/news_rus.rss', category: news-ukraine}
+- {id: feed-19, name: 'Еспресо - український погляд на світ!', kind: rss, url: 'https://espreso.tv/rss', category: news-ukraine}
 - {id: the-independent, name: The Independent, kind: rss, url: 'https://www.independent.co.uk/news/uk/rss', category: news-united-kingdom}
 - {id: world-news-breaking-news-top-stories, name: 'World News - Breaking News, Top Stories', kind: rss, url: 'https://www.huffpost.com/section/world-news/feed',
   category: news-united-states}
