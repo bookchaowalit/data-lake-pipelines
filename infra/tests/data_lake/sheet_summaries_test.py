@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import re
 import sys
 import tempfile
@@ -17,6 +18,7 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import httpx
 
@@ -34,14 +36,18 @@ from sync.sheet_summaries import (  # noqa: E402
     OUTPUT_TAB,
     DenylistError,
     GatewayClient,
+    GoogleSheets,
     MemorySheets,
+    RunResult,
     Watermark,
+    _post_heartbeat,
     _priority,
     _service_account,
     google_access_token,
     format_window,
     link_source,
     load_denylist,
+    main,
     parse_rows,
     parse_window,
     row_hash,
@@ -167,6 +173,119 @@ def row_range(window: str) -> str:
 def quiet_run(*args: Any, **kwargs: Any) -> Any:
     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
         return run(*args, **kwargs)
+
+
+class SourceObservationTests(unittest.TestCase):
+    def test_only_permitted_date_logged_values_contribute_to_source_observation(self):
+        data = sheet(**{"All Findings": [
+            ["Date Found", " Date Logged ", "title", "summary"],
+            ["2026-10-20", "2026-10-24", "old", "valid"],
+            ["2026-10-21", "2026-10-24T17:30:00Z", "recent", "valid"],
+            ["2026-10-22", "2026-10-26", "OakClientCo", SECRET_TEXT],
+            ["2026-10-23", "2026-10-27", "clock error", "future date"],
+        ]})
+        result = quiet_run(data, client(FakeGateway()), DENYLIST, now=NOW, dry_run=True)
+        self.assertEqual(getattr(result, "chief_findings_source", None), {
+            "observed_at": "2026-10-26T12:00:00Z",
+            "status": "observed",
+            "latest_logged_date": "2026-10-25",
+        })
+
+    def test_observes_source_even_when_a_summary_fails_after_read(self):
+        data = sheet(**{"All Findings": [["Date Logged", "title"], ["2026-10-25", "valid"]]})
+        result = quiet_run(data, client(FakeGateway(answer_text="unusable")), DENYLIST, now=NOW, dry_run=True)
+        self.assertEqual(result.exit_code, 1)
+        self.assertEqual(getattr(result, "chief_findings_source", None), {
+            "observed_at": "2026-10-26T12:00:00Z",
+            "status": "observed",
+            "latest_logged_date": "2026-10-25",
+        })
+
+    def test_workflow_failure_posts_failed_full_run_only(self):
+        with patch("sync.sheet_summaries.load_denylist", side_effect=DenylistError("synthetic")), \
+                patch("sync.sheet_summaries._post_heartbeat") as post:
+            with self.assertRaises(DenylistError):
+                main([])
+            self.assertEqual(post.call_count, 1)
+            self.assertEqual(post.call_args.args[0].exit_code, 1)
+            with self.assertRaises(DenylistError):
+                main(["--tab", "All Findings"])
+            self.assertEqual(post.call_count, 1)
+
+    def test_monitor_rejection_logs_http_status_without_response_body(self):
+        request = httpx.Request("POST", "https://test.invalid/heartbeat")
+        response = httpx.Response(503, request=request, text=SECRET_TEXT)
+        with patch.dict(os.environ, {"HEARTBEAT_TOKEN": TOKEN}), \
+                patch("sync.sheet_summaries.httpx.post", return_value=response), \
+                contextlib.redirect_stdout(io.StringIO()) as logs:
+            _post_heartbeat(RunResult())
+        self.assertEqual(json.loads(logs.getvalue()), {
+            "event": "heartbeat", "status": "error", "error": "http_503",
+        })
+
+    def test_full_run_posts_only_status_and_source_metadata(self):
+        result = RunResult(rows=[["All Findings", SECRET_TEXT]], exit_code=1, chief_findings_source={
+            "observed_at": "2026-10-26T12:00:00Z",
+            "status": "observed",
+            "latest_logged_date": "2026-10-25",
+        })
+        request = httpx.Request("POST", "https://test.invalid/heartbeat")
+        response = httpx.Response(200, request=request)
+        with patch.dict(os.environ, {"HEARTBEAT_TOKEN": TOKEN}), \
+                patch("sync.sheet_summaries._summaries", return_value=result), \
+                patch("sync.sheet_summaries.httpx.post", return_value=response) as post:
+            self.assertEqual(main([]), 1)
+        self.assertEqual(post.call_args.kwargs["json"], {
+            "ok": False, "failed": ["sheet-summaries"],
+            "chief_findings_source": result.chief_findings_source,
+        })
+
+    def test_fake_gateway_cannot_write_live_summaries(self):
+        with contextlib.redirect_stderr(io.StringIO()), \
+                patch("sync.sheet_summaries._summaries") as run_summaries:
+            with self.assertRaises(SystemExit) as exit_requested:
+                main(["--fake-gateway"])
+        self.assertEqual(exit_requested.exception.code, 2)
+        run_summaries.assert_not_called()
+
+
+class LatestReplaceTests(unittest.TestCase):
+    def test_replace_keeps_old_cells_when_update_rejected_and_uses_one_value_update(self):
+        before = [["old"], ["stale"]]
+        cells = list(before)
+        fail_update = True
+        writes = []
+
+        def handle(request):
+            if request.method == "GET":
+                return httpx.Response(200, json={"sheets": [{"properties": {
+                    "title": LATEST_TAB, "sheetId": 0,
+                }}]})
+            writes.append(request.url.path)
+            if request.url.path.endswith(":clear"):
+                cells.clear()
+                return httpx.Response(200, json={})
+            if fail_update:
+                return httpx.Response(503, json={})
+            update, = json.loads(request.content)["requests"]
+            payload = update["updateCells"]
+            self.assertEqual(payload["range"], {"sheetId": 0})
+            self.assertEqual(payload["fields"], "userEnteredValue")
+            self.assertEqual(payload["rows"], [{"values": [
+                {"userEnteredValue": {"stringValue": "=plain text"}}, {},
+            ]}])
+            cells[:] = [["=plain text", ""]]
+            return httpx.Response(200, json={})
+
+        with httpx.Client(transport=httpx.MockTransport(handle)) as http:
+            sheets = GoogleSheets("fixture-sheet", TOKEN, http)
+            with self.assertRaisesRegex(RuntimeError, "sheets_http_503"):
+                sheets.replace(LATEST_TAB, [["=plain text", ""]])
+            self.assertEqual(cells, before)
+            fail_update = False
+            sheets.replace(LATEST_TAB, [["=plain text", ""]])
+        self.assertEqual(cells, [["=plain text", ""]])
+        self.assertEqual(writes, ["/v4/spreadsheets/fixture-sheet:batchUpdate"] * 2)
 
 
 class TabSelectionTests(unittest.TestCase):
