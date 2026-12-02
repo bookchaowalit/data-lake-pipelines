@@ -33,7 +33,7 @@ local only, so the job runs as a Railway cron service next to `news-capture` in 
 | Cron | `0 12 * * *` UTC = 19:00 Asia/Bangkok, after the last X pull (~17:30) |
 | Restart policy | NEVER (one run per schedule, no loop) |
 | Deploy | CLI upload: `railway up` of a clean `git archive <commit>` (Railway refuses `serviceConnect` to this repo for the CLI user, as for news-capture). First deploy 2026-10-26: d7ddc9d. A push to `main` does **not** redeploy; repeat the upload for a new commit |
-| Heartbeat | posts to `/heartbeat/sheet-summaries` on the uptime Worker when `HEARTBEAT_TOKEN` is set; the Worker needs a `sheet-summaries` entry (e.g. alert after 26 h) before it alerts |
+| Heartbeat | full runs post to `/heartbeat/sheet-summaries` when `HEARTBEAT_TOKEN` is set; the uptime Worker expects evidence within 26 h |
 | Sentry | static "capture run failed" event, scrubbed (`data_lake/observability.py`) |
 
 ## Variables (owner creates; nothing is set by this PR)
@@ -72,6 +72,14 @@ infisical run -- uv run --extra sheets python infra/scripts/sync/sheet_summaries
 ```
 
 These run from the owner's machine with the same variables; the scheduled run stays on Railway.
+Dry runs and selective `--tab` runs leave the scheduled heartbeat unchanged. On a full run,
+the heartbeat carries the summary result. Once the job reads `All Findings`, it also reports
+the observation time and the latest permitted `Date Logged` in Bangkok. Use the observation
+time to check whether the input was read recently. The latest date describes the source's
+irregular activity. Finding text, links and hashes stay out of the heartbeat.
+
+`AI Summaries Latest` replaces its values in one Sheets request. A rejected request leaves the
+previous values available. [Sheets update request reference](https://developers.google.com/workspace/sheets/api/reference/rest/v4/spreadsheets/request#UpdateCellsRequest)
 
 ## Window and limits
 

@@ -109,13 +109,23 @@ X pull (~17:30 Asia/Bangkok), through the owner's own AI gateway and with no new
 10. **Write-back.** Create `AI Summaries` if missing with the header
     `tab, summary_date, window, rows_considered, summary_th, top_items, candidate_tasks, deadlines,
     model, run_id, tokens_in, tokens_out, cost_usd, status, error` and append one row per tab per run.
-    Rewrite `AI Summaries Latest` (same header) with the newest row per tab. Source tabs are never
-    written. Nothing is written to tasks-api.
+    Rewrite `AI Summaries Latest` (same header) with the newest row per tab. Send one
+    `updateCells` request over the entire tab with the `userEnteredValue` mask. The same update
+    replaces existing values and clears leftover values, preserving formatting. Source tabs are
+    read-only and all outputs stay in Sheets.
 11. **Logs.** One JSON line per tab with `run_id, tab, status, tokens_in, tokens_out, cost_usd,
     latency_ms` only. No prompt, answer, token or cell text in logs or Sentry.
 12. **Dry run.** `--dry-run` prints the would-be `AI Summaries` rows and writes nothing.
     `--fixture <json>` reads tabs from a file instead of Google, `--fake-gateway` answers from the
-    rows without a network call.
+    rows without a gateway call. Both options require `--dry-run`.
+13. **Heartbeat and source observation.** Full runs report their result, including exceptions
+    during initialization, read or write. Dry runs and `--tab` runs keep the scheduled heartbeat
+    untouched. A run that reads the selected tabs can include `chief_findings_source` with a UTC
+    `observed_at`, a fixed status and the latest permitted `Date Logged` from `All Findings`
+    as a Bangkok calendar date. The status is `observed` when the date column is present,
+    `missing_source` when the tab is unavailable, or `missing_date_column` when the header is
+    missing. The date is null when usable dates are absent. Client terms and future dates are
+    excluded before publishing metadata. An observation can accompany a failed summary run.
 
 ## Acceptance tests
 
@@ -136,6 +146,8 @@ X pull (~17:30 Asia/Bangkok), through the owner's own AI gateway and with no new
 | A13 | X Feed sends every `top` row before any other and rotates the requesting Chiefs within each group |
 | A14 | Prompts list the Chief tabs as owners; an invented owner title becomes a real Chief or `""` |
 | A15 | Pruning, deleting or inserting rows (X Feed, Chief tabs, Datasets) never skips or repeats a row; legacy watermarks migrate once; in-place edits follow item 3 |
+| A16 | A failed replacement keeps the existing Latest values; one successful update applies both the new values and removal of leftover cells |
+| A17 | A failed full run reports failure; selective and dry runs leave the scheduled heartbeat untouched; source metadata contains a permitted date without finding text |
 
 ## Out of scope
 
