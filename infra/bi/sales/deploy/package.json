@@ -6,6 +6,9 @@
     "wrangler": "4.149.0"
   },
   "overrides": {
+    "miniflare": {
+      "ws": "8.23.0"
+    },
     "undici": "7.30.1"
   }
 }
