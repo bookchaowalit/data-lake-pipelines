@@ -103,9 +103,13 @@ def collect(
         for item in articles[:TOP_N]:
             # A malformed entry fails the run: skipping it would store a partial ranking and the
             # marker would then close the day for good.
-            if not isinstance(item, dict) or not item.get("article"):
+            if (
+                not isinstance(item, dict)
+                or not isinstance(item.get("article"), str)
+                or not item["article"]
+            ):
                 raise WikimediaError(f"malformed ranking entry for {project}")
-            title = str(item["article"])
+            title = item["article"]
             rank, views = item.get("rank"), item.get("views")
             # A malformed ranking must fail before Bronze or the marker close the day for good.
             if not _count(rank) or rank < 1 or not _count(views):
