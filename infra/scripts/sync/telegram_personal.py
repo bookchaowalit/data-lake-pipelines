@@ -27,6 +27,7 @@ from typing import Any, AsyncIterator, Iterable
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "infra/scripts"))
 sys.path.insert(0, str(ROOT / "infra/scripts/utils"))
+from data_lake.telegram_bronze import TelegramBronzeError, committed_bronze_paths  # noqa: E402
 
 STATE_DIR = Path.home() / ".local/state/solo-empire/telegram-personal"
 LAKE_DIR = ROOT / "data/lake/telegram-personal"
@@ -354,8 +355,10 @@ async def send_approved(
 
 def _payload_from_json(value: Any) -> dict[str, Any] | None:
     if isinstance(value, dict) and isinstance(value.get("payload_json"), str):
+        value = value["payload_json"]
+    if isinstance(value, str):
         try:
-            value = json.loads(value["payload_json"])
+            value = json.loads(value)
         except json.JSONDecodeError:
             return None
     if not isinstance(value, dict):
@@ -370,34 +373,18 @@ def _payload_from_json(value: Any) -> dict[str, Any] | None:
 
 
 def _iter_local_payloads(lake_dir: Path) -> Iterable[dict[str, Any]]:
-    """Read Bronze payloads; landing JSONL is a safe test/fallback reader."""
-    bronze_root = lake_dir / "bronze" / "domain=communication" / "dataset=personal-messages"
-    try:
-        import pyarrow.parquet as pq  # type: ignore
-    except ImportError:
-        pq = None
-    if pq is not None:
-        for path in bronze_root.rglob("*.parquet"):
-            try:
-                for batch in pq.ParquetFile(path).iter_batches(columns=["payload_json"]):
-                    for payload in batch.column(0).to_pylist():
-                        record = _payload_from_json(payload)
-                        if record:
-                            yield record
-            except (OSError, ValueError):
-                continue
-    for path in (lake_dir / "landing").rglob("*.jsonl"):
-        try:
-            lines = path.read_text(encoding="utf-8").splitlines()
-        except OSError:
-            continue
-        for line in lines:
-            try:
-                record = _payload_from_json(json.loads(line))
-            except json.JSONDecodeError:
-                continue
-            if record:
-                yield record
+    """Read private payloads from committed Bronze."""
+    paths = committed_bronze_paths(lake_dir, "personal")
+    if not paths:
+        return
+    import pyarrow.parquet as pq
+
+    for path in paths:
+        for batch in pq.ParquetFile(path).iter_batches(columns=["payload_json"]):
+            for payload in batch.column(0).to_pylist():
+                record = _payload_from_json(payload)
+                if record:
+                    yield record
 
 
 def search_messages(
@@ -766,7 +753,7 @@ def main(argv: list[str] | None = None) -> int:
                 return _offline_command(args)
         with single_writer(STATE_DIR):
             return asyncio.run(_run_live(args))
-    except (SetupError, ApprovalError, TelegramDeliveryError) as exc:
+    except (SetupError, ApprovalError, TelegramDeliveryError, TelegramBronzeError) as exc:
         print(str(exc), file=sys.stderr)
         return 2
     except KeyboardInterrupt:

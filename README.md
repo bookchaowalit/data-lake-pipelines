@@ -7,6 +7,7 @@ repo นี้คงโครงสร้าง `infra/...` เดิมไว�
 
 - `infra/scripts/data_lake/` — 47 modules (ingest/storage/query/silver/product_adapter ฯลฯ + run_* capture + cron setup)
 - `infra/scripts/{discovery,opportunities}/`, `infra/scripts/sync/{sync_brave_bookmarks,brave_bookmark_workflow,organize_brave_bookmarks,telegram_channels,telegram_personal}.py`, `infra/scripts/cli/diary-intake-cli.py`
+- ตัวอ่าน Telegram ใช้เฉพาะ Bronze ที่มี final manifest คำสั่ง `python3 infra/scripts/data_lake/telegram_bronze.py --scope channels` หรือ `--scope personal` รายงานเวลาและจำนวนแถวของ batch ล่าสุดจาก manifest และขนาดไฟล์ โดยไม่เปิดเนื้อหาใน landing หรือ Parquet
 - `infra/scripts/sync/sheet_summaries.py` — สรุปภาษาไทยรายวันของชีต "Chief Findings Warehouse" ผ่าน AI gateway (Railway cron `sheet-summaries`, 19:00 เวลาไทย) ดู [`docs/sheet-summaries.md`](docs/sheet-summaries.md)
 - `infra/scripts/utils/` — สำเนา vendored ของ utils ที่โค้ดข้างบนต้องใช้ (`_env`, `cell_store`, `task_store`, `secret_resolver`, `job_client`, `data_product_contract_guard`, …)
 - `infra/dbt/` — dbt projection (`dbt_lake_test.py`) รวม metadata models ใน `models/metadata/` (`meta_source_coverage`, `meta_source_lineage`, `meta_lake_datasets`)
