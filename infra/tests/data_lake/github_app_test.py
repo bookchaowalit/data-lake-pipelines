@@ -154,7 +154,7 @@ class GitHubAppTests(unittest.TestCase):
 @SKIP
 class RegistryExportAppTests(unittest.TestCase):
     def run_job(self, env, *, mint, fetch=None):
-        from scheduled_registry_export_test import STORE_ENV, fixture_fetch, fixture_store
+        from scheduled_registry_export_test import STORE_ENV, fixture_fetch, fixture_revision, fixture_store
 
         self.beats: list[bool] = []
         self.tokens: list[str] = []
@@ -165,7 +165,8 @@ class RegistryExportAppTests(unittest.TestCase):
 
         return job.run(["--dry-run"], env={**STORE_ENV, "SOLO_EMPIRE_DATA_LAKE_URI": "s3://unused", **env},
                        fetch=fetch or recording_fetch, heartbeat=self.beats.append,
-                       publish=lambda *a: "unused", fetch_store=fixture_store, mint_token=mint)
+                       publish=lambda *a: "unused", fetch_store=fixture_store, mint_token=mint,
+                       resolve_ref=fixture_revision)
 
     def test_read_scope_is_contents_read_on_the_registry_repository(self):
         self.assertEqual(job.READ_PERMISSIONS, {"contents": "read"})
