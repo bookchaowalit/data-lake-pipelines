@@ -12,8 +12,6 @@ Only counts and object keys are printed, because the workflow log is public.
 from __future__ import annotations
 
 import argparse
-import hashlib
-import io
 import json
 import math
 import os
@@ -29,8 +27,9 @@ SCRIPTS = ROOT / "infra" / "scripts"
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
-from data_lake.ingest import canonical_json, ingest_records  # noqa: E402
-from data_lake.storage import ObjectStore, StorageError  # noqa: E402
+from data_lake.ingest import ingest_records  # noqa: E402
+from data_lake.storage import ObjectStore  # noqa: E402
+from data_lake.verify_bronze import verify_public_batch  # noqa: E402
 
 SOURCE = "huggingface"
 DOMAIN = "market-intelligence"
@@ -46,10 +45,6 @@ Fetch = Callable[[str], Any]
 
 class HubError(RuntimeError):
     """The Hub API answered with an error or an unexpected shape."""
-
-
-class BronzeVerificationError(RuntimeError):
-    """The committed Bronze snapshot does not match this capture."""
 
 
 def http_fetch() -> Fetch:
@@ -160,77 +155,6 @@ def collect(fetch: Fetch, snapshot_date: str) -> dict[str, list[dict[str, Any]]]
     return out
 
 
-def verify_snapshot(
-    store: ObjectStore,
-    result: dict[str, Any],
-    dataset: str,
-    day: str,
-    rows: list[dict[str, Any]],
-) -> None:
-    """Read the commit marker and part, and verify the public snapshot's grain."""
-    import pyarrow as pa
-    import pyarrow.parquet as pq
-
-    try:
-        manifest = json.loads(store.get_bytes(result["manifest_key"]))
-        if not isinstance(manifest, dict):
-            raise BronzeVerificationError("manifest root must be an object")
-        expected = {
-            "source": SOURCE,
-            "domain": DOMAIN,
-            "dataset": dataset,
-            "privacy_class": "public",
-        }
-        if manifest.get("manifest_version") != "1" or any(
-            manifest.get(key) != value for key, value in expected.items()
-        ):
-            raise BronzeVerificationError("manifest dataset does not match")
-        count = manifest.get("record_count")
-        if type(count) is not int or count != len(rows):
-            raise BronzeVerificationError("manifest record count does not match")
-        part = manifest.get("bronze")
-        if not isinstance(part, dict) or part.get("key") != result["bronze_key"]:
-            raise BronzeVerificationError(
-                "manifest does not name the committed Bronze part"
-            )
-        body = store.get_bytes(result["bronze_key"])
-        size = part.get("bytes")
-        if (
-            type(size) is not int
-            or size != len(body)
-            or part.get("sha256") != hashlib.sha256(body).hexdigest()
-        ):
-            raise BronzeVerificationError(
-                "Bronze part does not match manifest bytes and checksum"
-            )
-
-        columns = {key: {value} for key, value in expected.items()}
-        table = pq.ParquetFile(io.BytesIO(body)).read(
-            columns=[*columns, "event_time", "source_record_id", "payload_json"]
-        )
-        if table.num_rows != count or any(
-            set(table[key].to_pylist()) != values for key, values in columns.items()
-        ):
-            raise BronzeVerificationError("Bronze rows do not match manifest")
-        if set(table["event_time"].to_pylist()) != {day}:
-            raise BronzeVerificationError("Bronze snapshot date does not match")
-        committed_records = set(
-            zip(
-                table["source_record_id"].to_pylist(),
-                table["payload_json"].to_pylist(),
-                strict=True,
-            )
-        )
-        if committed_records != {(row["id"], canonical_json(row)) for row in rows}:
-            raise BronzeVerificationError(
-                "Bronze record identities or payloads do not match"
-            )
-    except (StorageError, OSError, ValueError, KeyError, pa.ArrowException) as exc:
-        raise BronzeVerificationError(
-            "could not verify committed Bronze snapshot"
-        ) from exc
-
-
 def capture(
     fetch: Fetch,
     data_lake_uri: str,
@@ -261,7 +185,10 @@ def capture(
             privacy_class="public",
             retention_class="operational",
         )
-        verify_snapshot(store, result, dataset, day, rows)
+        verify_public_batch(
+            store, result, rows, source=SOURCE, domain=DOMAIN, dataset=dataset,
+            event_time_field="snapshot_date",
+        )
         results[dataset] = {
             "records": len(rows),
             "new": not result["manifest_existed"],
