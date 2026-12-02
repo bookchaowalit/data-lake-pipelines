@@ -44,7 +44,7 @@ def verify_public_batch(
         ):
             raise BronzeVerificationError("manifest dataset does not match")
         count = manifest.get("record_count")
-        if type(count) is not int or count != len(rows):
+        if type(count) is not int or count <= 0 or count != len(rows):
             raise BronzeVerificationError("manifest record count does not match")
         part = manifest.get("bronze")
         bronze_key = result["bronze_key"]
@@ -63,17 +63,6 @@ def verify_public_batch(
                 "Bronze part does not match manifest bytes and checksum"
             )
 
-        record_fields = ("source_record_id", "event_time", "payload_json")
-        table = pq.ParquetFile(io.BytesIO(body)).read(
-            columns=[*expected, *record_fields]
-        )
-        if table.num_rows != count or any(
-            set(table[key].to_pylist()) != {value} for key, value in expected.items()
-        ):
-            raise BronzeVerificationError("Bronze rows do not match manifest")
-        stored = Counter(
-            zip(*(table[key].to_pylist() for key in record_fields), strict=True)
-        )
         observed = Counter(
             (
                 str(row["id"]),
@@ -82,7 +71,25 @@ def verify_public_batch(
             )
             for row in rows
         )
-        if stored != observed:
+        record_fields = ("source_record_id", "event_time", "payload_json")
+        read_count = 0
+        with pq.ParquetFile(io.BytesIO(body)) as parquet:
+            if parquet.metadata.num_rows != count:
+                raise BronzeVerificationError("Bronze row count does not match manifest")
+            # Bound decoded rows and Python strings while verifying large feed batches.
+            for batch in parquet.iter_batches(
+                batch_size=1024, columns=[*expected, *record_fields], use_threads=False
+            ):
+                if any(
+                    set(batch[key].to_pylist()) != {value}
+                    for key, value in expected.items()
+                ):
+                    raise BronzeVerificationError("Bronze rows do not match manifest")
+                observed.subtract(
+                    zip(*(batch[key].to_pylist() for key in record_fields), strict=True)
+                )
+                read_count += batch.num_rows
+        if read_count != count or any(observed.values()):
             raise BronzeVerificationError(
                 "Bronze record identities, event times or payloads do not match"
             )

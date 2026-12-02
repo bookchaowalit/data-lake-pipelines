@@ -1034,6 +1034,30 @@ class RunTest(unittest.TestCase):
                 report["bronze_snapshot"]["datasets"], {"feed_items": 2, "feed_runs": 1}
             )
 
+    def test_large_part_is_verified_without_materializing_a_parquet_table(self):
+        import pyarrow.parquet as pq
+
+        items = [{"guid": str(i), "title": f"Headline {i}"} for i in range(2049)]
+        collect = FakeFetch({"https://ex.test/feed": RSS})
+        with (
+            tempfile.TemporaryDirectory() as lake,
+            unittest.mock.patch.dict(of.PARSERS, {"rss": lambda *_: items}),
+            unittest.mock.patch.object(
+                pq.ParquetFile, "read", side_effect=AssertionError("read bounded batches")
+            ),
+        ):
+            report = capture(
+                [feed(max_items=len(items))],
+                collect,
+                lake,
+                state_path=Path(lake) / "s.gz",
+                now=NOW,
+                pause=0,
+            )
+        self.assertEqual(
+            report["bronze_snapshot"]["datasets"], {"feed_items": 2049, "feed_runs": 1}
+        )
+
     def test_dry_run_writes_nothing(self):
         with tempfile.TemporaryDirectory() as lake:
             report = capture(

@@ -138,8 +138,8 @@ stored; a parser fix is replayed by re-fetching (feeds keep their recent items) 
   Bronze gets extra rows with the same `id`, and Silver/`report` keep one row per `id`.
 - The collector reads every new manifest and Parquet part back before saving the cache. It checks the
   dataset, row count, file size, checksum, source IDs, observation time, and canonical payload against
-  both datasets' input rows. A read-back failure leaves the previous deduplication state available
-  for retry. Silver deduplicates re-sent item IDs.
+  both datasets' input rows. It checks rows in batches of at most 1,024. A read-back failure
+  leaves the previous deduplication state available for retry. Silver deduplicates re-sent item IDs.
 
 ## Cost
 
