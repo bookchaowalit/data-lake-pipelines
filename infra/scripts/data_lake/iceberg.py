@@ -156,8 +156,13 @@ def _register_file(
     equivalent_locations = {file_location, file_uri}
     conflict: CommitFailedException | None = None
     while True:
-        referenced_files = {str(row["file_path"]) for row in table.inspect.data_files().to_pylist()}
-        if referenced_files.intersection(equivalent_locations):
+        references = sum(
+            str(row["file_path"]) in equivalent_locations
+            for row in table.inspect.data_files().to_pylist()
+        )
+        if references > 1:
+            raise StorageError(f"Duplicate Iceberg references for {file_location}")
+        if references == 1:
             return "already_registered"
         if conflict is not None:
             remaining = deadline - time.monotonic()
