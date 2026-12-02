@@ -912,6 +912,10 @@ def fetch_feed(
         )
         answered = resp.status
         if resp.status == 304:
+            if not headers or resp.final_url != validator_url:
+                raise FeedError(
+                    "HTTP 304 without a matching conditional request", status=304
+                )
             return done(
                 "not-modified",
                 http_status=304,
@@ -1237,8 +1241,10 @@ def capture(
     budget: float = RUN_BUDGET_SECONDS,
 ) -> dict[str, Any]:
     from data_lake.ingest import ingest_records
+    from data_lake.storage import ObjectStore
+    from data_lake.verify_bronze import verify_public_batch
 
-    now = now or _now()
+    now = (now or _now()).astimezone(timezone.utc)
     fetched_at = now.isoformat(timespec="seconds")
     lake = lake_fingerprint(data_lake_uri)
     state = read_state(state_path, lake, _legacy_fingerprint(data_lake_uri))
@@ -1268,7 +1274,9 @@ def capture(
         "items_new": len(items),
         "items_skipped": sum(r.skipped for r in results),
         "items_truncated": sum(r.truncated for r in results),
-        "failed_feeds": sorted(r.feed.id for r in results if r.status == "error"),
+        "failed_feeds": sorted(
+            r.feed.id for r in results if r.status in ("error", "robots-denied")
+        ),
         "feeds_failing": failing,
         "feeds_enabled": len(enabled),
     }
@@ -1284,15 +1292,30 @@ def capture(
         privacy_class="public",
         retention_class="operational",
     )
-    for dataset, rows, meta in (
-        (DATASET_ITEMS, items, {"provider": SOURCE, "registry": "open-feeds.yaml"}),
-        (DATASET_RUNS, runs, {"provider": SOURCE}),
-    ):
-        for batch in batches(rows):
-            res = ingest_records(batch, dataset=dataset, metadata=meta, **common)
-            manifests.setdefault(dataset, []).append(res["manifest_key"])
-    # State last: if this write fails the next run re-sends the same items, and Silver keeps one row
-    # per `id` (source_record_id), so the worst case is a duplicate Bronze row, never a lost item.
+    if runs:
+        store = ObjectStore(data_lake_uri)
+        for dataset, rows, meta in (
+            (DATASET_ITEMS, items, {"provider": SOURCE, "registry": "open-feeds.yaml"}),
+            (DATASET_RUNS, runs, {"provider": SOURCE}),
+        ):
+            for batch in batches(rows):
+                res = ingest_records(batch, dataset=dataset, metadata=meta, **common)
+                verify_public_batch(
+                    store,
+                    res,
+                    batch,
+                    source=SOURCE,
+                    domain=DOMAIN,
+                    dataset=dataset,
+                    event_time_field="fetched_at",
+                )
+                manifests.setdefault(dataset, []).append(res["manifest_key"])
+        report["bronze_snapshot"] = {
+            "observed_at": fetched_at,
+            "datasets": {DATASET_ITEMS: len(items), DATASET_RUNS: len(runs)},
+        }
+    # Advance the state only after every batch is committed and readable. A retry can re-send rows,
+    # and Silver keeps one row per `id` (source_record_id).
     # Rows of feeds removed from the registry are dropped here (the full registry decides, never
     # an --only selection).
     known = {f.id for f in feeds}
@@ -1673,9 +1696,10 @@ def main(
     print(json.dumps(result, indent=2, sort_keys=True))
     attempted = result["feeds_due"] - result["feeds_deferred"]
     enabled = result["feeds_enabled"]
+    failed = result["errors"] + result["robots_denied"]
     if result["feeds_due"] and not attempted:
         return 3  # feeds were due but none finished (stalled or out of budget): not a healthy run
-    if (attempted and result["errors"] / attempted > FAIL_RATIO) or (
+    if (attempted and failed / attempted > FAIL_RATIO) or (
         enabled and result["feeds_failing"] / enabled > FAIL_RATIO
     ):
         # Most feeds failing (this run, or on their latest fetch when nothing was due) = the runner
