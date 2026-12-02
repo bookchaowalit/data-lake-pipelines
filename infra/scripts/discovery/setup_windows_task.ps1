@@ -10,6 +10,7 @@ $Runner = Join-Path $PSScriptRoot 'run_scheduled_acquisition.py'
 $WindowsRunner = Join-Path $PSScriptRoot 'run_windows_acquisition.ps1'
 $PowerShell = (Get-Command 'powershell.exe' -ErrorAction Stop).Source
 $LogFile = Join-Path $Root 'data\logs\discovery-portfolio-scheduled.log'
+$StatusFile = Join-Path $Root 'data\control\discovery-portfolio-scheduled.json'
 
 function Get-DiscoveryPython {
     $command = Get-Command 'python.exe' -ErrorAction Stop
@@ -29,6 +30,7 @@ function Show-Plan {
     Write-Output 'Overlap policy: ignore a new run while a prior run is active'
     Write-Output 'Window policy: hidden background process'
     Write-Output "Local summary log: $LogFile (rotates at 2 MB; retains 3 backups)"
+    Write-Output "Latest run status: $StatusFile"
     Write-Output "Install: powershell.exe -NoProfile -File `"$PSCommandPath`" install"
     Write-Output "Remove: powershell.exe -NoProfile -File `"$PSCommandPath`" remove"
 }
@@ -53,6 +55,7 @@ function Show-Status {
     }
     Write-Output "Last result: $($info.LastTaskResult)"
     Write-Output "Log: $LogFile"
+    Write-Output "Latest run status: $StatusFile"
 }
 
 function Install-Task {
