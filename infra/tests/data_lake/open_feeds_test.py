@@ -444,6 +444,8 @@ class RunTest(unittest.TestCase):
             fetch.calls[0][1], {"If-None-Match": '"v1"', "If-Modified-Since": "Tue"}
         )
         self.assertEqual(res.etag, '"v1"')
+        _, runs, _ = build_rows([res], {}, NOW.isoformat())
+        self.assertIs(runs[0]["validated_not_modified"], True)
 
     def test_304_requires_a_validator_sent_to_the_responding_url(self):
         for state in (
@@ -1084,6 +1086,213 @@ class MainTest(unittest.TestCase):
         path = Path(folder) / "reg.yaml"
         path.write_text(json.dumps({"feeds": rows}))  # JSON is valid YAML
         return str(path)
+
+    def ingest_run_observations(self, lake, observations):
+        from data_lake.ingest import ingest_records
+
+        rows = []
+        for feed_id, when, status, http_status, *validated in observations:
+            observed_at = when.isoformat()
+            rows.append(
+                {
+                    "id": f"{feed_id}@{observed_at}",
+                    "feed_id": feed_id,
+                    "fetched_at": observed_at,
+                    "status": status,
+                    "http_status": http_status,
+                    "consecutive_errors": int(status in ("error", "robots-denied")),
+                    **({"validated_not_modified": validated[0]} if validated else {}),
+                }
+            )
+        return ingest_records(
+            rows,
+            source=of.SOURCE,
+            domain=of.DOMAIN,
+            dataset=of.DATASET_RUNS,
+            data_lake_uri=str(lake),
+            event_time_field="fetched_at",
+            privacy_class="public",
+        )
+
+    def test_freshness_combines_committed_runs_with_registry_cadence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lake = Path(tmp) / "lake"
+            cadence = {
+                "weekly": 168,
+                "failed-recently": 1,
+                "no-success": 1,
+                "stopped": 1,
+                "recovered": 1,
+                "legacy-304": 1,
+                "same-time": 1,
+                "unseen": 1,
+                "disabled": 1,
+            }
+            registry = self.registry(
+                tmp,
+                [
+                    {
+                        "id": name,
+                        "kind": "rss",
+                        "url": f"https://{name}.test/rss",
+                        "category": "fixture",
+                        "every_hours": hours,
+                        "enabled": name != "disabled",
+                        "note": "test fixture",
+                    }
+                    for name, hours in cadence.items()
+                ],
+            )
+            self.ingest_run_observations(
+                lake,
+                [
+                    ("weekly", NOW - timedelta(days=7, minutes=25), "ok", 200),
+                    ("failed-recently", NOW - timedelta(hours=2), "ok", 200),
+                    ("failed-recently", NOW - timedelta(minutes=5), "error", 503),
+                    ("stopped", NOW - timedelta(hours=3), "ok", 200),
+                    ("no-success", NOW - timedelta(minutes=10), "robots-denied", None),
+                    ("recovered", NOW - timedelta(hours=3), "error", 503),
+                    (
+                        "recovered",
+                        NOW - timedelta(minutes=20),
+                        "not-modified",
+                        304,
+                        True,
+                    ),
+                    ("legacy-304", NOW - timedelta(minutes=10), "not-modified", 304),
+                    ("same-time", NOW - timedelta(minutes=10), "ok", 200),
+                    ("same-time", NOW - timedelta(minutes=10), "error", 503),
+                    ("unseen", NOW - timedelta(days=20), "ok", 200),
+                    ("unseen", NOW + timedelta(minutes=5), "ok", 200),
+                    ("disabled", NOW - timedelta(minutes=10), "ok", 200),
+                    ("retired", NOW - timedelta(minutes=10), "ok", 200),
+                ],
+            )
+            orphan = (
+                lake
+                / "bronze"
+                / "domain=open-data"
+                / "dataset=feed_runs"
+                / "unpublished.parquet"
+            )
+            orphan.parent.mkdir(parents=True, exist_ok=True)
+            orphan.write_bytes(b"interrupted batch with no manifest")
+            files_before = {
+                path: path.stat().st_mtime_ns
+                for path in lake.rglob("*")
+                if path.is_file()
+            }
+            args = ["--registry", registry, "freshness", "--data-lake-uri", str(lake)]
+            fetch = FakeFetch({})
+            with unittest.mock.patch.object(of, "_now", return_value=NOW):
+                code, report = self.run_main(args, fetch)
+                selected_code, selected = self.run_main(
+                    args + ["--only", "weekly,unseen"], fetch
+                )
+            self.assertEqual((code, selected_code), (0, 0))
+            self.assertEqual(fetch.calls, [])
+            self.assertEqual(
+                {
+                    path: path.stat().st_mtime_ns
+                    for path in lake.rglob("*")
+                    if path.is_file()
+                },
+                files_before,
+            )
+            self.assertEqual(
+                report["counts"],
+                {
+                    "fresh": 2,
+                    "overdue": 2,
+                    "no-success": 3,
+                    "unobserved": 1,
+                },
+            )
+            feeds = {row["feed_id"]: row for row in report["feeds"]}
+            self.assertEqual(set(feeds), set(cadence) - {"disabled"})
+            self.assertEqual(feeds["weekly"]["freshness"], "fresh")
+            self.assertEqual(
+                feeds["recovered"]["last_attempt"]["status"], "not-modified"
+            )
+            self.assertTrue(feeds["recovered"]["last_attempt"]["success_confirmed"])
+            self.assertEqual(feeds["legacy-304"]["freshness"], "no-success")
+            self.assertFalse(feeds["legacy-304"]["last_attempt"]["success_confirmed"])
+            self.assertEqual(feeds["same-time"]["last_attempt"]["status"], "error")
+            self.assertIsNone(feeds["same-time"]["last_success_at"])
+            broken = feeds["failed-recently"]
+            self.assertEqual(broken["last_attempt"]["http_status"], 503)
+            self.assertEqual(
+                broken["last_success_at"], (NOW - timedelta(hours=2)).isoformat()
+            )
+            self.assertEqual(broken["freshness"], "overdue")
+            self.assertFalse(broken["attempt_overdue"])
+            self.assertTrue(feeds["stopped"]["attempt_overdue"])
+            self.assertEqual(feeds["no-success"]["freshness"], "no-success")
+            self.assertIsNone(feeds["unseen"]["last_attempt"])
+            self.assertEqual(
+                {row["feed_id"] for row in selected["feeds"]}, {"weekly", "unseen"}
+            )
+
+    def test_freshness_fails_when_a_committed_run_part_is_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lake = Path(tmp) / "lake"
+            registry = self.registry(
+                tmp,
+                [
+                    {
+                        "id": "public",
+                        "kind": "rss",
+                        "url": "https://public.test/rss",
+                        "category": "fixture",
+                    }
+                ],
+            )
+            result = self.ingest_run_observations(lake, [("public", NOW, "ok", 200)])
+            (lake / result["bronze_key"]).unlink()
+            with unittest.mock.patch.object(of, "_now", return_value=NOW):
+                code, report = self.run_main(
+                    ["--registry", registry, "freshness", "--data-lake-uri", str(lake)],
+                    FakeFetch({}),
+                )
+            self.assertEqual(code, 2)
+            self.assertEqual(report["status"], "error")
+            self.assertNotIn("counts", report)
+
+    def test_freshness_rejects_a_malformed_commit_manifest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lake = Path(tmp) / "lake"
+            registry = self.registry(
+                tmp,
+                [
+                    {
+                        "id": "public",
+                        "kind": "rss",
+                        "url": "https://public.test/rss",
+                        "category": "fixture",
+                    }
+                ],
+            )
+            result = self.ingest_run_observations(lake, [("public", NOW, "ok", 200)])
+            manifest = lake / result["manifest_key"]
+            original = manifest.read_text()
+            for body in (
+                "{ malformed",
+                json.dumps({**json.loads(original), "received_at": "unknown"}),
+            ):
+                with self.subTest(body=body[:18]):
+                    manifest.write_text(body)
+                    code, report = self.run_main(
+                        [
+                            "--registry",
+                            registry,
+                            "freshness",
+                            "--data-lake-uri",
+                            str(lake),
+                        ],
+                        FakeFetch({}),
+                    )
+                    self.assertEqual(code, 2)
+                    self.assertNotIn("counts", report)
 
     def test_robots_denials_count_among_attempted_failures(self):
         with tempfile.TemporaryDirectory() as tmp:
