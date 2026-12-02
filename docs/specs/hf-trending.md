@@ -36,13 +36,14 @@ signal: what the open model ecosystem is building and using each day. No credent
 
 - Free text such as dataset descriptions and card data is dropped. Private items are dropped.
   Usernames and organisation names are public. `privacy_class=public`.
-- Malformed entries and duplicate public repository IDs fail validation before any dataset is
-  written. The job requires a nonempty list of at most 100 entries for each kind.
+- Malformed entries, invalid projected field types, and duplicate public repository IDs fail
+  validation before any dataset is written. Each kind requires a nonempty list of at most 100 entries.
 - **Idempotence**: every day is its own snapshot. A same-day re-run with the same numbers writes
   nothing, because the batch is content-addressed.
 - **Readback**: after each commit the job reads its manifest and Bronze Parquet part. It verifies
-  the declared dataset and count, the part checksum and size, and the stored snapshot date and
-  record IDs. This adds six object reads per successful run, also on an unchanged same-day capture.
+  the declared dataset and count, the part checksum and size, and the stored snapshot date,
+  record IDs, and canonical public payloads. This adds six object reads per successful run,
+  also on an unchanged same-day capture.
 
 ## Failure and heartbeat
 
