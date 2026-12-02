@@ -4,7 +4,7 @@
 Two datasets under ``domain=engineering``, ``source=github``:
 
 * ``github_repos``  — public repositories the owner owns (daily snapshot);
-* ``github_events`` — the owner's public events (GitHub keeps 90 days, at most 300).
+* ``github_events`` — the owner's public events (GitHub exposes up to 300 from the past 30 days).
 
 Records are trimmed before landing: commit messages, author names and e-mails and
 issue/comment bodies never leave this process. Batches are content-addressed, so a
@@ -21,6 +21,7 @@ import re
 import sys
 import urllib.error
 import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
@@ -30,6 +31,8 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
 from data_lake.ingest import ingest_records  # noqa: E402
+from data_lake.storage import ObjectStore  # noqa: E402
+from data_lake.verify_bronze import verify_public_batch  # noqa: E402
 
 SOURCE = "github"
 DOMAIN = "engineering"
@@ -86,17 +89,21 @@ def _next_link(link_header: str) -> str | None:
     return None
 
 
-def _paged(fetch: Fetch, url: str, max_pages: int) -> list[dict[str, Any]]:
+def _paged(fetch: Fetch, url: str, max_pages: int, *, require_complete: bool = False) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
     next_url: str | None = url
     pages = 0
     while next_url and pages < max_pages:
         body, link = fetch(next_url)
-        if not isinstance(body, list):
-            raise GitHubError("expected a JSON list")
-        items.extend(item for item in body if isinstance(item, dict))
+        if not isinstance(body, list) or any(not isinstance(item, dict) for item in body):
+            raise GitHubError("expected a JSON list of records")
+        items.extend(body)
         pages += 1
         next_url = _next_link(link)
+        if require_complete and next_url is None and 'rel="next"' in link:
+            raise GitHubError("could not verify the next repository page")
+    if require_complete and next_url:
+        raise GitHubError("repository page limit reached before the snapshot was complete")
     return items
 
 
@@ -151,9 +158,12 @@ def trim_event(event: dict[str, Any]) -> dict[str, Any]:
 def collect(fetch: Fetch, owner: str) -> dict[str, list[dict[str, Any]]]:
     if not OWNER_RE.match(owner):
         raise ValueError("owner must be a GitHub login")
-    repos = _paged(fetch, f"{API}/users/{owner}/repos?type=owner&sort=full_name&per_page={PER_PAGE}", MAX_REPO_PAGES)
+    repos = _paged(fetch, f"{API}/users/{owner}/repos?type=owner&sort=full_name&per_page={PER_PAGE}",
+                   MAX_REPO_PAGES, require_complete=True)
     events = _paged(fetch, f"{API}/users/{owner}/events/public?per_page={PER_PAGE}", MAX_EVENT_PAGES)
     repo_rows = sorted((trim_repo(r) for r in repos if not r.get("private")), key=lambda r: r["id"] or 0)
+    if not repo_rows:
+        raise GitHubError("public repository snapshot is empty")
     event_rows = sorted((trim_event(e) for e in events if e.get("public", True)), key=lambda e: e["id"])
     if any(row["id"] is None for row in repo_rows) or any(row["id"] in (None, "None") for row in event_rows):
         raise GitHubError("record without id")
@@ -164,9 +174,11 @@ EVENT_TIME = {"github_repos": "pushed_at", "github_events": "created_at"}
 
 
 def capture(fetch: Fetch, owner: str, data_lake_uri: str, *, dry_run: bool = False) -> dict[str, Any]:
+    day = datetime.now(timezone.utc).date().isoformat()
     records = collect(fetch, owner)
     if dry_run:
         return {"status": "dry-run", "datasets": {k: {"records": len(v)} for k, v in records.items()}}
+    store = ObjectStore(data_lake_uri)
     results: dict[str, Any] = {}
     for dataset, rows in records.items():
         if not rows:
@@ -185,12 +197,18 @@ def capture(fetch: Fetch, owner: str, data_lake_uri: str, *, dry_run: bool = Fal
             privacy_class="public",
             retention_class="operational",
         )
+        verify_public_batch(store, result, rows, source=SOURCE, domain=DOMAIN, dataset=dataset,
+                            event_time_field=EVENT_TIME[dataset])
         results[dataset] = {
             "records": len(rows),
             "new": not result["manifest_existed"],
             "manifest_key": result["manifest_key"],
         }
-    return {"status": "captured", "datasets": results}
+    return {
+        "status": "captured",
+        "datasets": results,
+        "bronze_snapshot": {"snapshot_date": day, "datasets": {key: len(rows) for key, rows in records.items()}},
+    }
 
 
 def build_parser() -> argparse.ArgumentParser:

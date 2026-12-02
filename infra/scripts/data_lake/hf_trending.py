@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import sys
 import urllib.error
@@ -27,6 +28,8 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
 from data_lake.ingest import ingest_records  # noqa: E402
+from data_lake.storage import ObjectStore  # noqa: E402
+from data_lake.verify_bronze import verify_public_batch  # noqa: E402
 
 SOURCE = "huggingface"
 DOMAIN = "market-intelligence"
@@ -71,10 +74,40 @@ def http_fetch() -> Fetch:
 def _row(
     kind: str, item: dict[str, Any], rank: int, snapshot_date: str
 ) -> dict[str, Any]:
-    repo_id = str(item.get("id") or item.get("modelId") or "")
-    if not repo_id:
-        raise HubError("item without id")
-    tags = [str(t) for t in (item.get("tags") or [])][:MAX_TAGS]
+    repo_id = item.get("id")
+    if repo_id is None or repo_id == "":
+        repo_id = item.get("modelId")
+    if (
+        not isinstance(repo_id, str)
+        or not repo_id
+        or any(char.isspace() for char in repo_id)
+    ):
+        raise HubError("item without a valid repository id")
+    for field in (
+        "author",
+        "pipeline_tag",
+        "library_name",
+        "sdk",
+        "createdAt",
+        "lastModified",
+    ):
+        value = item.get(field)
+        if value is not None and not isinstance(value, str):
+            raise HubError(f"invalid {field}")
+    for field in ("trendingScore", "likes", "downloads"):
+        number = item.get(field)
+        if number is not None and not (
+            type(number) is int or (type(number) is float and math.isfinite(number))
+        ):
+            raise HubError(f"invalid {field}")
+    tags = item.get("tags")
+    if tags is not None and (
+        not isinstance(tags, list) or not all(isinstance(tag, str) for tag in tags)
+    ):
+        raise HubError("invalid tags")
+    gated = item.get("gated")
+    if gated is not None and not isinstance(gated, (bool, str)):
+        raise HubError("invalid gated")
     return {
         "id": f"{kind.rstrip('s')}:{repo_id}@{snapshot_date}",
         "repo_id": repo_id,
@@ -88,10 +121,8 @@ def _row(
         "pipeline_tag": item.get("pipeline_tag"),
         "library_name": item.get("library_name"),
         "sdk": item.get("sdk"),
-        "gated": item.get("gated")
-        if isinstance(item.get("gated"), (bool, str))
-        else None,
-        "tags": tags,
+        "gated": gated,
+        "tags": (tags or [])[:MAX_TAGS],
         "created_at": item.get("createdAt"),
         "last_modified": item.get("lastModified"),
     }
@@ -101,16 +132,26 @@ def collect(fetch: Fetch, snapshot_date: str) -> dict[str, list[dict[str, Any]]]
     out: dict[str, list[dict[str, Any]]] = {}
     for kind in KINDS:
         body = fetch(f"{API}/{kind}?sort=trendingScore&limit={LIMIT}")
-        if not isinstance(body, list):
-            raise HubError("expected a JSON list")
-        items = [i for i in body if isinstance(i, dict) and not i.get("private")]
+        if not isinstance(body, list) or len(body) > LIMIT:
+            raise HubError(f"expected a JSON list of at most {LIMIT} items")
+        items = []
+        for item in body:
+            if not isinstance(item, dict) or (
+                "private" in item and not isinstance(item["private"], bool)
+            ):
+                raise HubError(f"malformed {kind} item")
+            if not item.get("private"):
+                items.append(item)
         if not items:
             # The top-100 list is never empty; an empty answer is an outage, not a quiet day.
             raise HubError(f"empty {kind} list")
-        out[f"hf_trending_{kind}"] = [
+        rows = [
             _row(kind, item, rank, snapshot_date)
             for rank, item in enumerate(items, start=1)
         ]
+        if len({row["id"] for row in rows}) != len(rows):
+            raise HubError(f"duplicate {kind} repository id")
+        out[f"hf_trending_{kind}"] = rows
     return out
 
 
@@ -129,11 +170,9 @@ def capture(
             "snapshot_date": day,
             "datasets": {k: {"records": len(v)} for k, v in records.items()},
         }
+    store = ObjectStore(data_lake_uri)
     results: dict[str, Any] = {}
     for dataset, rows in records.items():
-        if not rows:
-            results[dataset] = {"records": 0, "new": False, "manifest_key": None}
-            continue
         result = ingest_records(
             rows,
             source=SOURCE,
@@ -146,10 +185,15 @@ def capture(
             privacy_class="public",
             retention_class="operational",
         )
+        verify_public_batch(
+            store, result, rows, source=SOURCE, domain=DOMAIN, dataset=dataset,
+            event_time_field="snapshot_date",
+        )
         results[dataset] = {
             "records": len(rows),
             "new": not result["manifest_existed"],
             "manifest_key": result["manifest_key"],
+            "verified_snapshot_date": day,
         }
     return {"status": "captured", "snapshot_date": day, "datasets": results}
 

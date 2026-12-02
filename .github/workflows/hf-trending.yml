@@ -24,6 +24,7 @@ jobs:
     timeout-minutes: 15
     outputs:
       exit_code: ${{ steps.capture.outputs.exit_code }}
+      bronze_evidence: ${{ steps.capture.outputs.bronze_evidence }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -50,13 +51,31 @@ jobs:
           DATA_LAKE_CLOUD_WRITE_ENABLED: "true"
           SOLO_EMPIRE_DATA_LAKE_URI: ${{ secrets.JOB_DATA_LAKE_URI }}
         run: |
+          set -o pipefail
+          capture_day=$(date -u +%F)
           set +e
-          .venv/bin/python infra/scripts/data_lake/hf_trending.py --require-cloud > "$RUNNER_TEMP/result.json" 2> "$RUNNER_TEMP/stderr.log"
+          .venv/bin/python infra/scripts/data_lake/hf_trending.py --require-cloud --snapshot-date "$capture_day" > "$RUNNER_TEMP/result.json" 2> "$RUNNER_TEMP/stderr.log"
           code=$?
           set -e
-          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          if [ "$code" -eq 0 ]; then
+            if evidence=$(jq -sce --arg day "$capture_day" '
+              select(length == 1) | .[0] | select(.status == "captured")
+              | select(.snapshot_date == $day)
+              | select((.datasets | keys) ==
+                  ["hf_trending_datasets", "hf_trending_models", "hf_trending_spaces"])
+              | select(all(.datasets[]; .verified_snapshot_date == $day
+                  and (.records | type == "number")
+                  and (.records > 0 and .records <= 100 and .records == (.records | floor))))
+              | {snapshot_date: $day, datasets: (.datasets | map_values(.records))}
+            ' "$RUNNER_TEMP/result.json"); then
+              printf 'bronze_evidence=%s\n' "$evidence" >> "$GITHUB_OUTPUT"
+            else
+              code=2
+            fi
+          fi
           # Status, counts and manifest keys only (public log).
           jq '{status, error, snapshot_date, datasets}' "$RUNNER_TEMP/result.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          printf 'exit_code=%s\n' "$code" >> "$GITHUB_OUTPUT"
           exit $code
 
   heartbeat:
@@ -69,9 +88,10 @@ jobs:
         env:
           HEARTBEAT_TOKEN: ${{ secrets.HEARTBEAT_TOKEN }}
           CODE: ${{ needs.capture.outputs.exit_code }}
+          BRONZE_EVIDENCE: ${{ needs.capture.outputs.bronze_evidence }}
         run: |
-          if [ "$CODE" = "0" ]; then
-            body='{"ok":true,"failed":[]}'
+          if [ "$CODE" = "0" ] && [ -n "$BRONZE_EVIDENCE" ]; then
+            body=$(jq -cn --argjson proof "$BRONZE_EVIDENCE" '{ok:true,failed:[],bronze_snapshot:$proof}')
           else
             body='{"ok":false,"failed":["hf-trending"]}'
           fi

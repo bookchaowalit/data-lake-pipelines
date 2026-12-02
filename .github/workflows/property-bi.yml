@@ -51,11 +51,16 @@ jobs:
           python -m pip install --disable-pip-version-check uv==0.13.1
           uv sync --frozen --no-dev
           # Prints status, Gold run id and page count only; stderr stays out of the public log.
-          out=$(.venv/bin/python infra/scripts/data_lake/property_bi_site.py 2> "$RUNNER_TEMP/site.err") \
-            || { echo "$out"; exit 1; }
+          if ! out=$(.venv/bin/python infra/scripts/data_lake/property_bi_site.py 2> "$RUNNER_TEMP/site.err"); then
+            echo "$out"
+            exit 1
+          fi
           echo "$out" | tee -a "$GITHUB_STEP_SUMMARY"
           gold=$(echo "$out" | jq -r '.gold_run_id')
-          case "$gold" in gold-[0-9a-f]*) ;; *) echo "unexpected gold run id"; exit 1 ;; esac
+          case "$gold" in
+            gold-[0-9a-f]*) ;;
+            *) echo "unexpected gold run id"; exit 1 ;;
+          esac
           echo "mark=$gold@$GITHUB_SHA" >> "$GITHUB_OUTPUT"
 
       - name: Only the head of main may reach production

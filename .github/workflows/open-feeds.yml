@@ -31,6 +31,7 @@ jobs:
     timeout-minutes: 25
     outputs:
       exit_code: ${{ steps.capture.outputs.exit_code }}
+      heartbeat_body: ${{ steps.capture.outputs.heartbeat_body }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -66,13 +67,38 @@ jobs:
           OPEN_FEEDS_STATE: ${{ github.workspace }}/.open-feeds/state.json.gz
           FORCE: ${{ inputs.force && '--force' || '' }}
         run: |
+          set -o pipefail
           set +e
           .venv/bin/python infra/scripts/data_lake/open_feeds.py run --require-cloud $FORCE > "$RUNNER_TEMP/result.json" 2> "$RUNNER_TEMP/stderr.log"
           code=$?
           set -e
-          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          if [ "$code" -eq 0 ]; then
+            if body=$(jq -sce '
+              def count: type == "number" and . == floor and . >= 0;
+              select(length == 1) | .[0] | select(.status == "captured")
+              | {due: .feeds_due, deferred: .feeds_deferred, ok, not_modified, errors, robots_denied} as $feeds
+              | select(all($feeds[]; count) and (.items_new | count))
+              | ($feeds.ok + $feeds.not_modified + $feeds.errors + $feeds.robots_denied) as $attempted
+              | select($feeds.due == $attempted + $feeds.deferred)
+              | {ok: true, failed: [], feed_observations: $feeds} as $body
+              | if $attempted == 0 then
+                  select($feeds.due == 0 and .items_new == 0 and (has("bronze_snapshot") | not)) | $body
+                else
+                  select($feeds.ok + $feeds.not_modified > 0)
+                  | select(.fetched_at | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[+]00:00$"))
+                  | {observed_at: .fetched_at, datasets: {feed_items: .items_new, feed_runs: $attempted}} as $proof
+                  | select(.bronze_snapshot == $proof)
+                  | $body + {bronze_snapshot: $proof}
+                end
+            ' "$RUNNER_TEMP/result.json"); then
+              printf 'heartbeat_body=%s\n' "$body" >> "$GITHUB_OUTPUT"
+            else
+              code=2
+            fi
+          fi
+          printf 'exit_code=%s\n' "$code" >> "$GITHUB_OUTPUT"
           # Status, counts, failing feed ids and manifest keys only (public log).
-          jq '{status, error, detail, fetched_at, state_loaded, feeds_registered, feeds_enabled, feeds_due, feeds_deferred, ok, not_modified, errors, robots_denied, feeds_failing, items_new, items_skipped, items_truncated, failed_feeds, manifests}' "$RUNNER_TEMP/result.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          jq '{status, error, detail, fetched_at, state_loaded, feeds_registered, feeds_enabled, feeds_due, feeds_deferred, ok, not_modified, errors, robots_denied, feeds_failing, items_new, items_skipped, items_truncated, failed_feeds, manifests, bronze_snapshot}' "$RUNNER_TEMP/result.json" | tee -a "$GITHUB_STEP_SUMMARY"
           exit $code
 
       - name: Save feed state
@@ -93,9 +119,10 @@ jobs:
         env:
           HEARTBEAT_TOKEN: ${{ secrets.HEARTBEAT_TOKEN }}
           CODE: ${{ needs.capture.outputs.exit_code }}
+          HEARTBEAT_BODY: ${{ needs.capture.outputs.heartbeat_body }}
         run: |
-          if [ "$CODE" = "0" ]; then
-            body='{"ok":true,"failed":[]}'
+          if [ "$CODE" = "0" ] && [ -n "$HEARTBEAT_BODY" ]; then
+            body="$HEARTBEAT_BODY"
           else
             body='{"ok":false,"failed":["open-feeds"]}'
           fi
