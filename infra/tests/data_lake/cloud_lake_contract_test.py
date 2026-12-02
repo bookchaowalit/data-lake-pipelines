@@ -100,6 +100,60 @@ class CloudLakeContractTests(unittest.TestCase):
             with self.assertRaises(StorageConflict):
                 store.put_bytes("landing/demo.json", b"new-content")
 
+    def test_conditional_cloud_write_checks_bytes_stored_by_another_writer(self):
+        key = "landing/demo.json"
+        body = b"capture fixture"
+        head_miss = subprocess.CompletedProcess(["aws"], 255, b"", b"(404) when calling the HeadObject operation")
+        write_lost = subprocess.CompletedProcess(
+            ["aws"], 255, b"", b"(PreconditionFailed) when calling the PutObject operation"
+        )
+        for winner in (body, b"other bytes"):
+            with self.subTest(winner=winner), patch.dict(
+                os.environ, {"DATA_LAKE_S3_ENDPOINT": "http://minio:9000", "DATA_LAKE_CLOUD_WRITE_ENABLED": "true"},
+            ):
+                store = ObjectStore("s3://fixture/lake")
+                read = subprocess.CompletedProcess(["aws"], 0, winner, b"")
+                with patch.object(store, "_run_aws", side_effect=[head_miss, write_lost, read]) as run:
+                    if winner == body:
+                        self.assertTrue(store.put_bytes(key, body).existed)
+                    else:
+                        with self.assertRaises(StorageConflict):
+                            store.put_bytes(key, body)
+                    self.assertEqual([call.args[0][:2] for call in run.call_args_list],
+                                     [["s3api", "head-object"], ["s3api", "put-object"], ["s3", "cp"]])
+                    self.assertIn("--if-none-match", run.call_args_list[1].args[0])
+
+    def test_lost_conditional_write_with_missing_winner_fails_closed(self):
+        with patch.dict(
+            os.environ, {"DATA_LAKE_S3_ENDPOINT": "http://minio:9000", "DATA_LAKE_CLOUD_WRITE_ENABLED": "true"},
+        ):
+            store = ObjectStore("s3://fixture/lake")
+            replies = [
+                subprocess.CompletedProcess(["aws"], 255, b"", b"(404) when calling the HeadObject operation"),
+                subprocess.CompletedProcess(["aws"], 255, b"", b"(412) when calling the PutObject operation"),
+                subprocess.CompletedProcess(["aws"], 255, b"", b"(NoSuchKey) when calling the HeadObject operation"),
+            ]
+            with patch.object(store, "_run_aws", side_effect=replies) as run:
+                with self.assertRaisesRegex(StorageError, "disappeared"):
+                    store.put_bytes("landing/demo.json", b"capture fixture")
+                self.assertEqual(run.call_count, 3)
+
+    def test_other_cloud_put_failure_does_not_attempt_race_resolution(self):
+        with patch.dict(
+            os.environ, {"DATA_LAKE_S3_ENDPOINT": "http://minio:9000", "DATA_LAKE_CLOUD_WRITE_ENABLED": "true"},
+        ):
+            store = ObjectStore("s3://fixture/lake")
+            replies = [
+                subprocess.CompletedProcess(["aws"], 255, b"", b"(404) when calling the HeadObject operation"),
+                subprocess.CompletedProcess(
+                    ["aws"], 255, b"", b"(AccessDenied) when calling the PutObject operation: conditional policy"
+                ),
+            ]
+            with patch.object(store, "_run_aws", side_effect=replies) as run:
+                with self.assertRaisesRegex(StorageError, "Object upload failed"):
+                    store.put_bytes("landing/demo.json", b"capture fixture")
+                self.assertEqual(run.call_count, 2)
+
     def test_cloud_object_budget_rejects_large_object_without_network_call(self):
         with patch.dict(
             os.environ,
