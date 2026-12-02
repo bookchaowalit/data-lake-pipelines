@@ -200,6 +200,68 @@ class DiscoveryPortfolioTests(unittest.TestCase):
         self.assertTrue(payload['sources'])
         self.assertEqual({source['status'] for source in payload['sources']}, {'unavailable'})
 
+    def run_preflight(self, workspace, *options):
+        return subprocess.run(
+            [sys.executable, '-B', str(ROOT / 'infra/scripts/discovery/portfolio.py'), 'preflight', *options],
+            cwd=ROOT,
+            env={**os.environ, 'SOLO_BOOK_DEV_ROOT': str(workspace)},
+            capture_output=True, text=True, check=False,
+        )
+
+    def test_preflight_checks_all_source_routes_without_running_capture(self):
+        with TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            for product in self.products:
+                repo = workspace / product['local_path'].split('book-dev/', 1)[1]
+                package = repo / 'src' / product['id'].replace('-', '_')
+                package.mkdir(parents=True)
+                ids = product['enabled_source_ids']
+                (repo / 'sources.json').write_text(json.dumps({
+                    'network_enabled': True, 'enabled_sources': ids,
+                }), encoding='utf-8')
+                # A valid route may point to code that has side effects when imported.
+                (package / 'capture.py').write_text(
+                    'from pathlib import Path\nPath(__file__).with_name("executed").touch()\n', encoding='utf-8',
+                )
+                (package / 'source.json').write_text(json.dumps({'id': ids[0]}), encoding='utf-8')
+                for source_id in ids[1:]:
+                    (package / f'source-{source_id}.json').write_text(
+                        json.dumps({'id': source_id}), encoding='utf-8',
+                    )
+
+            result = self.run_preflight(workspace)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            report = json.loads(result.stdout)
+            self.assertEqual(report['contract'], 'discovery.portfolio.preflight.v1')
+            self.assertEqual(report['summary'], {
+                'products_expected': 14, 'products_ready': 14,
+                'sources_expected': 75, 'sources_ready': 75,
+            })
+            self.assertFalse(list(workspace.rglob('executed')))
+
+            source_id = self.products[0]['enabled_source_ids'][-1]
+            broken = next(workspace.rglob(f'source-{source_id}.json'))
+            broken.write_text('{"id":"unexpected-value"}', encoding='utf-8')
+            result = self.run_preflight(workspace)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            report = json.loads(result.stdout)
+            self.assertEqual(report['summary']['products_ready'], 13)
+            self.assertEqual(report['summary']['sources_ready'], 74)
+            self.assertEqual(report['products'][0]['unready_source_ids'], [source_id])
+            self.assertNotIn('unexpected-value', result.stdout)
+            self.assertNotIn(str(workspace), result.stdout)
+
+    def test_preflight_rejects_missing_workspace_and_missing_checkout(self):
+        with TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            missing_workspace = self.run_preflight(workspace)
+            self.assertEqual(missing_workspace.returncode, 1)
+            self.assertEqual(json.loads(missing_workspace.stdout)['status'], 'workspace-unavailable')
+            (workspace / 'github').mkdir()
+            no_checkout = self.run_preflight(workspace, '--domain', 'scholarship')
+            self.assertEqual(no_checkout.returncode, 1)
+            self.assertEqual(json.loads(no_checkout.stdout)['products'][0]['status'], 'missing-checkout')
+
     def test_coverage_command_is_offline_and_filterable(self):
         script = ROOT / 'infra/scripts/discovery/portfolio.py'
         result = subprocess.run(

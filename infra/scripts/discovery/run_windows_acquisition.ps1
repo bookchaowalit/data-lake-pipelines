@@ -1,10 +1,11 @@
 param(
     [Parameter(Mandatory = $true)]
-    [string]$PythonPath
+    [string]$PythonPath,
+    [string]$BookDevRoot
 )
 
 $ErrorActionPreference = 'Stop'
-$Root = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
+$Root = [IO.Path]::GetFullPath([IO.Path]::Combine($PSScriptRoot, '..\..\..'))
 $Runner = Join-Path $PSScriptRoot 'run_scheduled_acquisition.py'
 
 if (-not (Test-Path -LiteralPath $PythonPath -PathType Leaf)) {
@@ -12,6 +13,10 @@ if (-not (Test-Path -LiteralPath $PythonPath -PathType Leaf)) {
 }
 if (-not (Test-Path -LiteralPath $Runner -PathType Leaf)) {
     throw "Scheduled acquisition runner is unavailable: $Runner"
+}
+
+if ($BookDevRoot) {
+    $env:SOLO_BOOK_DEV_ROOT = $BookDevRoot
 }
 
 $process = Start-Process `
