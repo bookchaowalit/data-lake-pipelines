@@ -521,6 +521,15 @@ class PgTests(unittest.TestCase):
         self.assertEqual((rep["landed"], rep["labelled"]), (0, 0))
         self.assertEqual(gw.bodies, [])
 
+    def test_malformed_landing_part_is_counted_and_valid_part_commits(self):
+        landing(self.store, "", msg_id=139, text="valid capture")
+        self.store.put_new("meta/landing/meta_capture/date=2026-11-12/bad.json", b"invalid JSON")
+        report, _, _ = self.run_meta()
+        self.assertEqual((report["invalid_parts"], report["landed"], report["posts_written"]), (1, 1, 1))
+        self.assertEqual(len(self.rows()), 1)
+        replay, _, _ = self.run_meta()
+        self.assertEqual((replay["invalid_parts"], replay["landed"]), (1, 0))
+
     def test_dry_writes_nothing(self):
         landing(self.store, "", msg_id=9, text="x")
         rep, gw, _ = self.run_meta(mode="dry")

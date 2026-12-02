@@ -765,7 +765,10 @@ class ScheduledDigestTests(unittest.TestCase):
         self.connect.assert_called_once_with("fixture")
         for hook in later.values():
             hook.assert_called_once_with(cfg)
-        self.assertIn({"event": "meta", "mode": "write", "status": "error", "error": "RuntimeError"}, self.events)
+        failure = next(ev for ev in self.events if ev["event"] == "meta")
+        self.assertEqual((failure["mode"], failure["status"], failure["error"]), ("write", "error", "RuntimeError"))
+        self.assertEqual(failure["meta_intake"]["status"], "failed")
+        self.assertIsNone(failure["meta_intake"]["parts_ingested"])
         self.assertIn({"event": "digest", "status": "skipped", "reason": "meta_failed"}, self.events)
         self.assertFalse(next(ev["ok"] for ev in self.events if ev["event"] == "done"))
 

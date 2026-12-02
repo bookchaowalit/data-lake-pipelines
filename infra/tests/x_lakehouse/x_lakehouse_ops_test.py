@@ -11,7 +11,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "infra" / "scripts"))
 
-from x_lakehouse import scheduled  # noqa: E402
+from x_lakehouse import meta, scheduled  # noqa: E402
 from x_lakehouse.config import Config  # noqa: E402
 
 TG = {"TELEGRAM_NOTI_BOT_TOKEN": "b", "TELEGRAM_NOTI_CHAT_ID": "1"}
@@ -92,6 +92,52 @@ class AlertTests(unittest.TestCase):
             scheduled._ops_alert(Config(env={}))
         post.assert_not_called()
         self.assertEqual(scheduled._EVENTS[-1], {"event": "ops_alert", "status": "skipped", "issues": 1})
+
+
+class MetaHeartbeatTests(unittest.TestCase):
+    def setUp(self):
+        scheduled._EVENTS.clear()
+        self.addCleanup(scheduled._EVENTS.clear)
+
+    def report(self, result):
+        with (
+            mock.patch.object(scheduled, "open_store", return_value=(object(), "")),
+            mock.patch.object(scheduled.cur, "connect"),
+            mock.patch.object(meta, "run", return_value=result),
+            mock.patch.object(scheduled.httpx, "post") as post,
+            mock.patch.dict("os.environ", {"HEARTBEAT_TOKEN": "fixture"}),
+            mock.patch("builtins.print"),
+        ):
+            ok = scheduled._meta(Config(env={"X_LAKE_META": "write", "X_LAKE_DB_URL": "fixture"}))
+            scheduled._heartbeat(ok)
+        return ok, post.call_args.kwargs["json"]
+
+    def test_meta_reports_idle_and_committed_parts_without_payload(self):
+        for count, status in ((0, "idle"), (2, "processed")):
+            with self.subTest(status=status):
+                ok, body = self.report({"mode": "write", "landed": count, "invalid_parts": 0,
+                                        "private_fixture": "simulated private capture"})
+                self.assertTrue(ok)
+                self.assertTrue(body["meta_intake"]["observed_at"].endswith("Z"))
+                self.assertEqual(body["meta_intake"]["status"], status)
+                self.assertEqual(body["meta_intake"]["parts_ingested"], count)
+                self.assertEqual(body["meta_intake"]["invalid_parts"], 0)
+                self.assertNotIn("simulated private capture", str(body))
+
+    def test_rolled_back_curation_reports_failed_and_blocks_digest(self):
+        ok, body = self.report({"mode": "write", "landed": 2, "invalid_parts": 0,
+                                "landing": "error OperationalError"})
+        self.assertFalse(ok)
+        self.assertFalse(body["ok"])
+        self.assertEqual(body["meta_intake"]["status"], "failed")
+        self.assertIsNone(body["meta_intake"]["parts_ingested"])
+
+    def test_invalid_parts_are_visible_without_blocking_valid_commits(self):
+        ok, body = self.report({"mode": "write", "landed": 1, "invalid_parts": 2})
+        self.assertTrue(ok)
+        self.assertEqual(body["meta_intake"]["status"], "failed")
+        self.assertEqual(body["meta_intake"]["parts_ingested"], 1)
+        self.assertEqual(body["meta_intake"]["invalid_parts"], 2)
 
     def test_a_telegram_failure_is_logged_without_the_url(self):
         scheduled._EVENTS.append({"event": "bi", "status": "error", "error": "X"})
