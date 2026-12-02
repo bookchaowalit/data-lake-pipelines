@@ -283,6 +283,11 @@ class DataLakeContractTests(unittest.TestCase):
             self.assertEqual(table.metadata.properties[retry_property], "2")
             self.assertEqual(results[0]["snapshot_id"], results[1]["snapshot_id"])
 
+            # Model duplicate references from an older registration path.
+            table.add_files([str(lake / part)], check_duplicate_files=False)
+            with self.assertRaisesRegex(StorageError, "Duplicate Iceberg references"):
+                register(0)
+
     def test_html_landing_keeps_structured_bronze_payload(self):
         try:
             import pyarrow  # noqa: F401
