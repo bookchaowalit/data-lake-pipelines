@@ -43,6 +43,7 @@ class MarketSchedulerContractTests(unittest.TestCase):
 
     def test_plan_is_read_only_and_contains_all_entries(self) -> None:
         env = os.environ.copy()
+        env["SOLO_BOOK_DEV_ROOT"] = "/tmp/book-dev-plan"
         env["SOLO_EMPIRE_DATA_LAKE_URI"] = "/tmp/market-lake-plan"
         completed = subprocess.run(
             [require_bash(), SETUP.as_posix(), "plan"],
@@ -61,6 +62,7 @@ class MarketSchedulerContractTests(unittest.TestCase):
         ):
             self.assertIn(tag, completed.stdout)
         self.assertIn("run_market_capture.py", completed.stdout)
+        self.assertEqual(completed.stdout.count("SOLO_BOOK_DEV_ROOT=/tmp/book-dev-plan"), 4)
 
     def test_install_fails_before_crontab_without_explicit_lake(self) -> None:
         env = os.environ.copy()

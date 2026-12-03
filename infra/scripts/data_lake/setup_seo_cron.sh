@@ -4,7 +4,7 @@
 #
 # Usage:
 #   SOLO_EMPIRE_DATA_LAKE_URI=/absolute/path/to/lake bash setup_seo_cron.sh plan
-#   SOLO_EMPIRE_DATA_LAKE_URI=/absolute/path/to/lake bash setup_seo_cron.sh install
+#   SOLO_BOOK_DEV_ROOT=/absolute/path/to/book-dev SOLO_EMPIRE_DATA_LAKE_URI=/absolute/path/to/lake bash setup_seo_cron.sh install
 #   bash setup_seo_cron.sh remove
 #   bash setup_seo_cron.sh status
 
@@ -57,10 +57,12 @@ require_lake_for_install() {
 
 cron_entry() {
     local lake_uri="$1"
+    local book_dev_root="$2"
     require_control_plane
-    printf '%s cd %s && %s %s --lake-uri %s --lock-path %s --log-dir %s --attempts 2 --timeout-seconds 180 --json >> %s 2>&1 %s\n' \
+    printf '%s cd %s && SOLO_BOOK_DEV_ROOT=%s %s %s --lake-uri %s --lock-path %s --log-dir %s --attempts 2 --timeout-seconds 180 --json >> %s 2>&1 %s\n' \
         "30 8 * * *" \
         "$(shell_quote "${ROOT_DIR}")" \
+        "$(shell_quote "${book_dev_root}")" \
         "$(shell_quote "${PYTHON_WRAPPER}")" \
         "$(shell_quote "${RUNNER}")" \
         "$(shell_quote "${lake_uri}")" \
@@ -88,9 +90,16 @@ remove_cron_silent() {
 install_cron() {
     require_python_runtime
     require_lake_for_install
+    if [ -z "${SOLO_BOOK_DEV_ROOT:-}" ] || [ ! -d "${SOLO_BOOK_DEV_ROOT}/github/bookchaowalit" ]; then
+        echo "Refusing SEO cron install: set SOLO_BOOK_DEV_ROOT to the folder containing github/bookchaowalit" >&2
+        return 1
+    fi
+    local book_dev_root
+    book_dev_root="$(cd -- "${SOLO_BOOK_DEV_ROOT}" && pwd)"
     mkdir -p "${ROOT_DIR}/data/logs/seo-capture" "${ROOT_DIR}/data/logs"
+    local entry
+    entry="$(cron_entry "${SOLO_EMPIRE_DATA_LAKE_URI}" "${book_dev_root}")"
     remove_cron_silent
-    entry="$(cron_entry "${SOLO_EMPIRE_DATA_LAKE_URI}")"
     {
         crontab -l 2>/dev/null || true
         # Command substitution strips trailing newlines; add the crontab
@@ -109,7 +118,7 @@ show_plan() {
     echo "Domains: bookchaowalit.com,chaowalit.com"
     echo "Lake: ${SOLO_EMPIRE_DATA_LAKE_URI:-SET_SOLO_EMPIRE_DATA_LAKE_URI}"
     echo "Command:"
-    cron_entry "${SOLO_EMPIRE_DATA_LAKE_URI:-SET_SOLO_EMPIRE_DATA_LAKE_URI}"
+    cron_entry "${SOLO_EMPIRE_DATA_LAKE_URI:-SET_SOLO_EMPIRE_DATA_LAKE_URI}" "${SOLO_BOOK_DEV_ROOT:-SET_SOLO_BOOK_DEV_ROOT}"
 }
 
 remove_cron() {

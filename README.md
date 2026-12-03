@@ -93,6 +93,10 @@ repo นี้ไม่มี symlink ไปยัง solo-empire. สิ่ง�
 `$SOLO_BOOK_DEV_ROOT` (โฟลเดอร์ Book Dev ที่มี `github/` อยู่ข้างใน; ไม่มีค่าเริ่มต้น, ดู `infra/scripts/data_lake/workspace.py`). ถ้าไม่พบ runner จะรายงานว่า source หายไป
 และ test ที่ต้องใช้ product repo จะ **skip** พร้อมเหตุผล (ไม่ fail). `BOOK_JOB_DATA_ROOT` override path ของ book-job-data ได้.
 
+`setup_market_cron.sh` และ `setup_seo_cron.sh` ต้องรับ `SOLO_BOOK_DEV_ROOT` และ `SOLO_EMPIRE_DATA_LAKE_URI` ตอน `install`.
+ใช้ `plan` ดูคำสั่งที่จะติดตั้ง คำสั่ง cron ส่งตำแหน่ง Book Dev ให้ runner เองเมื่อเริ่มรอบใหม่.
+SEO ใช้ checkout `github/bookchaowalit/public/book-products/marketing-seo-ranking-data` สำหรับ capture, API และ replay.
+
 ## ติดตั้งและทดสอบ
 
 ```bash

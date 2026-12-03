@@ -34,8 +34,15 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
 from data_lake.ingest import ingest_payload  # noqa: E402
-from data_lake.workspace import product_path  # noqa: E402
+from data_lake.workspace import OWNER_REL, SEO_WORKSPACE, product_path  # noqa: E402
 from data_lake.product_adapter import LakeProductContract, write_lineage  # noqa: E402
+
+
+# Freeze the provenance value used by previously committed SEO manifests.
+SEO_MANIFEST_CAPTURE_DIR = (
+    "projects/product/engineering/book-dev/github/bookchaowalit/"
+    "private/book-products/marketing-seo-ranking-data/data/exported"
+)
 
 
 @dataclass(frozen=True)
@@ -50,6 +57,7 @@ class CaptureSpec:
     event_time_field: str | None
     history: bool = False
     deduplicate_exact_rows: bool = False
+    manifest_capture_path: str | None = None
 
 
 CAPTURES: tuple[CaptureSpec, ...] = (
@@ -147,9 +155,10 @@ CAPTURES: tuple[CaptureSpec, ...] = (
         "seo",
         "seo.v1",
         "seo_rankings",
-        "projects/product/engineering/book-dev/github/bookchaowalit/private/book-products/marketing-seo-ranking-data/data/exported/seo_rankings.csv",
+        f"{OWNER_REL}/{SEO_WORKSPACE}/data/exported/seo_rankings.csv",
         ("keyword", "target_domain", "location", "device"),
         "observed_at",
+        manifest_capture_path=f"{SEO_MANIFEST_CAPTURE_DIR}/seo_rankings.csv",
     ),
     CaptureSpec(
         "seo",
@@ -157,11 +166,12 @@ CAPTURES: tuple[CaptureSpec, ...] = (
         "seo",
         "seo.v1",
         "seo_rankings_history",
-        "projects/product/engineering/book-dev/github/bookchaowalit/private/book-products/marketing-seo-ranking-data/data/exported/seo_rankings_history.csv",
+        f"{OWNER_REL}/{SEO_WORKSPACE}/data/exported/seo_rankings_history.csv",
         ("keyword", "target_domain", "observed_at"),
         "observed_at",
         True,
         True,
+        manifest_capture_path=f"{SEO_MANIFEST_CAPTURE_DIR}/seo_rankings_history.csv",
     ),
     CaptureSpec(
         "news",
@@ -304,6 +314,12 @@ def _normalize_event_timestamp(value: str) -> str:
 
 def _records(raw: bytes, id_fields: Iterable[str], event_time_field: str | None = None) -> list[dict[str, Any]]:
     reader = csv.DictReader(io.StringIO(raw.decode("utf-8-sig")))
+    return _read_records(reader, id_fields, event_time_field)
+
+
+def _read_records(
+    reader: csv.DictReader, id_fields: Iterable[str], event_time_field: str | None,
+) -> list[dict[str, Any]]:
     fields = tuple(id_fields)
     headers = reader.fieldnames or []
     required = set(fields) | ({event_time_field} if event_time_field else set())
@@ -325,6 +341,25 @@ def _records(raw: bytes, id_fields: Iterable[str], event_time_field: str | None 
                 raise ValueError(f"Invalid event timestamp at row {index}") from None
         normalized["id"] = "|".join(parts)
         records.append(normalized)
+    return records
+
+
+def _capture_records(spec: CaptureSpec, raw: bytes) -> list[dict[str, Any]]:
+    if spec.product != "seo":
+        return _records(raw, spec.id_fields, spec.event_time_field)
+
+    reader = csv.DictReader(io.StringIO(raw.decode("utf-8-sig")))
+    headers = set(reader.fieldnames or ())
+    owned_page_fields = {"captured_at", "domain", "url", "http_status", "data_status", "source"}
+    if not owned_page_fields.issubset(headers) or "observed_at" in headers:
+        return _read_records(reader, spec.id_fields, spec.event_time_field)
+
+    id_fields = ("domain", "url", "captured_at") if spec.history else ("domain", "url")
+    records = _read_records(reader, id_fields, "captured_at")
+    for row in records:
+        if row["source"] != "public_page_check" or row.get("rank") or row.get("keyword"):
+            raise ValueError("Owned-page captures must have public_page_check provenance and no ranking")
+        row["observed_at"] = row["captured_at"]
     return records
 
 
@@ -466,7 +501,7 @@ def ingest_capture(
     records = (
         list(records_override)
         if records_override is not None
-        else _map_records(spec, _records(raw, spec.id_fields, spec.event_time_field))
+        else _map_records(spec, _capture_records(spec, raw))
     )
     if not records:
         raise ValueError(f"capture is empty: {spec.path}")
@@ -484,7 +519,7 @@ def ingest_capture(
         "id_fields": list(spec.id_fields),
         "product": spec.product,
         "product_schema_version": spec.schema_version,
-        "capture_path": spec.path,
+        "capture_path": spec.manifest_capture_path or spec.path,
         "dataset_role": "history" if spec.history else "snapshot",
         "raw_record_count": raw_record_count,
         "replay_record_count": len(records),
@@ -517,7 +552,7 @@ def ingest_capture(
             _lineage_contract(spec, lake_uri),
             result,
             dataset=spec.dataset,
-            data_dir=product_path(spec.path).parents[1],
+            data_dir=path.parents[1],
         )
     return {
         "product": spec.product,
