@@ -156,6 +156,10 @@ class ScrapingCaptureIngestTests(unittest.TestCase):
                     raw = captures[spec.dataset]
                     result = ingest_capture(spec, lake_uri=str(lake), raw_override=raw)
                     self.assertEqual((lake / result["raw_key"]).read_bytes(), raw)
+                    manifest = json.loads((lake / result["manifest_key"]).read_bytes())
+                    self.assertEqual(manifest["metadata"]["event_time_field"], "captured_at")
+                    expected_id = ["domain", "url", "captured_at"] if spec.history else ["domain", "url"]
+                    self.assertEqual(manifest["metadata"]["id_fields"], expected_id)
                     (row,) = parquet.ParquetFile(lake / result["bronze_key"]).read().to_pylist()
                     payload = json.loads(row["payload_json"])
                     self.assertEqual(payload["capture_kind"], "owned_page_provenance")
