@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Preview/import confirmed application metadata into the canonical tracker.
+"""Preview or import confirmed application metadata into an explicit local tracker.
 
 Consumes the explicit confirmed_applications.json export from application_review.
 No network, database, raw receipt contents, or application sends.
@@ -11,18 +11,19 @@ import hashlib
 import json
 import os
 import re
+import sys
 import tempfile
 from datetime import date, datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
-ROOT = Path(__file__).resolve().parents[3]
-# The tracker lives in the bookchaowalit/life-opportunities-api repository (docs/ subtree).
-OPPORTUNITIES_REPO = Path(os.environ.get(
-    'SOLO_OPPORTUNITIES_ROOT',
-    str(ROOT / 'projects/product/engineering/book-dev/github/bookchaowalit/private/life-opportunities-api'),
-))
-TRACKER = OPPORTUNITIES_REPO / 'docs/applications/JOB-TRACKER.md'
+SCRIPTS = Path(__file__).resolve().parents[1]
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
+
+from data_lake.capture_lock import LockBusyError, acquire_lock  # noqa: E402
+
+TRACKER_RELATIVE_PATH = Path('docs/applications/JOB-TRACKER.md')
 PLACEHOLDER = '| — | — | — | — | No verified applications recorded in this tracker | — | — | — | Start from the central inventory after a real submission. |'
 
 
@@ -31,7 +32,7 @@ def validate(rows) -> list[dict]:
         raise ValueError('Expected confirmed application metadata list')
     confirmed, seen = [], set()
     for row in rows:
-        if row.get('schema_version') != 'confirmed-application.v1' or row.get('status') != 'submitted':
+        if not isinstance(row, dict) or row.get('schema_version') != 'confirmed-application.v1' or row.get('status') != 'submitted':
             raise ValueError('Only confirmed-application.v1 submitted records can be imported')
         url = str(row.get('url', ''))
         parsed = urlsplit(url)
@@ -79,20 +80,51 @@ def render_import(content: str, rows: list[dict]) -> tuple[str, int]:
     return before + '\n' + '\n'.join(additions) + '\n\n' + marker.lstrip('\n') + after, len(additions)
 
 
+def apply_import(tracker: Path, rows: list[dict]) -> int:
+    lock = tracker.with_name(f'.{tracker.name}.import.lock')
+    with acquire_lock(lock, timeout_seconds=1):
+        updated, count = render_import(tracker.read_text(encoding='utf-8'), rows)
+        if not count:
+            return 0
+
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile('w', dir=tracker.parent, delete=False, encoding='utf-8') as handle:
+                temporary = Path(handle.name)
+                handle.write(updated)
+            temporary.replace(tracker)
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
+        return count
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--input', type=Path, required=True, help='Explicit confirmed metadata export')
+    parser.add_argument('--tracker', type=Path, help='Existing local tracker Markdown file')
     parser.add_argument('--apply', action='store_true')
     args = parser.parse_args()
+    tracker = args.tracker
+    if tracker is None:
+        root = os.environ.get('SOLO_OPPORTUNITIES_ROOT', '').strip()
+        if not root:
+            parser.error('Specify --tracker or SOLO_OPPORTUNITIES_ROOT for an existing local tracker')
+        tracker = Path(root) / TRACKER_RELATIVE_PATH
     try:
-        updated, count = render_import(TRACKER.read_text(), json.loads(args.input.read_text()))
-        if args.apply and count:
-            with tempfile.NamedTemporaryFile('w', dir=TRACKER.parent, delete=False, encoding='utf-8') as handle:
-                handle.write(updated)
-                temporary = Path(handle.name)
-            temporary.replace(TRACKER)
+        tracker = tracker.expanduser().resolve(strict=True)
+        if not tracker.is_file():
+            raise ValueError('The tracker is not a file')
+        rows = json.loads(args.input.read_text(encoding='utf-8'))
+        if args.apply:
+            count = apply_import(tracker, rows)
+        else:
+            _, count = render_import(tracker.read_text(encoding='utf-8'), rows)
         print(json.dumps({'new_confirmed_applications': count, 'applied': bool(args.apply and count)}))
         return 0
+    except LockBusyError:
+        print('Import blocked: another import holds the tracker lock', flush=True)
+        return 2
     except (ValueError, KeyError, OSError, TypeError):
         print('Import blocked: invalid export or tracker structure', flush=True)
         return 2
