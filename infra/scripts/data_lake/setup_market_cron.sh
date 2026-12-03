@@ -4,7 +4,7 @@
 #
 # Usage:
 #   SOLO_EMPIRE_DATA_LAKE_URI=/absolute/path/to/lake bash setup_market_cron.sh plan
-#   SOLO_EMPIRE_DATA_LAKE_URI=/absolute/path/to/lake bash setup_market_cron.sh install
+#   SOLO_BOOK_DEV_ROOT=/absolute/path/to/book-dev SOLO_EMPIRE_DATA_LAKE_URI=/absolute/path/to/lake bash setup_market_cron.sh install
 #   bash setup_market_cron.sh remove
 #   bash setup_market_cron.sh status
 
@@ -66,10 +66,12 @@ cron_entry() {
     local product="$2"
     local tag="$3"
     local lake_uri="$4"
+    local book_dev_root="$5"
     require_control_plane
-    printf '%s cd %s && %s %s --product %s --lake-uri %s --lock-path %s --log-dir %s --attempts 2 --timeout-seconds 180 --json >> %s 2>&1 %s\n' \
+    printf '%s cd %s && SOLO_BOOK_DEV_ROOT=%s %s %s --product %s --lake-uri %s --lock-path %s --log-dir %s --attempts 2 --timeout-seconds 180 --json >> %s 2>&1 %s\n' \
         "${schedule}" \
         "$(shell_quote "${ROOT_DIR}")" \
+        "$(shell_quote "${book_dev_root}")" \
         "$(shell_quote "${PYTHON_WRAPPER}")" \
         "$(shell_quote "${RUNNER}")" \
         "$(shell_quote "${product}")" \
@@ -82,10 +84,11 @@ cron_entry() {
 
 all_entries() {
     local lake_uri="${SOLO_EMPIRE_DATA_LAKE_URI:-SET_SOLO_EMPIRE_DATA_LAKE_URI}"
-    cron_entry "0 */4 * * *" crypto "# book-crypto-data-feeds" "${lake_uri}"
-    cron_entry "0 8 * * *" stocks "# book-stock-data-feeds" "${lake_uri}"
-    cron_entry "0 */6 * * *" fx "# book-fx-data-feeds" "${lake_uri}"
-    cron_entry "0 7 * * *" defi "# book-defi-data-feeds" "${lake_uri}"
+    local book_dev_root="$1"
+    cron_entry "0 */4 * * *" crypto "# book-crypto-data-feeds" "${lake_uri}" "${book_dev_root}"
+    cron_entry "0 8 * * *" stocks "# book-stock-data-feeds" "${lake_uri}" "${book_dev_root}"
+    cron_entry "0 */6 * * *" fx "# book-fx-data-feeds" "${lake_uri}" "${book_dev_root}"
+    cron_entry "0 7 * * *" defi "# book-defi-data-feeds" "${lake_uri}" "${book_dev_root}"
 }
 
 remove_cron_silent() {
@@ -108,9 +111,15 @@ remove_cron_silent() {
 install_cron() {
     require_python_runtime
     require_lake_for_install
+    if [ -z "${SOLO_BOOK_DEV_ROOT:-}" ] || [ ! -d "${SOLO_BOOK_DEV_ROOT}/github/bookchaowalit" ]; then
+        echo "Refusing market cron install: set SOLO_BOOK_DEV_ROOT to the folder containing github/bookchaowalit" >&2
+        return 1
+    fi
+    local book_dev_root entries
+    book_dev_root="$(cd -- "${SOLO_BOOK_DEV_ROOT}" && pwd)"
+    entries="$(all_entries "${book_dev_root}")"
     mkdir -p "${ROOT_DIR}/data/logs/market-capture" "${ROOT_DIR}/data/logs"
     remove_cron_silent
-    entries="$(all_entries)"
     {
         crontab -l 2>/dev/null || true
         # Command substitution strips trailing newlines; add the crontab
@@ -127,7 +136,7 @@ show_plan() {
     echo "Schedules: crypto=every 4h, fx=every 6h, stocks=08:00 daily, defi=07:00 daily"
     echo "Lake: ${SOLO_EMPIRE_DATA_LAKE_URI:-SET_SOLO_EMPIRE_DATA_LAKE_URI}"
     echo "Commands:"
-    all_entries
+    all_entries "${SOLO_BOOK_DEV_ROOT:-SET_SOLO_BOOK_DEV_ROOT}"
 }
 
 remove_cron() {

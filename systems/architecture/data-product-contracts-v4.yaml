@@ -114,7 +114,7 @@ products:
     port: 8106
     schema_version: seo.v1
     repository: book-seo-data
-    path: projects/product/engineering/book-dev/github/bookchaowalit/private/book-products/marketing-seo-ranking-data
+    path: projects/product/engineering/book-dev/github/bookchaowalit/public/book-products/marketing-seo-ranking-data
     package: book_seo
     role: domain_source
 consumers:

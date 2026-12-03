@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -42,6 +43,7 @@ class SeoSchedulerContractTests(unittest.TestCase):
     def test_plan_is_read_only_and_explicit(self) -> None:
         env = os.environ.copy()
         env["SOLO_EMPIRE_DATA_LAKE_URI"] = "/tmp/seo-lake-plan"
+        env["SOLO_BOOK_DEV_ROOT"] = "/tmp/book-dev-plan"
         completed = subprocess.run(
             [require_bash(), SETUP.as_posix(), "plan"],
             cwd=ROOT,
@@ -54,6 +56,32 @@ class SeoSchedulerContractTests(unittest.TestCase):
         self.assertIn("daily 08:30", completed.stdout)
         self.assertIn("run_seo_capture.py", completed.stdout)
         self.assertIn("book-seo-data-feeds", completed.stdout)
+        self.assertIn("SOLO_BOOK_DEV_ROOT=/tmp/book-dev-plan", completed.stdout)
+
+    def test_runner_starts_the_child_in_the_public_workspace(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = (
+                root / "github/bookchaowalit/public/book-products/marketing-seo-ranking-data/src/book_seo"
+            )
+            source.mkdir(parents=True)
+            (source / "ingest.py").write_text("print('Landed batches: 2')\n", encoding="utf-8")
+            completed = subprocess.run(
+                [
+                    sys.executable, str(RUNNER), "--lake-uri", str(root),
+                    "--lock-path", str(root / "lock"), "--log-dir", str(root / "logs"),
+                    "--attempts", "1", "--json",
+                ],
+                cwd=ROOT,
+                env={**os.environ, "SOLO_BOOK_DEV_ROOT": str(root)},
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            report = json.loads(completed.stdout)
+            self.assertEqual(report["status"], "ok", report)
+            self.assertEqual(completed.returncode, 0)
+            self.assertEqual(report["result"]["counts"], {"landed_batches": 2})
 
     def test_install_fails_without_explicit_lake(self) -> None:
         env = os.environ.copy()

@@ -15,7 +15,7 @@ from unittest.mock import Mock, patch
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "infra" / "scripts"))
 
-from data_lake import run_data_product_stack as stack
+from data_lake import run_data_product_stack as stack, workspace
 from data_lake.workspace import OWNER_ROOT
 from data_lake.ingest_scraping_captures import (
     CAPTURES,
@@ -88,6 +88,81 @@ class ScrapingCaptureIngestTests(unittest.TestCase):
         for spec in CAPTURES:
             self.assertIn("/data/exported/", spec.path)
             self.assertTrue(spec.path.endswith(".csv"))
+
+    def test_seo_api_and_replay_resolve_to_the_public_workspace(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            book_dev = Path(temp)
+            owner = book_dev / "github/bookchaowalit"
+            seo = owner / "public/book-products/marketing-seo-ranking-data"
+            (product,) = stack.select_products(["seo"])
+            with (
+                patch.object(stack, "OWNER_ROOT", owner),
+                patch.object(workspace, "WORKSPACE", book_dev),
+            ):
+                self.assertEqual(stack.product_workspace(product), seo)
+                captures = [
+                    workspace.product_path(spec.path) for spec in CAPTURES if spec.product == "seo"
+                ]
+            self.assertEqual(captures, [
+                seo / "data/exported/seo_rankings.csv",
+                seo / "data/exported/seo_rankings_history.csv",
+            ])
+
+    def test_seo_can_replay_existing_batches_after_the_checkout_moves(self) -> None:
+        legacy = (
+            "projects/product/engineering/book-dev/github/bookchaowalit/"
+            "private/book-products/marketing-seo-ranking-data/data/exported"
+        )
+        capture = (
+            b"keyword,target_domain,location,device,provider,found,observed_at\n"
+            b"python developer,example.com,global,desktop,public_page_check,true,2026-09-07T00:00:00Z\n"
+        )
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            lake = str(root / "lake")
+            with patch.object(workspace, "WORKSPACE", root):
+                for spec in (spec for spec in CAPTURES if spec.product == "seo"):
+                    with self.subTest(dataset=spec.dataset):
+                        raw = capture.replace(b"2026-09-07", b"2026-09-06") if spec.history else capture
+                        path = workspace.product_path(spec.path)
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        path.write_bytes(raw)
+                        before = ingest_capture(
+                            replace(spec, path=f"{legacy}/{path.name}", manifest_capture_path=None),
+                            lake_uri=lake,
+                            raw_override=raw,
+                        )
+                        after = ingest_capture(spec, lake_uri=lake)
+                        self.assertEqual(before["manifest_key"], after["manifest_key"])
+                        self.assertTrue(after["manifest_existed"])
+
+    def test_replay_accepts_the_owned_page_producer_snapshot_and_history(self) -> None:
+        from pyarrow import parquet
+
+        captures = {
+            "seo_rankings": (
+                b"captured_at,domain,url,http_status,title,canonical,content_length,data_status,rank,keyword,source\n"
+                b"2026-09-07T00:00:00Z,example.com,https://example.com/,200,Title,https://example.com/,15,ok,,,public_page_check\n"
+            ),
+            "seo_rankings_history": (
+                b"captured_at,domain,url,http_status,title,data_status,source\n"
+                b"2026-09-06T00:00:00Z,example.com,https://example.com/,503,,error,public_page_check\n"
+            ),
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            lake = Path(temp)
+            for spec in (spec for spec in CAPTURES if spec.product == "seo"):
+                with self.subTest(dataset=spec.dataset):
+                    raw = captures[spec.dataset]
+                    result = ingest_capture(spec, lake_uri=str(lake), raw_override=raw)
+                    self.assertEqual((lake / result["raw_key"]).read_bytes(), raw)
+                    (row,) = parquet.ParquetFile(lake / result["bronze_key"]).read().to_pylist()
+                    payload = json.loads(row["payload_json"])
+                    self.assertEqual(payload["capture_kind"], "owned_page_provenance")
+                    self.assertEqual(payload["rank"], "")
+                    self.assertEqual(payload["target_domain"], "example.com")
+                    self.assertEqual(payload["found"], "false" if spec.history else "true")
+                    self.assertEqual(payload["observed_at"], payload["captured_at"])
 
     def test_malformed_captures_fail_closed(self) -> None:
         for raw in (
