@@ -344,15 +344,18 @@ def _read_records(
     return records
 
 
-def _capture_records(spec: CaptureSpec, raw: bytes) -> list[dict[str, Any]]:
-    if spec.product != "seo":
-        return _records(raw, spec.id_fields, spec.event_time_field)
-
+def _capture_records(
+    spec: CaptureSpec, raw: bytes,
+) -> tuple[list[dict[str, Any]], tuple[str, ...], str | None]:
     reader = csv.DictReader(io.StringIO(raw.decode("utf-8-sig")))
     headers = set(reader.fieldnames or ())
     owned_page_fields = {"captured_at", "domain", "url", "http_status", "data_status", "source"}
-    if not owned_page_fields.issubset(headers) or "observed_at" in headers:
-        return _read_records(reader, spec.id_fields, spec.event_time_field)
+    if spec.product != "seo" or not owned_page_fields.issubset(headers) or "observed_at" in headers:
+        return (
+            _read_records(reader, spec.id_fields, spec.event_time_field),
+            spec.id_fields,
+            spec.event_time_field,
+        )
 
     id_fields = ("domain", "url", "captured_at") if spec.history else ("domain", "url")
     records = _read_records(reader, id_fields, "captured_at")
@@ -360,7 +363,7 @@ def _capture_records(spec: CaptureSpec, raw: bytes) -> list[dict[str, Any]]:
         if row["source"] != "public_page_check" or row.get("rank") or row.get("keyword"):
             raise ValueError("Owned-page captures must have public_page_check provenance and no ranking")
         row["observed_at"] = row["captured_at"]
-    return records
+    return records, id_fields, "captured_at"
 
 
 def _deduplicate_exact_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -498,11 +501,12 @@ def ingest_capture(
         raw = bytes(raw_override)
     if len(raw) > 32 * 1024 * 1024:
         raise ValueError("Capture exceeds 32 MiB replay limit")
-    records = (
-        list(records_override)
-        if records_override is not None
-        else _map_records(spec, _capture_records(spec, raw))
-    )
+    if records_override is None:
+        parsed, id_fields, event_time_field = _capture_records(spec, raw)
+        records = _map_records(spec, parsed)
+    else:
+        records = list(records_override)
+        id_fields, event_time_field = spec.id_fields, spec.event_time_field
     if not records:
         raise ValueError(f"capture is empty: {spec.path}")
     raw_record_count = len(records)
@@ -515,8 +519,8 @@ def ingest_capture(
         "capture_mapping_version": (
             "4" if spec.product in {"news", "seo"} else "3"
         ),
-        "event_time_field": spec.event_time_field,
-        "id_fields": list(spec.id_fields),
+        "event_time_field": event_time_field,
+        "id_fields": list(id_fields),
         "product": spec.product,
         "product_schema_version": spec.schema_version,
         "capture_path": spec.manifest_capture_path or spec.path,
