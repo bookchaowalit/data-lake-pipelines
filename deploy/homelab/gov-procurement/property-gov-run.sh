@@ -9,8 +9,32 @@ set -uo pipefail
 REPO_DIR="${PROPERTY_GOV_REPO:-$HOME/jobs/data-lake-pipelines-property}"
 ENV_FILE="${GOV_PROC_ENV_FILE:-$HOME/.config/gov-procurement/env}"
 EXPECTED_ORIGIN="https://github.com/bookchaowalit/data-lake-pipelines.git"
+# Each run reports heartbeat `property-gov` (uptime Worker, 26 h): ok:false names the step that failed
+# (property-gov:setup, property-gov:degraded, property-gov:exit-<n>, property-marts). A test run on another lake
+# (--data-lake-uri) reports nothing.
+HEARTBEAT_URL="https://monitor.bookchaowalit.com/heartbeat/property-gov"
+REPORT=1
+for arg in "$@"; do case "$arg" in --data-lake-uri|--data-lake-uri=*) REPORT=0 ;; esac; done
 log() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
-fail() { log "failed: $1"; exit 1; }
+
+heartbeat() {
+  [ "$REPORT" = 1 ] || return 0
+  if [ -z "${HEARTBEAT_TOKEN:-}" ]; then log "heartbeat skipped: no token"; return 1; fi
+  # The token goes to curl on stdin (printf is a builtin), never in argv where `ps` would show it.
+  printf 'header = "Authorization: Bearer %s"\n' "$HEARTBEAT_TOKEN" \
+    | curl -fsS -m 30 -X POST "$HEARTBEAT_URL" --config - \
+      -H "Content-Type: application/json" -d "$1" >/dev/null || { log "heartbeat post failed"; return 1; }
+}
+
+# finish <exit code> <failed token or empty>: report, then exit with the code.
+finish() {
+  if [ -z "$2" ]; then heartbeat '{"ok":true,"failed":[]}'; else heartbeat "{\"ok\":false,\"failed\":[\"$2\"]}"; fi
+  exit "$1"
+}
+
+# Before the env file is read there is no token: those failures cannot report, so the heartbeat goes stale and
+# alerts.
+fail() { log "failed: $1"; finish 1 property-gov:setup; }
 
 [ -f "$ENV_FILE" ] || fail "env file missing"
 [ "$(stat -c %a "$ENV_FILE")" = "600" ] || fail "env file must be mode 600"
@@ -57,10 +81,22 @@ done
 # Only after a real collector run (status ok or degraded): --help or a CLI error publishes nothing.
 case "$out" in
   *'"status": "ok"'*|*'"status": "degraded"'*) ;;
-  *) log "property-marts skipped: collector did not run"; exit "$code" ;;
+  *)
+    log "property-marts skipped: collector did not run"
+    # --help exits 0 and reports nothing; a CLI or setup error (exit 2) is a failed run.
+    [ "$code" -eq 0 ] && exit 0
+    finish "$code" "property-gov:exit-$code" ;;
 esac
 marts="$(.venv/bin/python infra/scripts/data_lake/property_marts.py "${lake_args[@]}" 2>/dev/null)"
 marts_code=$?
 log "property-marts ${marts:-none} exit $marts_code"
-[ "$marts_code" -eq 0 ] || exit "$marts_code"
-exit "$code"
+case "$code" in
+  0) failed="" ;;
+  1) failed="property-gov:degraded" ;;
+  *) failed="property-gov:exit-$code" ;;
+esac
+if [ "$marts_code" -ne 0 ]; then
+  # Same exit code as before: a marts failure wins.
+  finish "$marts_code" "${failed:+$failed\",\"}property-marts"
+fi
+finish "$code" "$failed"

@@ -4,6 +4,7 @@ name: property-bi
 # official datasets and builds the property Gold marts; this job rebuilds the static Thai site from the newest Gold
 # run and deploys it to Cloudflare Pages (property-insights.pages.dev, behind Cloudflare Access) when that Gold run
 # or the site code is not live yet. Logs carry the Gold run id and page count only.
+# A failed or missed run reaches Telegram through the uptime Worker heartbeat `property-bi` (26 h).
 
 on:
   schedule:
@@ -109,3 +110,25 @@ jobs:
             --commit-message "$DEPLOY_MARK" --commit-dirty=true > "$RUNNER_TEMP/deploy.log" 2>&1 \
             || { echo "wrangler deploy failed"; exit 1; }
           echo "deployed $DEPLOY_MARK to $PAGES_PROJECT" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  heartbeat:
+    needs: site
+    # Only runs of main report: a dispatch from another branch fails on purpose and must not alert.
+    if: ${{ always() && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Heartbeat
+        env:
+          HEARTBEAT_TOKEN: ${{ secrets.HEARTBEAT_TOKEN }}
+          RESULT: ${{ needs.site.result }}
+        run: |
+          if [ "$RESULT" = "success" ]; then
+            body='{"ok":true,"failed":[]}'
+          else
+            body='{"ok":false,"failed":["property-bi"]}'
+          fi
+          # The token goes to curl on stdin, not in argv.
+          printf 'header = "Authorization: Bearer %s"\n' "$HEARTBEAT_TOKEN" \
+            | curl -fsS -m 30 --config - -X POST https://monitor.bookchaowalit.com/heartbeat/property-bi \
+              -H "Content-Type: application/json" -d "$body" > /dev/null
