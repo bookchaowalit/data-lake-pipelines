@@ -1,0 +1,14 @@
+# systemd user unit (WSL workstation). Install: deploy/workstation/cloud-costs/README.md
+[Unit]
+Description=Cloud cost check results into Bronze on R2 (spec docs/specs/cloud-costs.md)
+Wants=network-online.target
+# On a catch-up start both timers fire together: land today's result after the check writes it.
+After=network-online.target cloud-cost-check.service
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/cloud-costs-run.sh
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Nice=10
+NoNewPrivileges=yes
+TimeoutStartSec=15min
