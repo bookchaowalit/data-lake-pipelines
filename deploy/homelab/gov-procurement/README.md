@@ -35,7 +35,10 @@ files and the NHIC housing transfer table in Bronze, then `property_marts.py`, w
 (`docs/specs/property-marts.md`). It asks each dataset at most once a week, reads
 robots.txt first and keeps its Crawl-Delay. It has its own checkout and venv
 (`~/jobs/data-lake-pipelines-property`) so it never moves the revision under the e-GP and NSO jobs, and a
-`flock` so two runs never overlap. Spec: `docs/specs/property-gov.md`. Install with the commands below.
+`flock` so two runs never overlap. It posts heartbeat `property-gov` (uptime Worker, 26 h, alerts after two
+failed runs in a row): ok:false names the step (`property-gov:degraded`, `property-gov:exit-<n>`,
+`property-gov:setup`, `property-marts`); a test run with `--data-lake-uri` reports nothing.
+Spec: `docs/specs/property-gov.md`. Install with the commands below.
 For a manual refresh inside the week, go through the wrapper so the lock applies:
 `ssh $H '~/.local/bin/property-gov-run.sh --force'`.
 
