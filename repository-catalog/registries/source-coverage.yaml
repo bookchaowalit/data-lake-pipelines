@@ -675,8 +675,8 @@ sources:
     - invoices
     - deployments
     bulk_or_webhook: none for usage; deployment webhooks
-    coverage_pct: 0
-    current_status: missing
+    coverage_pct: 40
+    current_status: partial
     tos_notes: terms not read (unverified)
     pii_level: low
     scores:
@@ -684,13 +684,20 @@ sources:
       cost: 1
       effort: 2
       risk: 1
-    verdict: later
-    verdict_reason: 'top-5 next: the $40 usage-limit pause of 2026-11-07 went unseen; a daily estimatedUsage snapshot gives the warning (field names from a forum post, confirm in GraphiQL)'
-    owner_action: workspace token (read) at https://railway.com/account/tokens -> Infisical /railway RAILWAY_USAGE_READ_TOKEN
+    verdict: ingest-now
+    verdict_reason: >-
+      live 2026-12-08: the daily cloud cost check (platform-cloud-api) reads workspace usage and usage per
+      project; cloud-costs (docs/specs/cloud-costs.md) lands it in Bronze domain=finops daily. Invoices and
+      deployments are the next 60 %
+    pipeline:
+      workflow: deploy/workstation/cloud-costs/cloud-costs-run.sh
+      heartbeat: workstation-cron
+      datasets: [cloud_cost_daily, railway_project_cost_daily]
+    owner_action: none (the cost check reads usage with the existing RAILWAY_API_TOKEN)
     evidence:
     - https://docs.railway.com/reference/public-api
     - https://station.railway.com/feedback/document-billing-queries-for-third-party-9ce91173
-    checked_at: '2026-11-12'
+    checked_at: '2026-12-08'
   - id: neon
     name: Neon (consumption)
     batch: 2

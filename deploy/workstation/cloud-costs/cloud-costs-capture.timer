@@ -1,0 +1,11 @@
+# Daily 08:45 local (Asia/Bangkok), 15 min after cloud-cost-check.timer. Persistent: a day missed while
+# Windows slept runs at wake-up; the capture reads the last 3 days, so a late day is still landed.
+[Unit]
+Description=Daily cloud cost results into Bronze
+
+[Timer]
+OnCalendar=*-*-* 08:45:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
