@@ -35,6 +35,7 @@ from crawl_gateway import (  # noqa: E402
     PermissionDenied,
     minimise_record,
 )
+from crawl_gateway.packet import REQUIRED_CHECKS  # noqa: E402
 
 LANE = "competitor-sites-th"
 HOST = "shop.example.co.th"
@@ -42,22 +43,7 @@ TODAY = date(2026, 11, 29)
 
 
 def _packet(**overrides: Any) -> dict[str, Any]:
-    checks = {
-        name: {"result": "pass", "note": "test"}
-        for name in (
-            "tos_reviewed",
-            "robots_allows",
-            "no_access_control",
-            "no_login_data",
-            "pdpa_minimised",
-            "pdpa_lia",
-            "ropa_recorded",
-            "copyright_facts_only",
-            "retention_set",
-            "takedown_contact",
-            "commercial_use",
-        )
-    }
+    checks = {name: {"result": "pass", "note": "test"} for name in REQUIRED_CHECKS}
     payload: dict[str, Any] = {
         "schema_version": "solo-empire.crawl-legal-packet.v1",
         "lane": LANE,

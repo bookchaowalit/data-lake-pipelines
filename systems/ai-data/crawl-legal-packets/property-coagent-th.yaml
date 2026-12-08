@@ -109,6 +109,9 @@ checks:
       do-not-contact register (HMACs and opt-out date only, kept until the owner-approved
       period ends, proposed 3 years), checked before every capture and every contact, so a
       re-posted listing is not contacted again.
+  raw_copy_declared:
+    result: pass
+    note: "Not applicable: T2 lane; page HTML is never kept raw (SPEC-001 v2.1 R6), no raw_retention block."
   takedown_contact:
     result: pending
     note: "Crawler info page https://bookchaowalit.com/crawler with an opt-out address, not published yet (Phase 2)."

@@ -26,6 +26,7 @@ checks:
   ropa_recorded: {result: pending, note: ""}
   copyright_facts_only: {result: pending, note: ""}
   retention_set: {result: pending, note: ""}
+  raw_copy_declared: {result: pass, note: "Not applicable: T2 lane; page HTML is never kept raw (SPEC-001 v2.1 R6), no raw_retention block."}
   takedown_contact: {result: pending, note: "crawler info page not published yet (Phase 2)"}
   commercial_use: {result: pending, note: ""}
 approval:

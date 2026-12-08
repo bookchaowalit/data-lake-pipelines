@@ -1,4 +1,4 @@
-"""Legal packet and coverage permission checks (SPEC-001 v2 R1, AC1, AC2).
+"""Legal packet and coverage permission checks (SPEC-001 v2.1 R1, R6, R10, AC1, AC2).
 
 Template and the meaning of each check: knowledge store plans/scrape-gateway/LEGAL-PACKET-TEMPLATE.md.
 """
@@ -29,6 +29,7 @@ REQUIRED_CHECKS = (
     "ropa_recorded",
     "copyright_facts_only",
     "retention_set",
+    "raw_copy_declared",
     "takedown_contact",
     "commercial_use",
 )
@@ -37,6 +38,10 @@ CHECK_RESULTS = frozenset({"pass", "fail", "pending", "n/a"})
 READY_PERMISSION_STATUSES = frozenset({"approved", "bounded"})
 # A packet must be reviewed at most six months after approval (legal packet template).
 MAX_REVIEW_DAYS = 184
+# Raw response copies (ADR-0017 D-3 option A, SPEC-001 v2.1 R6, R10): T1 only, fixed expiry,
+# under the lane's own private prefix, and an R2 lifecycle rule before approval.
+RAW_EXPIRE_DAYS = 30
+RAW_PREFIX = "landing/raw/crawl/{lane}/"
 _LANE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 
 
@@ -56,6 +61,9 @@ class LanePacket:
     personal_fields_kept: tuple[str, ...]
     allow_assets: bool = False
     daily_call_quota: int = 0  # T1: calls per day allowed under the API terms (80 % margin applied by the owner)
+    keep_raw: bool = False  # T1 only: keep API bodies as received under raw_prefix for RAW_EXPIRE_DAYS
+    raw_prefix: str = ""
+    raw_lifecycle_rule: str = ""
 
 
 def _date(value: Any) -> date:
@@ -65,6 +73,32 @@ def _date(value: Any) -> date:
         return date.fromisoformat(str(value))
     except ValueError:
         raise PacketInvalid("packet_bad_review_by") from None
+
+
+def _raw_retention(raw: dict[str, Any], lane: str, tier: str) -> tuple[bool, str, str]:
+    """Validate the optional raw_retention block; return (keep_raw, prefix, lifecycle_rule)."""
+    block = raw.get("raw_retention")
+    if block is None:
+        return False, "", ""
+    if not isinstance(block, dict):
+        raise PacketInvalid("packet_shape")
+    keep_raw = block.get("keep_raw", False)
+    if not isinstance(keep_raw, bool):
+        raise PacketInvalid("raw_keep_invalid")
+    if not keep_raw:
+        return False, "", ""
+    if tier != "T1":
+        raise PacketInvalid("raw_keep_not_t1")
+    prefix = block.get("prefix")
+    if prefix != RAW_PREFIX.format(lane=lane):
+        raise PacketInvalid("raw_prefix_invalid")
+    expire = block.get("expire_days")
+    if isinstance(expire, bool) or expire != RAW_EXPIRE_DAYS:
+        raise PacketInvalid("raw_expire_days_invalid")
+    rule = block.get("lifecycle_rule")
+    if rule is not None and not isinstance(rule, str):
+        raise PacketInvalid("raw_lifecycle_invalid")
+    return True, prefix, (rule or "").strip()
 
 
 def load_packet(
@@ -104,6 +138,7 @@ def load_packet(
         entry = checks.get(name)
         if not isinstance(entry, dict) or entry.get("result") not in CHECK_RESULTS:
             raise PacketInvalid(f"check_missing:{name}")
+    keep_raw, raw_prefix, raw_rule = _raw_retention(raw, lane, tier)
     try:
         packet = LanePacket(
             lane=lane,
@@ -122,6 +157,9 @@ def load_packet(
             personal_fields_kept=personal,
             allow_assets=raw.get("allow_assets", False) is True,
             daily_call_quota=int(limits.get("daily_call_quota", 0)),
+            keep_raw=keep_raw,
+            raw_prefix=raw_prefix,
+            raw_lifecycle_rule=raw_rule,
         )
     except (TypeError, ValueError):
         raise PacketInvalid("packet_limits_invalid") from None
@@ -152,6 +190,8 @@ def load_packet(
         raise PacketInvalid("packet_no_hosts")
     if packet.version < 1 or packet.max_requests_per_run < 1:
         raise PacketInvalid("packet_limits_invalid")
+    if packet.keep_raw and not packet.raw_lifecycle_rule:
+        raise PacketInvalid("raw_lifecycle_missing")
     return packet
 
 

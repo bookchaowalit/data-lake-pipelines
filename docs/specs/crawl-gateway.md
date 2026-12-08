@@ -54,6 +54,22 @@ infisical run --projectId "$INFISICAL_PROJECT_ID" --env dev --path /crawl-gatewa
   uv run python infra/scripts/crawl_gateway/run_marketplace_prices.py --keyword "watch" --out /tmp/prices.jsonl
 ```
 
+## Raw response copies (SPEC-001 v2.1 R6, R10)
+
+The owner chose option A for ADR-0017 D-3 on 2026-12-08: a T1 lane may keep API bodies as
+received, before the field filter, so a parser fix can re-parse them. `load_packet` enforces the
+packet side:
+
+- every packet has the check `raw_copy_declared`
+- `raw_retention.keep_raw: true` is refused unless the tier is T1, the prefix is
+  `landing/raw/crawl/<lane>/` and `expire_days` is 30
+- an approved packet with `keep_raw: true` also needs `lifecycle_rule`, the id of the R2 rule
+  that deletes the objects after 30 days
+
+T2 page HTML and T3 responses are never kept raw. `marketplace-th-prices` declares
+`keep_raw: true`. The raw writer itself is not built yet; it must refuse to write when the packet
+has no lifecycle rule, and a takedown or erasure (R12) deletes the lane's raw objects at once.
+
 ## Status
 
 Every packet is `draft`, and the `marketplace` and `property` coverage products are

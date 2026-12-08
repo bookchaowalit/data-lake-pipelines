@@ -93,6 +93,9 @@ checks:
   retention_set:
     result: pending
     note: "Proposed: Bronze 180 days via R2 lifecycle, Gold keeps daily aggregates per district and type."
+  raw_copy_declared:
+    result: pass
+    note: "Not applicable: T2 lane; page HTML is never kept raw (SPEC-001 v2.1 R6), no raw_retention block."
   takedown_contact:
     result: pending
     note: "Crawler info page https://bookchaowalit.com/crawler not published yet (Phase 2)."

@@ -7,7 +7,7 @@ lane: marketplace-th-prices
 coverage_product: marketplace
 tier: T1
 status: draft
-version: 2
+version: 3
 review_by: 2027-05-29
 description: >-
   Product offers (price, discount, sold count, rating) for a watchlist of keywords through the
@@ -21,6 +21,11 @@ limits:
   cache_ttl_hours: 20
 fields_allowed: [offer_id, platform, title, price, price_max, currency, discount_pct, sold_count, rating, shop_id, url, captured_at]
 personal_fields_kept: []
+raw_retention:              # ADR-0017 D-3 option A; SPEC-001 v2.1 R6, R10
+  keep_raw: true            # API bodies as received, before the field filter, for re-parsing only
+  prefix: landing/raw/crawl/marketplace-th-prices/
+  expire_days: 30
+  lifecycle_rule: null      # R2 lifecycle rule id; the gateway refuses approval without it
 checks:
   tos_reviewed:
     result: pending
@@ -49,6 +54,12 @@ checks:
   retention_set:
     result: pending
     note: "Bronze 180 days via R2 lifecycle, Gold daily aggregates; lifecycle rule created in Phase 2."
+  raw_copy_declared:
+    result: pending
+    note: >-
+      Raw API bodies kept 30 days under landing/raw/crawl/marketplace-th-prices/ in the private
+      bucket. Before pass: the R2 lifecycle rule exists and its id is in raw_retention, the raw
+      writer refuses to write without it, and the ROPA row names the raw copy and its 30 days.
   takedown_contact:
     result: pending
     note: "Crawler info page https://bookchaowalit.com/crawler not published yet (Phase 2)."

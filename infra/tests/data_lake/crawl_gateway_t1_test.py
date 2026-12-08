@@ -563,6 +563,85 @@ class RepositoryT1PacketTests(unittest.TestCase):
         self.assertIn(HOST, packet.allowed_hosts)
         self.assertGreater(packet.daily_call_quota, 0)
         self.assertEqual(set(packet.fields_allowed), set(sa.to_record({}, "x").keys()))
+        # ADR-0017 D-3 option A: T1 bodies kept raw for 30 days under the lane prefix.
+        self.assertTrue(packet.keep_raw)
+        self.assertEqual(packet.raw_prefix, f"landing/raw/crawl/{LANE}/")
+
+
+def _raw(**overrides: Any) -> dict[str, Any]:
+    block: dict[str, Any] = {
+        "keep_raw": True,
+        "prefix": f"landing/raw/crawl/{LANE}/",
+        "expire_days": 30,
+        "lifecycle_rule": "raw-crawl-30d",
+    }
+    block.update(overrides)
+    return block
+
+
+class RawRetentionTests(unittest.TestCase):
+    """SPEC-001 v2.1 R6, R10: raw copies are T1 only, 30 days, lane prefix, lifecycle rule first."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.packets = Path(self._tmp.name)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def load(self, payload: dict[str, Any], *, approved: bool = True) -> Any:
+        from crawl_gateway.packet import load_packet
+
+        (self.packets / f"{LANE}.yaml").write_text(yaml.safe_dump(payload), encoding="utf-8")
+        return load_packet(self.packets, LANE, today=TODAY, require_approved=approved)
+
+    def test_no_block_means_no_raw_copy(self) -> None:
+        packet = self.load(_packet())
+        self.assertFalse(packet.keep_raw)
+        self.assertEqual(packet.raw_prefix, "")
+
+    def test_valid_t1_raw_block_is_loaded(self) -> None:
+        packet = self.load(_packet(raw_retention=_raw()))
+        self.assertTrue(packet.keep_raw)
+        self.assertEqual(packet.raw_prefix, f"landing/raw/crawl/{LANE}/")
+        self.assertEqual(packet.raw_lifecycle_rule, "raw-crawl-30d")
+
+    def test_keep_raw_false_ignores_the_other_fields(self) -> None:
+        packet = self.load(_packet(raw_retention=_raw(keep_raw=False, prefix="x", expire_days=999)))
+        self.assertFalse(packet.keep_raw)
+
+    def test_invalid_raw_blocks_are_refused_even_for_drafts(self) -> None:
+        cases = {
+            "raw_keep_not_t1": _packet(tier="T2", raw_retention=_raw()),
+            "raw_prefix_invalid": _packet(raw_retention=_raw(prefix="landing/raw/crawl/other-lane/")),
+            "raw_expire_days_invalid": _packet(raw_retention=_raw(expire_days=60)),
+            "raw_keep_invalid": _packet(raw_retention=_raw(keep_raw="yes")),
+            "packet_shape": _packet(raw_retention=["keep_raw"]),
+        }
+        for reason, payload in cases.items():
+            for approved in (True, False):
+                with self.subTest(reason=reason, approved=approved):
+                    with self.assertRaises(PacketInvalid) as caught:
+                        self.load(payload, approved=approved)
+                    self.assertEqual(str(caught.exception), reason)
+
+    def test_expire_days_true_is_not_thirty(self) -> None:
+        with self.assertRaises(PacketInvalid):
+            self.load(_packet(raw_retention=_raw(expire_days=True)))
+
+    def test_approval_needs_a_lifecycle_rule(self) -> None:
+        payload = _packet(raw_retention=_raw(lifecycle_rule=None))
+        self.assertTrue(self.load(payload, approved=False).keep_raw)
+        with self.assertRaises(PacketInvalid) as caught:
+            self.load(payload)
+        self.assertEqual(str(caught.exception), "raw_lifecycle_missing")
+
+    def test_raw_copy_check_is_required(self) -> None:
+        payload = _packet()
+        del payload["checks"]["raw_copy_declared"]
+        with self.assertRaises(PacketInvalid) as caught:
+            self.load(payload, approved=False)
+        self.assertEqual(str(caught.exception), "check_missing:raw_copy_declared")
 
 
 if __name__ == "__main__":
