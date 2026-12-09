@@ -58,8 +58,9 @@ checks:
     result: pending
     note: >-
       Raw API bodies kept 30 days under landing/raw/crawl/marketplace-th-prices/ in the private
-      bucket. Before pass: the R2 lifecycle rule exists and its id is in raw_retention, the raw
-      writer refuses to write without it, and the ROPA row names the raw copy and its 30 days.
+      bucket. Before pass: the R2 lifecycle rule exists and its id is in raw_retention (the raw
+      writer, crawl_gateway/raw.py, refuses every call until it finds that rule), and the ROPA
+      row names the raw copy and its 30 days.
   takedown_contact:
     result: pending
     note: "Crawler info page https://bookchaowalit.com/crawler not published yet (Phase 2)."

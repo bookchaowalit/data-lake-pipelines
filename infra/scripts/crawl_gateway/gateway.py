@@ -29,10 +29,12 @@ from pathlib import Path
 from typing import Any, Callable
 
 import httpx
+from data_lake.storage import StorageError
 
 from . import policy
 from .errors import AccessRefused, CrawlRefusal, LaneSuspended, PacketInvalid
 from .packet import LanePacket, load_packet, require_permission
+from .raw import RawStore
 from .records import minimise_record
 from .robots import Robots
 from .state import StateStore
@@ -119,8 +121,12 @@ class Gateway:
         clock: Callable[[], float] = time.time,
         sleep: Callable[[float], None] = time.sleep,
         today: Callable[[], date] = _utc_today,
+        raw_store: RawStore | None = None,
     ) -> None:
         self.coverage_path = coverage_path
+        # T1 raw copies (SPEC-001 v2.1 R6, R10): kept only when the packet says keep_raw and a
+        # store is configured; the lifecycle rule is verified before the first call of a run.
+        self.raw_store = raw_store
         self.packets_dir = packets_dir
         self.state = StateStore(state_dir)
         self._transport = transport
@@ -224,6 +230,10 @@ class Gateway:
             # The cache holds only validated, minimised data and the time it was fetched.
             return ApiResult(lane, int(cached["status_code"]), _json(str(cached["text"])), True, float(cached["stored_at"]))
         headers = {"User-Agent": policy.USER_AGENT, "Content-Type": "application/json", "Accept": "application/json"}
+        raw_store = self.raw_store
+        if raw_store is not None:
+            raw_store.ensure_ready(packet)  # before any request: no quota spent on a refusal
+        sent: dict[str, LanePacket] = {}
 
         def reserve_and_sign() -> dict[str, str]:
             # Runs after the throttle wait: packet, coverage and live state are checked again,
@@ -231,6 +241,9 @@ class Gateway:
             current, _ = self._precheck(lane, url, "T1")
             if current.daily_call_quota < 1:
                 raise PacketInvalid("packet_no_quota")
+            if raw_store is not None:
+                raw_store.ensure_ready(current)  # the packet may have changed during the wait
+            sent["packet"] = current
             if self._run_requests.get(lane, 0) >= current.max_requests_per_run:
                 raise AccessRefused("run_request_cap")  # the cap of the packet in force now
             last = self._last_request.get(host)
@@ -262,6 +275,7 @@ class Gateway:
                     raise AccessRefused(f"http_{response.status_code}")
                 if payload is None:
                     raise AccessRefused("api_bad_json")
+                self._keep_raw(sent.get("packet", packet), key, response.content, fetched_at)
                 verdict, data = validate(payload, fetched_at)
             if verdict == "ok":
                 self.state.cache_put(
@@ -282,6 +296,27 @@ class Gateway:
             self.sleep(wait)
             packet, target = self._precheck(lane, url, "T1")
         raise AccessRefused("api_rate_limited")  # unreachable: the second rate limit suspends
+
+    def _keep_raw(self, packet: LanePacket, request_hash: str, body: bytes, fetched_at: float) -> None:
+        """Keep a 2xx JSON body as received (R6 exception). A failed write is audited, not fatal:
+        the minimised data is still valid and the quota is already spent."""
+        if self.raw_store is None or not packet.keep_raw:
+            return
+        try:
+            self.raw_store.put(packet, request_hash=request_hash, body=body, fetched_at=fetched_at)
+        except (StorageError, OSError) as exc:
+            self.state.audit("raw.write_failed", lane=packet.lane, reason=type(exc).__name__)
+            log.warning("crawl raw copy not kept lane=%s reason=%s", packet.lane, type(exc).__name__)
+
+    def erase_raw(self, lane: str, *, actor: str, note: str) -> int:
+        """Takedown or erasure (R12): delete every raw object of the lane now."""
+        if self.raw_store is None:
+            raise AccessRefused("raw_store_missing")
+        with self._lock:
+            deleted = self.raw_store.erase_lane(lane=lane)
+            self.state.audit("raw.erased", lane=lane, actor=actor, note=note, objects=deleted)
+        log.info("crawl raw erased lane=%s objects=%s", lane, deleted)
+        return deleted
 
     def minimise(self, lane: str, record: dict[str, Any]) -> dict[str, Any]:
         packet = load_packet(self.packets_dir, lane, today=self.today())

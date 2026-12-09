@@ -4,6 +4,10 @@
 Phase 1 trial runner: writes minimised records to a local JSONL file; Bronze landing on R2 is
 Phase 2. Prints counts and reason codes only (public log rule R11).
 
+With --raw-lake-uri (or CRAWL_RAW_LAKE_URI) and a packet that sets raw_retention.keep_raw, each
+API body is also kept as received under landing/raw/crawl/<lane>/ for 30 days (SPEC-001 v2.1
+R6, R10). The run is refused before any call unless the bucket's lifecycle rule is in place.
+
     infisical run --projectId "$INFISICAL_PROJECT_ID" --env dev --path /crawl-gateway/shopee --silent -- \\
       uv run python infra/scripts/crawl_gateway/run_marketplace_prices.py \\
         --keyword "นาฬิกา seiko" --out /tmp/prices.jsonl
@@ -27,6 +31,8 @@ if str(SCRIPTS) not in sys.path:
 
 from crawl_gateway import CrawlRefusal, Gateway  # noqa: E402
 from crawl_gateway.adapters.shopee_affiliate import Credentials, ShopeeAffiliateClient  # noqa: E402
+from crawl_gateway.raw import RawStore  # noqa: E402
+from data_lake.storage import ObjectStore, StorageError  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -46,7 +52,13 @@ def main(argv: list[str] | None = None) -> int:
         default=Path(os.environ.get("CRAWL_STATE_DIR", Path.home() / ".cache" / "crawl-gateway")),
     )
     parser.add_argument("--max-pages", type=int, default=1)
+    parser.add_argument(
+        "--raw-lake-uri",
+        default=os.environ.get("CRAWL_RAW_LAKE_URI", ""),
+        help="s3://bucket or file:///path; keeps raw API bodies when the packet allows it",
+    )
     args = parser.parse_args(argv)
+    raw_store = RawStore(ObjectStore(args.raw_lake_uri)) if args.raw_lake_uri else None
 
     key = os.environ.get("CRAWL_HMAC_KEY", "")
     gateway = Gateway(
@@ -54,6 +66,7 @@ def main(argv: list[str] | None = None) -> int:
         packets_dir=ROOT / "systems" / "ai-data" / "crawl-legal-packets",
         state_dir=args.state_dir,
         hmac_key=hashlib.sha256(key.encode()).digest() if key else os.urandom(32),
+        raw_store=raw_store,
     )
     total = 0
     lines: list[str] = []
@@ -67,6 +80,13 @@ def main(argv: list[str] | None = None) -> int:
     except CrawlRefusal as refusal:
         print(f"refused: {type(refusal).__name__} {refusal.reason} (output file left unchanged)")
         return 2
+    finally:
+        if raw_store is not None and raw_store.entries:
+            try:
+                raw_store.write_manifests()
+                print(f"raw copies kept: {len(raw_store.entries)}")
+            except StorageError:
+                print("raw manifest not written: StorageError")
     # Write the whole watchlist at once, so a refused run never truncates an earlier file.
     fd, tmp = tempfile.mkstemp(dir=args.out.parent, prefix=f".{args.out.name}.", suffix=".tmp")
     try:

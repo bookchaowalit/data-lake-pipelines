@@ -67,8 +67,29 @@ packet side:
   that deletes the objects after 30 days
 
 T2 page HTML and T3 responses are never kept raw. `marketplace-th-prices` declares
-`keep_raw: true`. The raw writer itself is not built yet; it must refuse to write when the packet
-has no lifecycle rule, and a takedown or erasure (R12) deletes the lane's raw objects at once.
+`keep_raw: true`.
+
+The writer is `crawl_gateway/raw.py` (`RawStore`), used by `Gateway.call_api` when the gateway
+is given a raw store (`run_marketplace_prices.py --raw-lake-uri`, or `CRAWL_RAW_LAKE_URI`):
+
+- before the first call of a run it reads the bucket lifecycle configuration and needs an
+  enabled rule with the packet's `lifecycle_rule` ID, a plain prefix filter inside
+  `landing/raw/` that covers the lane, and expiry within 30 days; otherwise the call is refused
+  (`raw_lifecycle_unverified`) and no quota is spent
+- every 2xx JSON body is written once, gzip, to
+  `landing/raw/crawl/<lane>/dt=YYYY-MM-DD/<run-id>/<request-hash>.json.gz`, before the
+  adapter's filter, so a body the parser rejected can be re-parsed too; error statuses and
+  cache hits write nothing
+- a failed write is audited (`raw.write_failed`) and the run goes on
+- the runner writes `control/manifests/source=crawl-raw/lane=<lane>/run_id=<run>.json` with each
+  key, its sha256 and the request hash; no body, query or credential
+- `erase_raw.py --lane <lane>` deletes every raw object of the lane at once and audits
+  `raw.erased` (R12)
+
+Create the R2 rule before the first run, for example ID `raw-crawl-30d`, prefix `landing/raw/`,
+delete after 30 days, and put that ID in the packet. The bucket must be private; the code cannot
+check that.
+
 
 ## Status
 
