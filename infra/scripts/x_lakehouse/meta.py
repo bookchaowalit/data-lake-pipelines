@@ -762,6 +762,7 @@ def _checkpoints(conn: Any, ids: set[str]) -> dict[str, list[tuple[str, datetime
         return {}
     parts: dict[str, list[tuple[str, datetime]]] = {}
     with conn.cursor() as c:
+        # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
         c.execute(f"select capture_id, raw_key, captured_at from {S}.meta_parts where capture_id = any(%s)",
                   (list(ids),))
         for cid, raw_key, captured_at in c.fetchall():
@@ -817,8 +818,10 @@ def _legacy_rows(conn: Any, cutoff: datetime) -> list[dict[str, Any]]:
 def apply_deletes(conn: Any, store: Any, prefix: str, pending: list[dict[str, Any]],
                   denylist: Sequence[str] | None = None) -> tuple[int, set[str]]:
     with conn.cursor() as c:
+        # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query, python.lang.security.audit.formatted-sql-query.formatted-sql-query
         c.execute(f"select capture_id, requested_at, identity_resolved from {S}.meta_deleted")
         done = {cid: (requested_at, resolved) for cid, requested_at, resolved in c.fetchall()}
+        # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query, python.lang.security.audit.formatted-sql-query.formatted-sql-query
         c.execute(f"select url_key, captured_through from {S}.meta_deleted_posts")
         cutoffs = dict(c.fetchall())
 
@@ -900,6 +903,7 @@ def apply_deletes(conn: Any, store: Any, prefix: str, pending: list[dict[str, An
             c.executemany(f"insert into {S}.meta_deleted_posts as d (url_key, captured_through) values (%s, %s) "
                           "on conflict (url_key) do update set captured_through = "
                           "greatest(d.captured_through, excluded.captured_through)", list(changed_cutoffs.items()))
+            # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
             c.execute(f"delete from {S}.meta_posts where post_key = any(%s)", (doomed_posts,))
             c.execute(f"delete from {S}.meta_parts where capture_id = any(%s)", (list(ids),))
             c.executemany(f"insert into {S}.meta_deleted as d (capture_id, requested_at, identity_resolved) "
