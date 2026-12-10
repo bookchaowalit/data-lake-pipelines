@@ -89,5 +89,24 @@ jobs:
       - run: npm run typecheck
       - run: npm test
 
+  # ADR-0007 design floor for the four generated BI sites (infra/bi/<site>/design-floor.json). The real sites are
+  # built from a Gold snapshot on R2 (credentials), so CI builds each one offline from the synthetic snapshots the
+  # unit tests use (infra/tests/support/design_floor_sites.py) with the locked runtime: no secrets, no network data.
+  design-floor:
+    strategy:
+      fail-fast: false
+      matrix:
+        site: [jobs, news, property, sales]
+    uses: bookchaowalit/platform-ci-workflows/.github/workflows/design-floor.yml@3c5e72882cb0f65269df2903d38c891004f2cdd9 # v1.6.11
+    with:
+      working-directory: infra/bi/${{ matrix.site }}
+      build-command: |
+        python3 -m venv "$RUNNER_TEMP/uv-bootstrap"
+        "$RUNNER_TEMP/uv-bootstrap/bin/pip" install --quiet --disable-pip-version-check uv==0.13.1
+        export UV_PROJECT_ENVIRONMENT="$RUNNER_TEMP/lake-venv"
+        "$RUNNER_TEMP/uv-bootstrap/bin/uv" sync --frozen --no-dev --project "$GITHUB_WORKSPACE"
+        "$RUNNER_TEMP/uv-bootstrap/bin/uv" run --frozen --no-dev --project "$GITHUB_WORKSPACE" \
+          python "$GITHUB_WORKSPACE/infra/tests/support/design_floor_sites.py" "${{ matrix.site }}"
+
   security:
     uses: bookchaowalit/platform-ci-workflows/.github/workflows/security.yml@493a7f5c322219e61245cf17f1fa34de2c35a22b # v1.6.6
