@@ -48,7 +48,7 @@ jobs:
       - name: Install runtime from uv.lock
         # Same lock as local runs, so the duckdb/pyarrow versions (part of gold_run_id) match.
         run: |
-          python -m pip install --disable-pip-version-check uv==0.13.1
+          python -m pip install --disable-pip-version-check uv==0.13.13
           uv sync --frozen --no-dev
 
       - name: Build Silver and Gold
@@ -137,7 +137,7 @@ jobs:
           AWS_DEFAULT_REGION: auto
           SOLO_EMPIRE_DATA_LAKE_URI: ${{ secrets.JOB_DATA_LAKE_URI }}
         run: |
-          python -m pip install --disable-pip-version-check uv==0.13.1
+          python -m pip install --disable-pip-version-check uv==0.13.13
           uv sync --frozen --no-dev
           # Both print status, run ids and counts only; stderr stays out of the public log.
           .venv/bin/python infra/scripts/data_lake/sales_bi_snapshot.py --manifest-key "$MANIFEST_KEY" 2> "$RUNNER_TEMP/snapshot.err"

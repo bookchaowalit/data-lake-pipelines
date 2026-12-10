@@ -49,7 +49,7 @@ jobs:
       - name: Install runtime from uv.lock
         # Same lock as local runs, so the duckdb/pyarrow versions (part of gold_run_id) match.
         run: |
-          python -m pip install --disable-pip-version-check uv==0.13.1
+          python -m pip install --disable-pip-version-check uv==0.13.13
           uv sync --frozen --no-dev
 
       - name: Build Silver and Gold
@@ -139,7 +139,7 @@ jobs:
           AWS_DEFAULT_REGION: auto
           SOLO_EMPIRE_DATA_LAKE_URI: ${{ secrets.NEWS_DATA_LAKE_URI }}
         run: |
-          python -m pip install --disable-pip-version-check uv==0.13.1
+          python -m pip install --disable-pip-version-check uv==0.13.13
           uv sync --frozen --no-dev
           # Both print status, run ids and counts only; stderr stays out of the public log.
           .venv/bin/python infra/scripts/data_lake/news_bi_snapshot.py --manifest-key "$MANIFEST_KEY" 2> "$RUNNER_TEMP/snapshot.err"
@@ -188,7 +188,7 @@ jobs:
           CRM_NEWS_INGEST_TOKEN: ${{ secrets.CRM_NEWS_INGEST_TOKEN }}
           MANIFEST_KEY: ${{ needs.build.outputs.manifest_key }}
         run: |
-          python -m pip install --disable-pip-version-check uv==0.13.1
+          python -m pip install --disable-pip-version-check uv==0.13.13
           uv sync --frozen --no-dev
           # Prints status and counts only (public log); stderr stays in a runner temp file.
           .venv/bin/python infra/scripts/data_lake/news_crm_push.py --manifest-key "$MANIFEST_KEY" \
