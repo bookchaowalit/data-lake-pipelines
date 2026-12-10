@@ -269,6 +269,16 @@ describe('webhook', () => {
     expect(replies()[0]).not.toContain('ไม่เก็บชื่อผู้โพสต์ในกลุ่ม');
   });
 
+  it('a group capture is stored without the #author name; a page capture keeps it', async () => {
+    await post(msg({ text: '#g ตลาด #author สมชาย ใจดี\nราคาขึ้น' }));
+    await post(msg({ message_id: 11, text: '#page #author ร้านลุงดำ\nโปรวันนี้' }), SECRET, 2);
+    const stored = keys().filter((x) => x.endsWith('.json')).map((x) => bucket.json(x).text as string);
+    expect(stored).toHaveLength(2);
+    expect(stored.join('\n')).not.toContain('สมชาย');
+    expect(stored[0]).toContain('ราคาขึ้น');
+    expect(stored[1]).toContain('#author ร้านลุงดำ');
+  });
+
   it('#del as a reply to the bot confirmation writes a delete request', async () => {
     await post(msg({ message_id: 30, text: '#del', reply_to_message: { message_id: 999, date: DATE, chat: { id: CHAT }, from: { id: 1, is_bot: true }, text: 'เก็บแล้ว · facebook/group · tg-0a1b2c3d-10' } }));
     // the id belongs to another chat hash: refused

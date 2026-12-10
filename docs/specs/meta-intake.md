@@ -217,7 +217,8 @@ Worker code, cron step, migration, digest section.
    its reply). On feed, page and profile captures `#author` is kept. Group members never agreed to be in the
    lake, and the post text is what matters for intel.
    For a group part, the Worker discards the tag and its text before writing landing JSON. The drain applies
-   the same rule when it reads an older landing part. URLs from the line are retained as capture inputs.
+   the same rule when it reads an older landing part, and to every part of an album whose group tag or group
+   link is on another photo, before the raw Parquet write. URLs from the line are retained as capture inputs.
    Existing raw objects follow the retention policy above.
 3. **Digest: a section inside the X digest.** No extra messages, and the existing screens (denylist, host
    check, byte budget) apply unchanged. Revisit if Meta items pass 5 a day for a week.

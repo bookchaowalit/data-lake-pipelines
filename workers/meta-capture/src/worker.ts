@@ -340,6 +340,7 @@ async function handleCapture(env: Env, msg: TelegramMessage, hash: string): Prom
   // update to claim the capture's ack marker replies. The marker is claimed after the landing write and
   // whether or not that write was fresh, so a retry after a crash between the two still replies once.
   // The lead record is written (once) before the ack marker, so a crash between the two still leaves the lead.
+  // It reads the original text: its author field has its own rule (PROPERTY_LEAD_CONTACTS, property-leads.md).
   const lead = await propertyLead(env, msg, id, text, links);
   const ackKey = landingKey(env, `landing/meta_capture/date=${day}/${id}/ack`);
   // An album whose captioned photo arrives after an uncaptioned one: the plain ack is already sent, so the
