@@ -57,6 +57,7 @@ from .schemas import DATASETS  # noqa: E402
 from .validate import reconcile  # noqa: E402
 
 HEARTBEAT_URL = "https://monitor.bookchaowalit.com/heartbeat/x-lakehouse"
+META_INTAKE_CONTRACT = "solo-empire.meta-intake.v1"
 
 
 _EVENTS: list[dict[str, object]] = []  # this run's log lines, for _ops_alert
@@ -190,23 +191,40 @@ def _digest(cfg: Config) -> None:
 
 
 def _meta(cfg: Config) -> bool:
-    """Report whether the Meta step completed or was disabled, with counts and error types in the log."""
+    """Run and report Meta intake. A curation failure bars the digest."""
     mode = cfg.get("X_LAKE_META", "off").lower() or "off"
     if mode == "off":
         return True
+    observed_at = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    observation: dict[str, object] = {
+        "contract": META_INTAKE_CONTRACT, "observed_at": observed_at, "status": "failed",
+        "parts_ingested": None, "invalid_parts": None,
+    }
     try:
         from . import meta
 
         store, prefix = open_store(cfg)
         conn = cur.connect(cfg.require("X_LAKE_DB_URL"))
         try:
-            _log(event="meta", **meta.run(conn, cfg, mode=mode, store=store, prefix=prefix))
+            report = meta.run(conn, cfg, mode=mode, store=store, prefix=prefix)
         finally:
             conn.close()
     except Exception as exc:  # noqa: BLE001 - report the failure and let later hooks continue
-        _log(event="meta", mode=mode, status="error", error=type(exc).__name__)
+        _log(event="meta", mode=mode, status="error", error=type(exc).__name__,
+             **({"meta_intake": observation} if mode == "write" else {}))
         return False
-    return True
+    if mode != "write":
+        _log(event="meta", **report)
+        return True
+
+    landing_failed = "landing" in report
+    invalid_parts = report["invalid_parts"]
+    parts_ingested = None if landing_failed else report["landed"]
+    observation.update(parts_ingested=parts_ingested, invalid_parts=invalid_parts)
+    if not (landing_failed or invalid_parts):
+        observation["status"] = "processed" if parts_ingested else "idle"
+    _log(event="meta", **report, meta_intake=observation)
+    return not landing_failed
 
 
 def _hour() -> datetime:
@@ -312,14 +330,20 @@ def _heartbeat(ok: bool) -> None:
     token = os.environ.get("HEARTBEAT_TOKEN", "").strip()
     if not token:
         return
+    body: dict[str, object] = {"ok": ok, "failed": [] if ok else ["x-lakehouse"]}
+    for event in reversed(_EVENTS):
+        if event.get("event") == "meta" and "meta_intake" in event:
+            body["meta_intake"] = event["meta_intake"]
+            break
     try:
-        httpx.post(HEARTBEAT_URL, timeout=15, json={"ok": ok, "failed": [] if ok else ["x-lakehouse"]},
+        httpx.post(HEARTBEAT_URL, timeout=15, json=body,
                    headers={"Authorization": f"Bearer {token}", "User-Agent": "x-lakehouse/1"})
     except httpx.HTTPError:
         _log(event="heartbeat", status="error")
 
 
 def main(argv: list[str] | None = None) -> int:
+    _EVENTS.clear()
     try:
         return _run()
     except BaseException:
