@@ -191,10 +191,16 @@ metadata models อ่าน batch ล่าสุดเท่านั้น �
 ### Export อัตโนมัติ (Railway cron `registry-export`)
 
 Railway project `data-schedules`, service `registry-export`, cron `40 23 * * *` UTC (06:40 เวลาไทย), restart NEVER.
-แต่ละรอบรัน `infra/scripts/data_lake/scheduled_registry_export.py`: ดึงไฟล์ต้นทาง 5 ไฟล์ (registry 3 ไฟล์จาก `main` ของ bookchaowalit-empire
-(hub ตั้งแต่ solo-empire ถูก archive 2026-11-13) ผ่าน GitHub API, metadata catalog 2 ไฟล์จาก store space `architecture-docs`) แล้ว export เข้า R2 lake เดียวกับ news-capture (เขียนแค่ `bronze/domain=metadata`,
-`landing/source=solo-empire-registry`, `control/*/source=solo-empire-registry`) พิมพ์แค่จำนวนแถว และส่ง heartbeat `registry-export`
-ไปที่ uptime Worker (แจ้งเตือนถ้าเกิน 26 ชม. หรือรอบที่ล้มเหลว)
+แต่ละรอบรัน `infra/scripts/data_lake/scheduled_registry_export.py` โดย resolve `REGISTRY_REF` (ค่าเริ่มต้น
+`main` ของ bookchaowalit-empire) เป็น commit เดียวก่อนอ่านทะเบียนสามไฟล์ผ่าน GitHub API
+จากนั้นอ่าน `catalog.yaml` กับ `lineage.yaml` จาก hosted space `architecture-docs` ตรวจ checksum และอ่านทั้งคู่ซ้ำ
+เพื่อยืนยันว่าเวอร์ชันที่ใช้มีอยู่พร้อมกัน หากเอกสารเปลี่ยนระหว่างอ่าน ให้รอบนั้นล้มเหลวก่อนเขียน Bronze หรือ landscape
+
+แต่ละรอบเขียนเข้า R2 lake เดียวกับ news-capture ที่ `bronze/domain=metadata`,
+`landing/source=solo-empire-registry` และ `control/*/source=solo-empire-registry` รายงาน JSON ระบุ
+commit ต้นทาง เวอร์ชันและ checksum ของเอกสาร จำนวนแถวและ manifest key ของแต่ละชุด รวมถึง checksum ของ
+landscape ที่ render เพื่อเทียบกับเอกสารที่อ่านกลับ ระบบส่ง heartbeat `registry-export` ไปที่ uptime Worker
+ซึ่งแจ้งเตือนเมื่อ export ล้มเหลวหรือ heartbeat เก่ากว่า 26 ชั่วโมง
 
 | Variable | Value |
 |---|---|

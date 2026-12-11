@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Hosted run of registry_lake_export (Railway cron `registry-export` in `data-schedules`).
 
-Fetches only the five source files: the three registries from GitHub (`main` of the private
-bookchaowalit-empire repository, the hub since solo-empire was archived on 2026-11-13) with a
-read-only token, and the two metadata-catalog files from the hosted
+Reads the three registries at one GitHub commit (default ref `main` of
+bookchaowalit-empire) with a read-only token, and two stable metadata-catalog versions from the hosted
 knowledge store, space architecture-docs (the source of the architecture documents since the
 architecture-docs SPEC-001 phase 3 cutover; the Git repository is archived). It writes them to a
-temporary directory and exports them to SOLO_EMPIRE_DATA_LAKE_URI. Prints dataset counts only,
+temporary directory and exports them to SOLO_EMPIRE_DATA_LAKE_URI. Prints input versions and
+checksums with dataset counts and manifest keys,
 reports a failed run to Sentry (opt-in) and posts the `registry-export` heartbeat to the
 uptime Worker. After the export it renders the system landscape page (system_landscape.py) and,
 when it differs from the store's copy, writes it there as a new version (``if_version``: a page
@@ -29,11 +29,14 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import tempfile
 import urllib.parse
 from collections.abc import Callable, Mapping, Sequence
+from hashlib import sha256
 from pathlib import Path
+from typing import Any
 
 import httpx
 
@@ -44,7 +47,7 @@ if str(SCRIPTS) not in sys.path:
 
 from data_lake import catalog_lake_export  # noqa: E402
 from data_lake.github_app import GitHubApp, GitHubAppError, app_configured  # noqa: E402
-from data_lake.knowledge_store import KnowledgeStore, StoreError, configured  # noqa: E402
+from data_lake.knowledge_store import Document, KnowledgeStore, StoreError, configured  # noqa: E402
 from data_lake.observability import run_with_reporting  # noqa: E402
 from data_lake.registry_lake_export import export, load_records  # noqa: E402
 from data_lake.system_landscape import build, render  # noqa: E402
@@ -54,8 +57,9 @@ OWNER = "bookchaowalit"
 # repository, or STORE for store space architecture-docs.
 STORE = "store:architecture-docs"
 STORE_SPACE = "architecture-docs"
+REGISTRY_REPO = "bookchaowalit-empire"
 SOURCES = {
-    "registries": ("bookchaowalit-empire", "repository-catalog/registries", ("data-sources.yaml", "online-systems.yaml", "business-capabilities.yaml")),
+    "registries": (REGISTRY_REPO, "repository-catalog/registries", ("data-sources.yaml", "online-systems.yaml", "business-capabilities.yaml")),
     "catalog": (STORE, "systems/ai-data/metadata-catalog", ("catalog.yaml", "lineage.yaml")),
 }
 LANDSCAPE_PATH = "operations/platform/SYSTEM-LANDSCAPE-GENERATED.md"
@@ -68,6 +72,8 @@ READ_PERMISSIONS = {"contents": "read"}
 READ_REPOSITORIES = tuple(sorted({repo for repo, _directory, _files in SOURCES.values() if repo != STORE}))
 
 Fetch = Callable[[str, str, str, str], bytes]
+ResolveRef = Callable[[str, str, str], str]
+StoreRead = Callable[[str], Document]
 # publish(text, ref, env) -> "unchanged" | "written"; raises FetchError on failure
 Publish = Callable[[str, str, Mapping[str, str]], str]
 
@@ -82,16 +88,16 @@ def app_read_token(env: Mapping[str, str]) -> str:
     return app.token(OWNER, permissions=READ_PERMISSIONS, repositories=READ_REPOSITORIES)
 
 
-def github_fetch(repo: str, path: str, ref: str, token: str) -> bytes:
-    url = f"https://api.github.com/repos/{OWNER}/{repo}/contents/{urllib.parse.quote(path)}"
+def _github_read(repo: str, path: str, token: str, *, media_type: str, params: dict[str, str] | None = None) -> bytes:
+    url = f"https://api.github.com/repos/{OWNER}/{repo}/{path}"
     headers = {
-        "Accept": "application/vnd.github.raw",
+        "Accept": media_type,
         "Authorization": f"Bearer {token}",
         "User-Agent": USER_AGENT,
         "X-GitHub-Api-Version": "2022-11-28",
     }
     try:
-        response = httpx.get(url, params={"ref": ref}, headers=headers, timeout=30)
+        response = httpx.get(url, params=params, headers=headers, timeout=30)
     except httpx.HTTPError as error:
         raise FetchError(f"{repo}:{path} {type(error).__name__}") from None
     if response.status_code != 200:
@@ -99,18 +105,32 @@ def github_fetch(repo: str, path: str, ref: str, token: str) -> bytes:
     return response.content
 
 
-def store_fetch(env: Mapping[str, str]) -> Callable[[str], bytes]:
-    """path -> bytes from store space architecture-docs (a missing document fails the run)."""
+def github_revision(repo: str, ref: str, token: str) -> str:
+    """Resolve the ref once so all registry downloads use the same commit."""
+    uri = f"commits/{urllib.parse.quote(ref, safe='')}"
+    revision = _github_read(repo, uri, token, media_type="application/vnd.github.sha").strip()
+    if not re.fullmatch(rb"[0-9a-f]{40}", revision):
+        raise FetchError(f"{repo}: invalid commit SHA")
+    return revision.decode("ascii")
+
+
+def github_fetch(repo: str, path: str, ref: str, token: str) -> bytes:
+    uri = f"contents/{urllib.parse.quote(path)}"
+    return _github_read(repo, uri, token, media_type="application/vnd.github.raw", params={"ref": ref})
+
+
+def store_fetch(env: Mapping[str, str]) -> StoreRead:
+    """Read a versioned document from space architecture-docs."""
     store = KnowledgeStore(env)
 
-    def fetch(path: str) -> bytes:
+    def fetch(path: str) -> Document:
         try:
             document = store.get(STORE_SPACE, path)
         except StoreError as error:
             raise FetchError(str(error)) from None
         if document is None:
             raise FetchError(f"{STORE}:{path} not found")
-        return document.content
+        return document
 
     return fetch
 
@@ -147,16 +167,34 @@ def post_heartbeat(ok: bool) -> None:
         print(json.dumps({"event": "heartbeat", "status": "error"}))
 
 
-def _download(target: Path, fetch: Fetch, ref: str, token: str, fetch_store: Callable[[str], bytes]) -> dict[str, Path]:
+def _download(target: Path, fetch: Fetch, commit: str, token: str, read_store: StoreRead) -> tuple[dict[str, Path], dict[str, Any]]:
     dirs: dict[str, Path] = {}
+    documents: dict[str, Document] = {}
     for name, (repo, directory, files) in SOURCES.items():
         dirs[name] = target / name
         dirs[name].mkdir()
         for file_name in files:
             path = f"{directory}/{file_name}"
-            data = fetch_store(path) if repo == STORE else fetch(repo, path, ref, token)
+            if repo == STORE:
+                document = read_store(path)
+                if document.version < 1 or sha256(document.content).hexdigest() != document.sha256:
+                    raise FetchError(f"{STORE}:{path} invalid version or checksum")
+                documents[path] = document
+                data = document.content
+            else:
+                data = fetch(repo, path, commit, token)
             (dirs[name] / file_name).write_bytes(data)
-    return dirs
+    # Overlapping observations prove the two hosted versions coexisted.
+    for path, document in documents.items():
+        if read_store(path) != document:
+            raise FetchError(f"{STORE}:{path} changed while collecting the source snapshot")
+    return dirs, {
+        "registry_commit": commit,
+        "catalog": {
+            Path(path).name: {"version": document.version, "sha256": document.sha256}
+            for path, document in documents.items()
+        },
+    }
 
 
 def run(
@@ -167,8 +205,9 @@ def run(
     heartbeat: Callable[[bool], None] = post_heartbeat,
     publish: Publish = store_publish,
     catalog_get: catalog_lake_export.Get = catalog_lake_export.http_get,
-    fetch_store: Callable[[Mapping[str, str]], Callable[[str], bytes]] = store_fetch,
+    fetch_store: Callable[[Mapping[str, str]], StoreRead] = store_fetch,
     mint_token: Callable[[Mapping[str, str]], str] = app_read_token,
+    resolve_ref: ResolveRef = github_revision,
 ) -> int:
     parser = argparse.ArgumentParser(description="Hosted registry export into the lake.")
     parser.add_argument("--dry-run", action="store_true", help="fetch and count; write nothing, no heartbeat")
@@ -198,25 +237,33 @@ def run(
     try:
         with tempfile.TemporaryDirectory(prefix="registry-export-") as temp_dir:
             dirs: dict[str, Path]
+            inputs = None
+            ref = env.get("REGISTRY_REF", "main")
             if args.registries is not None and args.catalog is not None:
                 dirs = {"registries": args.registries, "catalog": args.catalog}
             else:
                 if use_app:
                     token = mint_token(env)
-                dirs = _download(Path(temp_dir), fetch, env.get("REGISTRY_REF", "main"), token, fetch_store(env))
+                commit = resolve_ref(REGISTRY_REPO, ref, token)
+                dirs, inputs = _download(Path(temp_dir), fetch, commit, token, fetch_store(env))
             report = export(dirs["registries"], dirs["catalog"], lake_uri, dry_run=args.dry_run)
             page = render(build(load_records(dirs["registries"], dirs["catalog"])))
-            landscape = "dry-run" if args.dry_run else "local" if local else publish(page, env.get("REGISTRY_REF", "main"), env)
+            landscape = "dry-run" if args.dry_run else "local" if local else publish(page, ref, env)
             catalog = catalog_lake_export.export(env, lake_uri, dry_run=args.dry_run, get=catalog_get)
     except (FetchError, StoreError, GitHubAppError, catalog_lake_export.CatalogError, ValueError, OSError) as error:
         print(json.dumps({"status": "failed", "error": type(error).__name__, "detail": str(error)[:200]}))
         beat(False)
         return 1
 
-    counts = {name: {k: v for k, v in result.items() if k in ("records", "new")} for name, result in report["datasets"].items()}
-    for name, result in catalog.get("datasets", {}).items():
-        counts[name] = {k: v for k, v in result.items() if k in ("records", "new")}
-    print(json.dumps({"status": report["status"], "datasets": counts, "landscape": landscape, "catalog": catalog["status"]}, sort_keys=True))
+    datasets = {
+        name: {key: result[key] for key in ("records", "new", "manifest_key") if key in result}
+        for name, result in {**report["datasets"], **catalog.get("datasets", {})}.items()
+    }
+    print(json.dumps({
+        "status": report["status"], "datasets": datasets, "inputs": inputs,
+        "landscape": landscape, "landscape_sha256": sha256(page.encode("utf-8")).hexdigest(),
+        "catalog": catalog["status"],
+    }, sort_keys=True))
     beat(True)
     return 0
 
