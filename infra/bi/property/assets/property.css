@@ -8,3 +8,5 @@ html:lang(th) h1, html:lang(th) h2 { line-height: var(--leading-thai-heading); }
 /* Six district figures: 2 columns on a phone, 3 from tablet width, so no card sits alone on a row. */
 .kpis.six { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 @media (min-width: 48rem) { .kpis.six { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+/* Links alone in a cell or a paragraph are 24 px targets (WCAG 2.5.8). */
+td a, main > p > a { display: inline-block; min-height: var(--target-min); }

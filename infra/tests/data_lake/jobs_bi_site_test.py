@@ -356,6 +356,10 @@ class JobsBiSiteTests(unittest.TestCase):
             [(HOSTILE, 13.0, 9000.0), ("การผลิต", 3.6, 14000.0), ("ไอที/สื่อสาร", -15.3, 28000.0)],
         )
         page = self._read(out, "thai-pay-growth/index.html")
+        # Thai runs carry lang="th" (design floor, WCAG 3.1.2); the checks below read the text without the spans.
+        self.assertIn('<span lang="th">ไตรมาส</span>', page)
+        self.assertNotRegex(page, r"<title[^>]*>[^<]*<span")  # SVG tooltips stay plain text
+        page = re.sub(r'<span lang="th">(.*?)</span>', r"\1", page)
         self.assertIn("Q3 2026 (ไตรมาส 3/2569)", page)
         self.assertIn("All industries (+6.2%)", page)
         self.assertIn("฿28K · -15.3%", page)  # short label on the chart, compact baht

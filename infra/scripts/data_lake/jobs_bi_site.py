@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 import sys
 from dataclasses import dataclass
@@ -64,7 +65,7 @@ THAI_SHORT = {
 }
 SERIES_COLORS = 6  # boards beyond the top 6 in the window share "Other" (.s6)
 HEADERS = """/*
-  Content-Security-Policy: default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'none'; style-src 'self'; font-src 'self'; script-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
   X-Robots-Tag: noindex, nofollow
@@ -194,6 +195,24 @@ def _table(
     )
 
 
+THAI_RUN = re.compile(r"[\u0e00-\u0e7f]+(?: [\u0e00-\u0e7f]+)*")
+
+
+def _mark_thai(fragment: str) -> str:
+    """Give Thai text its own language (WCAG 3.1.2): a span in HTML text, lang on an SVG <text>; SVG <title>/<desc> are plain text and stay as they are.
+
+    The pages are English with Thai data (industry names, the baht sign, survey periods), so html stays lang="en".
+    """
+    parts = re.split(r"(<[^>]*>)", fragment)
+    for i, part in enumerate(parts):
+        if part.startswith("<"):
+            if re.match(r"<text[\s>]", part) and i + 1 < len(parts) and THAI_RUN.search(parts[i + 1]):
+                parts[i] = part[:-1] + ' lang="th">'
+        elif part.strip() and not parts[i - 1].startswith(("<text", "<title", "<desc")):
+            parts[i] = THAI_RUN.sub(lambda m: f'<span lang="th">{m.group(0)}</span>', part)
+    return "".join(parts)
+
+
 def _page(title: str, path: str, body: str, meta: dict[str, Any]) -> str:
     links = "".join(
         f'<li><a href="{href}"{" aria-current=\"page\"" if href == path else ""}>{escape(name)}</a></li>'
@@ -208,7 +227,7 @@ def _page(title: str, path: str, body: str, meta: dict[str, Any]) -> str:
         '<a class="skip-link" href="#main">Skip to content</a>\n'
         f'<header><div class="bar"><a class="brand" href="/">{SITE_NAME}</a>'
         f'<nav aria-label="Main"><ul>{links}</ul></nav></div></header>\n'
-        f'<main id="main" tabindex="-1">\n{body}\n</main>\n'
+        f'<main id="main" tabindex="-1">\n{_mark_thai(body)}\n</main>\n'
         f"<footer>Gold run {escape(str(meta['gold_run_id']))} (Silver {escape(str(meta['silver_run_id']))}). "
         "Built only from the jobs Gold marts on the R2 lake.</footer>\n"
         "</body>\n</html>\n"
