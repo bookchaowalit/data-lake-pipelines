@@ -59,7 +59,8 @@ trap 'rm -f "$out"' EXIT
 code=$?
 # Status, counts and manifest keys only.
 summary="$(jq -c '{status, error, detail, years, requests, truncated, incomplete_slices, rejected, records, datasets}' "$out" 2>/dev/null)"
-log "summary ${summary:-none (capture printed no JSON)}"
+missing_summary="none (capture printed no JSON)"
+log "summary ${summary:-$missing_summary}"
 log "capture exit $code"
 
 [ "$code" -eq 0 ] || fail "capture exit $code"

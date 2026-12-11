@@ -93,6 +93,26 @@ repo นี้ไม่มี symlink ไปยัง solo-empire. สิ่ง�
 `$SOLO_BOOK_DEV_ROOT` (โฟลเดอร์ Book Dev ที่มี `github/` อยู่ข้างใน; ไม่มีค่าเริ่มต้น, ดู `infra/scripts/data_lake/workspace.py`). ถ้าไม่พบ runner จะรายงานว่า source หายไป
 และ test ที่ต้องใช้ product repo จะ **skip** พร้อมเหตุผล (ไม่ fail). `BOOK_JOB_DATA_ROOT` override path ของ book-job-data ได้.
 
+Discovery portfolio ใช้ `SOLO_BOOK_DEV_ROOT` เพื่อหา opportunity repos ใน `github/bookchaowalit/public/book-apps/tools/`.
+เมื่อเรียกผ่าน portfolio ตัว product CLI จะใช้ shared capture runtime จาก checkout นี้โดยปริยาย
+ตั้ง `SOLO_DATA_LAKE_ROOT` เพื่อเลือก runtime อื่น หรือเมื่อต้องการเรียก product CLI โดยตรง
+ถ้า workspace ไม่มีบาง repo ผลของ portfolio จะรายงาน source ของ repo นั้นเป็น `unavailable` และคืน exit code 1.
+
+สำหรับงานตามตารางบน Windows ให้ติดตั้ง dependencies ของ repo ด้วย Python 3.12 ขึ้นไป
+เช่น `uv sync --all-extras` แล้วตรวจ checkout ก่อนติดตั้ง
+
+```powershell
+.\infra\scripts\discovery\setup_windows_task.ps1 preflight -BookDevRoot 'C:\Book Dev'
+.\infra\scripts\discovery\setup_windows_task.ps1 install -BookDevRoot 'C:\Book Dev'
+```
+
+`-BookDevRoot` ระบุโฟลเดอร์ที่มี `github\` หรือใช้ `SOLO_BOOK_DEV_ROOT` จาก environment
+สคริปต์เลือก Python จาก `.venv\Scripts\python.exe` ก่อน แล้วจึงค้นหาใน `PATH`
+ใช้ `-PythonPath` เมื่อต้องระบุ executable โดยตรง
+`preflight` ตรวจไฟล์ runner และ config ของทุกแหล่งผ่าน `portfolio.py preflight` แบบออฟไลน์
+`install` ตรวจซ้ำก่อนลงทะเบียนงาน และบันทึกพาธ Python กับ checkout ไว้ใน task
+ดูผลรอบแรกจาก `data/control/discovery-portfolio-scheduled.json` หลังถึงเวลารันตามตาราง
+
 ## ติดตั้งและทดสอบ
 
 ```bash

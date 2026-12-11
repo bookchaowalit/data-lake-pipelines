@@ -444,6 +444,20 @@ class RunTest(unittest.TestCase):
             fetch.calls[0][1], {"If-None-Match": '"v1"', "If-Modified-Since": "Tue"}
         )
         self.assertEqual(res.etag, '"v1"')
+        _, runs, _ = build_rows([res], {}, NOW.isoformat())
+        self.assertIs(runs[0]["validated_not_modified"], True)
+
+    def test_304_requires_a_validator_sent_to_the_responding_url(self):
+        for state in (
+            {},
+            {"etag": '"old"', "rule": "old-rule"},
+            {"etag": '"old"', "validator_url": "https://previous.test/feed"},
+        ):
+            with self.subTest(state=state):
+                fetch = FakeFetch({"https://ex.test/feed": Response(304, b"")})
+                result = fetch_feed(feed(), fetch, state, None, retry_pause=0)
+                self.assertEqual(fetch.calls[0][1], {})
+                self.assertEqual((result.status, result.http_status), ("error", 304))
 
     def test_retry_transient_once(self):
         fetch = FakeFetch({"https://ex.test/feed": [FeedError("HTTP 503"), RSS]})
@@ -555,6 +569,11 @@ class RunTest(unittest.TestCase):
         fetch_feed(feed(), moved, state["f1"], None, retry_pause=0)
         self.assertEqual(moved.calls[-2], ("https://ex.test/feed", {}))
         self.assertEqual(moved.calls[-1][1], {"If-None-Match": '"v1"'})
+        moved.bodies["https://cdn.test/feed"] = Response(304, b"")
+        self.assertEqual(
+            fetch_feed(feed(), moved, state["f1"], None, retry_pause=0).status,
+            "not-modified",
+        )
 
     def test_redirect_to_blocked_host_refused(self):
         fetch = FakeFetch(
@@ -895,6 +914,13 @@ class RunTest(unittest.TestCase):
             )
             self.assertEqual(r1["failed_feeds"], ["f3"])
             self.assertEqual(set(r1["manifests"]), {"feed_items", "feed_runs"})
+            self.assertEqual(
+                r1["bronze_snapshot"],
+                {
+                    "observed_at": NOW.isoformat(),
+                    "datasets": {"feed_items": 3, "feed_runs": 3},
+                },
+            )
             self.assertFalse(r1["state_loaded"])
             state = of.read_state(sp)
             self.assertEqual(state["f1"]["etag"], '"v1"')
@@ -911,6 +937,13 @@ class RunTest(unittest.TestCase):
             self.assertTrue(r2["state_loaded"])
             self.assertEqual(r2["items_new"], 0)
             self.assertEqual(set(r2["manifests"]), {"feed_runs"})
+            self.assertEqual(
+                r2["bronze_snapshot"],
+                {
+                    "observed_at": (NOW + timedelta(hours=1)).isoformat(),
+                    "datasets": {"feed_items": 0, "feed_runs": 3},
+                },
+            )
             # Ten minutes later nothing is due: no Bronze write at all.
             r3 = capture(
                 feeds,
@@ -921,6 +954,7 @@ class RunTest(unittest.TestCase):
                 pause=0,
             )
             self.assertEqual((r3["feeds_due"], r3["manifests"]), (0, {}))
+            self.assertNotIn("bronze_snapshot", r3)
             # A lost state file re-sends what the feeds still show (Silver dedupes on id).
             r4 = capture(
                 feeds,
@@ -938,6 +972,93 @@ class RunTest(unittest.TestCase):
             self.assertEqual((rep["totals"]["items"], rep["totals"]["feeds"]), (3, 2))
             self.assertEqual([r["title"] for r in rep["search"]], ["Atom one"])
             self.assertEqual(rep["failing_feeds"][0]["feed_id"], "f3")
+
+    def test_missing_bronze_part_does_not_commit_feed_state(self):
+        from data_lake.storage import ObjectStore, StorageError
+        from data_lake.verify_bronze import BronzeVerificationError
+
+        get_bytes = ObjectStore.get_bytes
+
+        def missing_run_part(store, key):
+            body = get_bytes(store, key)
+            if "dataset=feed_runs/" in key and key.endswith(".parquet"):
+                raise StorageError("test fixture: committed run part cannot be read")
+            return body
+
+        with tempfile.TemporaryDirectory() as lake:
+            path = Path(lake) / "s.gz"
+            bodies = {"https://ex.test/feed": RSS}
+            capture(
+                [feed()], FakeFetch(bodies), lake, state_path=path, now=NOW, pause=0
+            )
+            original = path.read_bytes()
+            with unittest.mock.patch.object(ObjectStore, "get_bytes", missing_run_part):
+                with self.assertRaises(BronzeVerificationError):
+                    capture(
+                        [feed()],
+                        FakeFetch(bodies),
+                        lake,
+                        state_path=path,
+                        now=NOW + timedelta(hours=1),
+                        pause=0,
+                    )
+            self.assertEqual(path.read_bytes(), original)
+            retry = capture(
+                [feed()],
+                FakeFetch(bodies),
+                lake,
+                state_path=path,
+                now=NOW + timedelta(hours=1),
+                pause=0,
+            )
+            self.assertEqual(
+                retry["bronze_snapshot"]["datasets"], {"feed_items": 0, "feed_runs": 1}
+            )
+
+    def test_proof_covers_every_part_of_a_split_batch(self):
+        split = of.batches
+        with (
+            tempfile.TemporaryDirectory() as lake,
+            unittest.mock.patch.object(
+                of, "batches", side_effect=lambda rows: split(rows, 1)
+            ),
+        ):
+            report = capture(
+                [feed()],
+                FakeFetch({"https://ex.test/feed": RSS}),
+                lake,
+                state_path=Path(lake) / "s.gz",
+                now=NOW,
+                pause=0,
+            )
+            self.assertEqual(len(report["manifests"]["feed_items"]), 2)
+            self.assertEqual(
+                report["bronze_snapshot"]["datasets"], {"feed_items": 2, "feed_runs": 1}
+            )
+
+    def test_large_part_is_verified_without_materializing_a_parquet_table(self):
+        import pyarrow.parquet as pq
+
+        items = [{"guid": str(i), "title": f"Headline {i}"} for i in range(2049)]
+        collect = FakeFetch({"https://ex.test/feed": RSS})
+        with (
+            tempfile.TemporaryDirectory() as lake,
+            unittest.mock.patch.dict(of.PARSERS, {"rss": lambda *_: items}),
+            unittest.mock.patch.object(
+                pq.ParquetFile, "read", side_effect=AssertionError("read bounded batches")
+            ),
+        ):
+            report = capture(
+                [feed(max_items=len(items))],
+                collect,
+                lake,
+                state_path=Path(lake) / "s.gz",
+                now=NOW,
+                pause=0,
+            )
+        self.assertEqual(
+            report["bronze_snapshot"]["datasets"], {"feed_items": 2049, "feed_runs": 1}
+        )
 
     def test_dry_run_writes_nothing(self):
         with tempfile.TemporaryDirectory() as lake:
@@ -965,6 +1086,266 @@ class MainTest(unittest.TestCase):
         path = Path(folder) / "reg.yaml"
         path.write_text(json.dumps({"feeds": rows}))  # JSON is valid YAML
         return str(path)
+
+    def ingest_run_observations(self, lake, observations):
+        from data_lake.ingest import ingest_records
+
+        rows = []
+        for feed_id, when, status, http_status, *validated in observations:
+            observed_at = when.isoformat()
+            rows.append(
+                {
+                    "id": f"{feed_id}@{observed_at}",
+                    "feed_id": feed_id,
+                    "fetched_at": observed_at,
+                    "status": status,
+                    "http_status": http_status,
+                    "consecutive_errors": int(status in ("error", "robots-denied")),
+                    **({"validated_not_modified": validated[0]} if validated else {}),
+                }
+            )
+        return ingest_records(
+            rows,
+            source=of.SOURCE,
+            domain=of.DOMAIN,
+            dataset=of.DATASET_RUNS,
+            data_lake_uri=str(lake),
+            event_time_field="fetched_at",
+            privacy_class="public",
+        )
+
+    def test_freshness_combines_committed_runs_with_registry_cadence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lake = Path(tmp) / "lake"
+            cadence = {
+                "weekly": 168,
+                "failed-recently": 1,
+                "no-success": 1,
+                "stopped": 1,
+                "recovered": 1,
+                "legacy-304": 1,
+                "same-time": 1,
+                "unseen": 1,
+                "disabled": 1,
+            }
+            registry = self.registry(
+                tmp,
+                [
+                    {
+                        "id": name,
+                        "kind": "rss",
+                        "url": f"https://{name}.test/rss",
+                        "category": "fixture",
+                        "every_hours": hours,
+                        "enabled": name != "disabled",
+                        "note": "test fixture",
+                    }
+                    for name, hours in cadence.items()
+                ],
+            )
+            self.ingest_run_observations(
+                lake,
+                [
+                    ("weekly", NOW - timedelta(days=7, minutes=25), "ok", 200),
+                    ("failed-recently", NOW - timedelta(hours=2), "ok", 200),
+                    ("failed-recently", NOW - timedelta(minutes=5), "error", 503),
+                    ("stopped", NOW - timedelta(hours=3), "ok", 200),
+                    ("no-success", NOW - timedelta(minutes=10), "robots-denied", None),
+                    ("recovered", NOW - timedelta(hours=3), "error", 503),
+                    (
+                        "recovered",
+                        NOW - timedelta(minutes=20),
+                        "not-modified",
+                        304,
+                        True,
+                    ),
+                    ("legacy-304", NOW - timedelta(minutes=10), "not-modified", 304),
+                    ("same-time", NOW - timedelta(minutes=10), "ok", 200),
+                    ("same-time", NOW - timedelta(minutes=10), "error", 503),
+                    ("unseen", NOW - timedelta(days=20), "ok", 200),
+                    ("unseen", NOW + timedelta(minutes=5), "ok", 200),
+                    ("disabled", NOW - timedelta(minutes=10), "ok", 200),
+                    ("retired", NOW - timedelta(minutes=10), "ok", 200),
+                ],
+            )
+            orphan = (
+                lake
+                / "bronze"
+                / "domain=open-data"
+                / "dataset=feed_runs"
+                / "unpublished.parquet"
+            )
+            orphan.parent.mkdir(parents=True, exist_ok=True)
+            orphan.write_bytes(b"interrupted batch with no manifest")
+            files_before = {
+                path: path.stat().st_mtime_ns
+                for path in lake.rglob("*")
+                if path.is_file()
+            }
+            args = ["--registry", registry, "freshness", "--data-lake-uri", str(lake)]
+            fetch = FakeFetch({})
+            with unittest.mock.patch.object(of, "_now", return_value=NOW):
+                code, report = self.run_main(args, fetch)
+                selected_code, selected = self.run_main(
+                    args + ["--only", "weekly,unseen"], fetch
+                )
+            self.assertEqual((code, selected_code), (0, 0))
+            self.assertEqual(fetch.calls, [])
+            self.assertEqual(
+                {
+                    path: path.stat().st_mtime_ns
+                    for path in lake.rglob("*")
+                    if path.is_file()
+                },
+                files_before,
+            )
+            self.assertEqual(
+                report["counts"],
+                {
+                    "fresh": 2,
+                    "overdue": 2,
+                    "no-success": 3,
+                    "unobserved": 1,
+                },
+            )
+            feeds = {row["feed_id"]: row for row in report["feeds"]}
+            self.assertEqual(set(feeds), set(cadence) - {"disabled"})
+            self.assertEqual(feeds["weekly"]["freshness"], "fresh")
+            self.assertEqual(
+                feeds["recovered"]["last_attempt"]["status"], "not-modified"
+            )
+            self.assertTrue(feeds["recovered"]["last_attempt"]["success_confirmed"])
+            self.assertEqual(feeds["legacy-304"]["freshness"], "no-success")
+            self.assertFalse(feeds["legacy-304"]["last_attempt"]["success_confirmed"])
+            self.assertEqual(feeds["same-time"]["last_attempt"]["status"], "error")
+            self.assertIsNone(feeds["same-time"]["last_success_at"])
+            broken = feeds["failed-recently"]
+            self.assertEqual(broken["last_attempt"]["http_status"], 503)
+            self.assertEqual(
+                broken["last_success_at"], (NOW - timedelta(hours=2)).isoformat()
+            )
+            self.assertEqual(broken["freshness"], "overdue")
+            self.assertFalse(broken["attempt_overdue"])
+            self.assertTrue(feeds["stopped"]["attempt_overdue"])
+            self.assertEqual(feeds["no-success"]["freshness"], "no-success")
+            self.assertIsNone(feeds["unseen"]["last_attempt"])
+            self.assertEqual(
+                {row["feed_id"] for row in selected["feeds"]}, {"weekly", "unseen"}
+            )
+
+    def test_freshness_fails_when_a_committed_run_part_is_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lake = Path(tmp) / "lake"
+            registry = self.registry(
+                tmp,
+                [
+                    {
+                        "id": "public",
+                        "kind": "rss",
+                        "url": "https://public.test/rss",
+                        "category": "fixture",
+                    }
+                ],
+            )
+            result = self.ingest_run_observations(lake, [("public", NOW, "ok", 200)])
+            (lake / result["bronze_key"]).unlink()
+            with unittest.mock.patch.object(of, "_now", return_value=NOW):
+                code, report = self.run_main(
+                    ["--registry", registry, "freshness", "--data-lake-uri", str(lake)],
+                    FakeFetch({}),
+                )
+            self.assertEqual(code, 2)
+            self.assertEqual(report["status"], "error")
+            self.assertNotIn("counts", report)
+
+    def test_freshness_rejects_a_malformed_commit_manifest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lake = Path(tmp) / "lake"
+            registry = self.registry(
+                tmp,
+                [
+                    {
+                        "id": "public",
+                        "kind": "rss",
+                        "url": "https://public.test/rss",
+                        "category": "fixture",
+                    }
+                ],
+            )
+            result = self.ingest_run_observations(lake, [("public", NOW, "ok", 200)])
+            manifest = lake / result["manifest_key"]
+            original = manifest.read_text()
+            for body in (
+                "{ malformed",
+                json.dumps({**json.loads(original), "received_at": "unknown"}),
+            ):
+                with self.subTest(body=body[:18]):
+                    manifest.write_text(body)
+                    code, report = self.run_main(
+                        [
+                            "--registry",
+                            registry,
+                            "freshness",
+                            "--data-lake-uri",
+                            str(lake),
+                        ],
+                        FakeFetch({}),
+                    )
+                    self.assertEqual(code, 2)
+                    self.assertNotIn("counts", report)
+
+    def test_robots_denials_count_among_attempted_failures(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            others = {
+                f"healthy-{i}": {"last_fetch": of._now().isoformat(), "errors": 0}
+                for i in range(4)
+            }
+            rows = [
+                {
+                    "id": f"robots-{i}",
+                    "kind": "html",
+                    "url": f"https://deny.test/{i}",
+                    "category": "x",
+                    "html": {"item": "a", "title": "a"},
+                }
+                for i in range(3)
+            ] + [
+                {
+                    "id": feed_id,
+                    "kind": "rss",
+                    "url": f"https://{feed_id}.test/feed",
+                    "category": "x",
+                }
+                for feed_id in others
+            ]
+            registry = self.registry(tmp, rows)
+            lake = str(Path(tmp) / "lake")
+            state = Path(tmp) / "state.gz"
+            of.write_state(
+                state, others, of._now().isoformat(), of.lake_fingerprint(lake)
+            )
+            fetch = FakeFetch(
+                {"https://deny.test/robots.txt": b"User-agent: *\nDisallow: /"}
+            )
+            code, report = self.run_main(
+                [
+                    "--registry",
+                    registry,
+                    "run",
+                    "--data-lake-uri",
+                    lake,
+                    "--state-file",
+                    str(state),
+                ],
+                fetch,
+            )
+            self.assertEqual(
+                (code, report["feeds_due"], report["errors"], report["robots_denied"]),
+                (3, 3, 0, 3),
+            )
+            self.assertEqual(
+                report["failed_feeds"], ["robots-0", "robots-1", "robots-2"]
+            )
 
     def test_exit_codes(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -9,7 +9,9 @@ import json
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "infra" / "scripts"))
@@ -17,6 +19,7 @@ sys.path.insert(0, str(ROOT / "infra" / "scripts"))
 from data_lake.github_activity import (  # noqa: E402
     API,
     MAX_EVENT_PAGES,
+    MAX_REPO_PAGES,
     GitHubError,
     _next_link,
     capture,
@@ -24,6 +27,7 @@ from data_lake.github_activity import (  # noqa: E402
     http_fetch,
     main,
 )
+from data_lake.ingest import ingest_records  # noqa: E402
 
 REPO = {
     "id": 2, "full_name": "o/b", "name": "b", "private": False, "fork": False, "archived": False,
@@ -101,6 +105,12 @@ class PagingTests(unittest.TestCase):
             with self.assertRaises(GitHubError):
                 fetch(url)
 
+    def test_repositories_cannot_report_a_complete_snapshot_after_the_page_limit(self):
+        next_link = f'<{API}/users/o/repos?page=2>; rel="next"'
+        fake = FakeGitHub({f"{API}/users/o/repos": [([REPO], next_link)] * MAX_REPO_PAGES})
+        with self.assertRaisesRegex(GitHubError, "repository page limit"):
+            collect(fake, "o")
+
     def test_never_follows_off_host_links(self):
         self.assertIsNone(_next_link('<https://evil.example/x>; rel="next"'))
         self.assertEqual(_next_link(f'<{API}/a?page=2>; rel="next", <{API}/a?page=9>; rel="last"'), f"{API}/a?page=2")
@@ -118,6 +128,52 @@ class CaptureTests(unittest.TestCase):
             self.assertTrue(any("domain=engineering" in str(p) and "dataset=github_events" in str(p) for p in bronze))
             second = capture(FakeGitHub(), "o", tmp)
             self.assertFalse(any(d["new"] for d in second["datasets"].values()))
+
+    def test_reuse_checks_the_same_bronze_parts_again_on_the_next_utc_day(self):
+        with tempfile.TemporaryDirectory() as tmp, patch("data_lake.github_activity.datetime", create=True) as clock:
+            clock.now.side_effect = [
+                datetime(2026, 11, 12, 3, 10, tzinfo=timezone.utc),
+                datetime(2026, 11, 13, 3, 10, tzinfo=timezone.utc),
+            ]
+            first = capture(FakeGitHub(), "o", tmp)
+            second = capture(FakeGitHub(), "o", tmp)
+        self.assertEqual(first.get("bronze_snapshot"), {
+            "snapshot_date": "2026-11-12", "datasets": {"github_repos": 1, "github_events": 2},
+        })
+        self.assertEqual(second.get("bronze_snapshot"), {
+            "snapshot_date": "2026-11-13", "datasets": {"github_repos": 1, "github_events": 2},
+        })
+        self.assertEqual(
+            {key: row["manifest_key"] for key, row in first["datasets"].items()},
+            {key: row["manifest_key"] for key, row in second["datasets"].items()},
+        )
+        self.assertFalse(any(row["new"] for row in second["datasets"].values()))
+
+    def test_empty_events_produce_a_zero_observation_without_a_bronze_part(self):
+        fake = FakeGitHub({f"{API}/users/o/events/public": [([], "")]})
+        with tempfile.TemporaryDirectory() as tmp:
+            report = capture(fake, "o", tmp)
+            self.assertIsNone(report["datasets"]["github_events"]["manifest_key"])
+            self.assertFalse(any("dataset=github_events" in str(path) for path in Path(tmp).rglob("*.parquet")))
+            self.assertEqual(report.get("bronze_snapshot", {}).get("datasets"), {"github_repos": 1, "github_events": 0})
+
+    def test_empty_repository_snapshot_fails_before_writing(self):
+        fake = FakeGitHub({f"{API}/users/o/repos": [([], "")]})
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(main(["--owner", "o", "--data-lake-uri", tmp], fetch=fake), 2)
+            self.assertEqual(json.loads(out.getvalue()), {"status": "error", "error": "GitHubError"})
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+
+    def test_missing_bronze_part_after_commit_fails_without_emitting_proof(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()) as out:
+            def remove_part(rows, **kwargs):
+                result = ingest_records(rows, **kwargs)
+                Path(tmp, result["bronze_key"]).unlink()
+                return result
+
+            with patch("data_lake.github_activity.ingest_records", side_effect=remove_part):
+                self.assertEqual(main(["--owner", "o", "--data-lake-uri", tmp], fetch=FakeGitHub()), 2)
+            self.assertEqual(json.loads(out.getvalue()), {"status": "error", "error": "BronzeVerificationError"})
 
     def test_api_error_exits_2_with_type_only(self):
         out = io.StringIO()

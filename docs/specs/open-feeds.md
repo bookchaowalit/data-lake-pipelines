@@ -58,6 +58,8 @@ a row to `repository-catalog/registries/open-feeds.yaml`.
   ratio counts attempted feeds, and a run where feeds were due but none finished exits 3.
 - A 429/503 with a `Retry-After` (seconds or an HTTP date) longer than our 3 s pause is not retried
   in the same run.
+- HTTP 304 is a successful observation when the collector sent a conditional validator to the
+  responding URL under the current parse rule. An unsolicited 304 records a feed error.
 - `per_day: true` (GitHub trending, Hacker News) stores one observation per UTC day, so a repo that
   trends again or today's points and comment count land as new rows.
 - Safety: redirects are followed by the collector one hop at a time (a 3xx body is never read), and
@@ -109,6 +111,9 @@ the latest `fetched_at` per indicator and date is the current value.
 `items_new`, `items_skipped`, `items_truncated` (past the row's `max_items`: default 300, which keeps the newest entries and drops only the archive of podcast-style feeds; arXiv 1000, CISA KEV 5000),
 `duration_ms`, `bytes`, `consecutive_errors`.
 
+New `not-modified` rows also contain `validated_not_modified: true` after the matching conditional
+request check. Existing rows without the field remain readable.
+
 Landing (ADR-0001 exception, owner request 2026-11-18): the landing object is the normalised JSONL of
 the new items, not the publisher's response. Raw RSS bodies carry article summaries and author names
 that the headline-only rule must not keep (copyright and personal data), so the raw response is not
@@ -134,12 +139,18 @@ stored; a parser fix is replayed by re-fetching (feeds keep their recent items) 
   that brings ~45 k items at once still commits.
 - A lost state (cache evicted after 7 days without runs) only re-sends what the feeds still show:
   Bronze gets extra rows with the same `id`, and Silver/`report` keep one row per `id`.
-- The state is written after Bronze, so a failed state write can only duplicate, never lose items.
+- The collector reads every new manifest and Parquet part back before saving the cache. It checks the
+  dataset, row count, file size, checksum, source IDs, observation time, and canonical payload against
+  both datasets' input rows. It checks rows in batches of at most 1,024. A read-back failure
+  leaves the previous deduplication state available for retry. Silver deduplicates re-sent item IDs.
 
 ## Cost
 
-- Per run: 2 ingests (landing JSONL + Bronze Parquet + manifests ≈ 8 R2 Class A writes) whatever the
-  number of feeds; about 6 k Class A per month (free tier 1 M).
+- A typical hourly run with one batch per dataset makes about eight R2 Class A writes, including
+  landing, Bronze and control objects, or about 6,000 per month. Large captures may split into more
+  batches.
+- Read-back adds one manifest GET and one Parquet GET per committed batch. An hourly run with one
+  batch per dataset adds at most four Class B reads, or about 2,880 per 30 days.
 - Volume: the first run took 44,457 items (21 MB JSONL + 6.5 MB Parquet); an hourly run then adds a
   few hundred to a few thousand items (second run 15 minutes later: 571 new, 382 feeds `304`).
   Expect roughly 1–3 GB a year. The ADR-0013 trigger (storage > 10 GB) is watched by the posture
@@ -149,12 +160,18 @@ stored; a parser fix is replayed by re-fetching (feeds keep their recent items) 
 ## Failure and heartbeat
 
 - Exit `0`: the run completed (some feeds may have failed; see `failed_feeds` and `feed_runs`).
-- Exit `3`: more than half of the due feeds failed, or more than half of the enabled feeds failed on
-  their latest fetch (so a re-run with nothing due cannot report ok while the feeds are broken).
+- Exit `3`: due feeds exist but none finish, more than half of the attempted feeds fail (including
+  robots denials), or more than half of the enabled feeds failed on their latest fetch.
 - Exit `2`: invalid registry, lake error, empty or local lake URI with `--require-cloud`.
 - Heartbeat `open-feeds` goes to `monitor.bookchaowalit.com` (window 3 h; the monitor adds its usual
   1 h grace to every heartbeat, so a silent job alerts after about 4 h, as job-radar does). `ok:false`
   alerts at once.
+- A successful heartbeat includes the counts of due, deferred, successful, unchanged, failed and
+  robots-denied feeds. When it includes Bronze evidence, `bronze_snapshot.observed_at` is the UTC
+  capture start and `datasets` gives the number of verified rows. `feed_items: 0` is valid when the
+  feeds publish nothing new. A successful run with no feeds due sends coverage counts without a
+  Bronze snapshot. The registry then shows that the collector ran and marks batch freshness pending.
+  Use `feed_runs` to inspect individual feeds and outcomes.
 
 ## Analysis
 
@@ -171,6 +188,32 @@ prefix is listed once per report (one recursive copy); about 50 manifests a day 
 year or more a per-day manifest index is the next step if `report` gets slow. Any other question is SQL on
 `bronze/domain=open-data/dataset=feed_items/**/*.parquet` (`json_extract_string(payload_json, '$.title')`).
 
+### Freshness by feed cadence
+
+```bash
+.venv/bin/python infra/scripts/data_lake/open_feeds.py freshness --only hn-front,hn-show
+```
+
+Omit `--only` to include every enabled feed. Use `--data-lake-uri` for a local or S3-compatible lake
+and the global `--registry` option to choose the registry. The read-only command uses the registry
+and committed `feed_runs` as its inputs.
+
+The output includes the UTC evaluation time and the start of the 14-day evidence window. Each row
+uses the current registry's cadence for that feed ID and reports its latest attempt, its last
+confirmed success, and whether the collector missed an expected attempt. Each feed's deadline is
+its cadence plus the capture workflow's 25-minute allowance. A success within the deadline is
+`fresh`. A recorded success outside it is `overdue`. `no-success` means the window contains at
+least one attempt without a confirmed success. `unobserved` means the window has no valid attempt,
+which can happen after enabling a feed, during an outage, or when its records predate the window.
+The age refers to the collection observation time.
+
+HTTP 304 counts as success when its row carries `validated_not_modified: true`. Older 304 rows show
+the recorded attempt and mark `success_confirmed: false`. When attempts for one feed share an
+observation time, the later Bronze receipt wins. Failures take precedence if the receipt times are
+identical. The command exits 0 after reading the evidence, including when rows indicate overdue
+feeds, and 2 for a registry or lake read error. The manifest prefix is listed once and only
+`feed_runs` Parquet parts in the lookback are scanned.
+
 ## Adding a source
 
 1. Add a row (see the field list at the top of `open-feeds.yaml`); for a new OPML list:
@@ -182,7 +225,7 @@ year or more a per-day manifest index is the next step if `report` gets slow. An
 
 ## Tests
 
-`infra/tests/data_lake/open_feeds_test.py` (offline, 58 tests): registry validation (https only,
+`infra/tests/data_lake/open_feeds_test.py` (offline): registry validation (https only,
 unknown fields, required json/html specs, duplicate ids, blocked hosts, max_items) and the shipped
 registry (≥ 500 enabled, no blocked host enabled, every disabled row has a note); HTML page is not a
 feed, empty feed is ok, links resolve against the final URL; JSON rows without id skipped, `changes`
@@ -193,5 +236,6 @@ batch splitting; state bound to one lake; `--only` keeps other state; report wit
 report ignoring parts without a manifest; USGS revisions; RSS, Atom, JSON (dot paths, composite ids, link templates, epoch
 times, snapshots) and HTML parsing; author never kept; entity bomb refused; due logic; dedupe across
 runs; conditional GET and 304; one retry for transient errors only; robots allow/deny/unknown;
-capture into a local lake (manifests, state, nothing due → no write, lost state → re-send); dry run
-writes nothing; the DuckDB report dedupes by id; exit codes 0/2/3.
+capture into a local lake (manifests, state, nothing due → no write, lost state → re-send); evidence
+from split batches, zero new items and missing Parquet without cache advancement; dry run writes
+nothing; the DuckDB report dedupes by id; exit codes 0/2/3.

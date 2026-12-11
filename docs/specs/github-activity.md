@@ -20,7 +20,7 @@ with `gh`.
   owner action in the registry row, not part of this spec.
 - Two Bronze datasets under `domain=engineering`, `source=github`:
   - `github_repos`: one row per public repository the owner owns, a daily snapshot.
-  - `github_events`: the owner's public events (GitHub keeps the last 90 days, at most 300).
+  - `github_events`: up to 300 public events from the past 30 days exposed by the [GitHub Events API](https://docs.github.com/en/rest/activity/events).
 - Daily at 03:10 UTC from the jobs queue (`platform-jobs-worker` job `github-activity`), plus manual
   `workflow_dispatch`.
 
@@ -39,12 +39,18 @@ with `gh`.
   duplicates by `source_record_id`.
 - **Bounds**: at most 10 pages of 100 repositories and 3 pages of 100 events. A run makes about
   7 requests and about 6 R2 Class A writes, far below the ADR-0013 §7 trigger (300 k/month).
+  An empty repository listing or pagination beyond its cap fails before any Bronze write.
 
 ## Failure and heartbeat
 
 - Exit `0` means ok. Exit `2` means an API, storage or contract error; only the exception type goes
   to the public log.
 - The workflow posts `monitor.bookchaowalit.com/heartbeat/github-activity` with `ok` and `failed`.
+  `ok: true` also requires a `bronze_snapshot` with the UTC observation day and dataset counts.
+  The capture reads the committed manifest and Parquet again and checks the bytes, checksum,
+  record count, record IDs, event times and payloads against GitHub's response for each nonempty
+  dataset. An unchanged response reuses its committed batch and may be verified on another day.
+  Zero public events after a successful read is a valid observation with no events part to check.
   The uptime Worker alerts when a run reports a failure or when no run arrives for 26 h.
 
 ## Tests

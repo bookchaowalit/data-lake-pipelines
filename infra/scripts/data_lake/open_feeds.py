@@ -17,8 +17,8 @@ writes however many feeds the registry holds. Only counts, feed ids and object k
 (public log).
 
 Subcommands: ``run`` (default), ``check`` (validate the registry offline), ``probe`` (fetch feeds and
-report status + item counts without touching the lake), ``import-opml`` (print registry rows for the
-feeds of an OPML file).
+report status + item counts without touching the lake), ``report`` (recent items),
+``freshness`` (per-feed observations in Bronze), and ``import-opml`` (print registry rows).
 """
 
 from __future__ import annotations
@@ -81,6 +81,8 @@ TITLE_CAP = 500
 SUMMARY_CAP = 2000
 LINK_CAP = 2048
 DUE_SLACK = timedelta(minutes=10)
+FRESHNESS_GRACE = timedelta(minutes=25)  # Open Feeds capture job timeout.
+FRESHNESS_LOOKBACK_DAYS = 14  # Covers two cycles of the longest registered cadence.
 FAIL_RATIO = 0.5
 RETRY_PAUSE_SECONDS = 3.0
 TRANSIENT = (
@@ -912,6 +914,10 @@ def fetch_feed(
         )
         answered = resp.status
         if resp.status == 304:
+            if not headers or resp.final_url != validator_url:
+                raise FeedError(
+                    "HTTP 304 without a matching conditional request", status=304
+                )
             return done(
                 "not-modified",
                 http_status=304,
@@ -1121,6 +1127,11 @@ def build_rows(
                 "category": feed.category,
                 "fetched_at": fetched_at,
                 "status": res.status,
+                **(
+                    {"validated_not_modified": True}
+                    if res.status == "not-modified"
+                    else {}
+                ),
                 "http_status": res.http_status,
                 "error": res.error,
                 "items_seen": len(res.items),
@@ -1237,8 +1248,10 @@ def capture(
     budget: float = RUN_BUDGET_SECONDS,
 ) -> dict[str, Any]:
     from data_lake.ingest import ingest_records
+    from data_lake.storage import ObjectStore
+    from data_lake.verify_bronze import verify_public_batch
 
-    now = now or _now()
+    now = (now or _now()).astimezone(timezone.utc)
     fetched_at = now.isoformat(timespec="seconds")
     lake = lake_fingerprint(data_lake_uri)
     state = read_state(state_path, lake, _legacy_fingerprint(data_lake_uri))
@@ -1268,7 +1281,9 @@ def capture(
         "items_new": len(items),
         "items_skipped": sum(r.skipped for r in results),
         "items_truncated": sum(r.truncated for r in results),
-        "failed_feeds": sorted(r.feed.id for r in results if r.status == "error"),
+        "failed_feeds": sorted(
+            r.feed.id for r in results if r.status in ("error", "robots-denied")
+        ),
         "feeds_failing": failing,
         "feeds_enabled": len(enabled),
     }
@@ -1284,15 +1299,30 @@ def capture(
         privacy_class="public",
         retention_class="operational",
     )
-    for dataset, rows, meta in (
-        (DATASET_ITEMS, items, {"provider": SOURCE, "registry": "open-feeds.yaml"}),
-        (DATASET_RUNS, runs, {"provider": SOURCE}),
-    ):
-        for batch in batches(rows):
-            res = ingest_records(batch, dataset=dataset, metadata=meta, **common)
-            manifests.setdefault(dataset, []).append(res["manifest_key"])
-    # State last: if this write fails the next run re-sends the same items, and Silver keeps one row
-    # per `id` (source_record_id), so the worst case is a duplicate Bronze row, never a lost item.
+    if runs:
+        store = ObjectStore(data_lake_uri)
+        for dataset, rows, meta in (
+            (DATASET_ITEMS, items, {"provider": SOURCE, "registry": "open-feeds.yaml"}),
+            (DATASET_RUNS, runs, {"provider": SOURCE}),
+        ):
+            for batch in batches(rows):
+                res = ingest_records(batch, dataset=dataset, metadata=meta, **common)
+                verify_public_batch(
+                    store,
+                    res,
+                    batch,
+                    source=SOURCE,
+                    domain=DOMAIN,
+                    dataset=dataset,
+                    event_time_field="fetched_at",
+                )
+                manifests.setdefault(dataset, []).append(res["manifest_key"])
+        report["bronze_snapshot"] = {
+            "observed_at": fetched_at,
+            "datasets": {DATASET_ITEMS: len(items), DATASET_RUNS: len(runs)},
+        }
+    # Advance the state only after every batch is committed and readable. A retry can re-send rows,
+    # and Silver keeps one row per `id` (source_record_id).
     # Rows of feeds removed from the registry are dropped here (the full registry decides, never
     # an --only selection).
     known = {f.id for f in feeds}
@@ -1382,6 +1412,8 @@ def committed_parts(
     dataset: str,
     days: int | None = None,
     manifests: dict[str, bytes] | None = None,
+    *,
+    strict: bool = False,
 ) -> list[str]:
     """Parquet parts of `dataset` that a commit manifest names (ADR-0001: the manifest is the commit
     marker, so a part left by a run that stopped before its manifest is never read). Pass the
@@ -1391,22 +1423,43 @@ def committed_parts(
     store = ObjectStore(data_lake_uri)
     if manifests is None:
         manifests = store.get_prefix(f"control/manifests/source={SOURCE}/")
-    cutoff = None
-    if days is not None:
-        cutoff = (_now() - timedelta(days=days + 1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    cutoff = _now() - timedelta(days=days + 1) if days is not None else None
+    cutoff_text = cutoff.strftime("%Y-%m-%dT%H:%M:%SZ") if cutoff and not strict else None
     parts = []
     for key, body in sorted(manifests.items()):
         if "/batch_id=" not in key or not key.endswith(".json"):
             continue
         try:
             manifest = json.loads(body)
-        except ValueError:
+        except ValueError as exc:
+            if strict:
+                raise ValueError("invalid Open Feeds manifest JSON") from exc
             continue
+        if not isinstance(manifest, dict):
+            raise ValueError("Open Feeds manifest must be an object")
         if manifest.get("domain") != DOMAIN or manifest.get("dataset") != dataset:
             continue
-        if cutoff and str(manifest.get("received_at") or "") < cutoff:
+        received_at = manifest.get("received_at")
+        if strict:
+            if not isinstance(received_at, str):
+                raise ValueError("Open Feeds manifest has no receipt time")
+            receipt = datetime.fromisoformat(received_at)
+            if receipt.tzinfo is None:
+                raise ValueError("Open Feeds manifest receipt time has no timezone")
+            if cutoff and receipt < cutoff:
+                continue
+        elif cutoff_text and str(received_at or "") < cutoff_text:
             continue
-        bronze_key = (manifest.get("bronze") or {}).get("key")
+        part = manifest.get("bronze") or {}
+        if not isinstance(part, dict):
+            raise ValueError("Open Feeds manifest part must be an object")
+        bronze_key = part.get("key")
+        if strict and (
+            not isinstance(bronze_key, str)
+            or not bronze_key.startswith(f"bronze/domain={DOMAIN}/dataset={dataset}/")
+            or not bronze_key.endswith(".parquet")
+        ):
+            raise ValueError("Open Feeds manifest does not name a dataset part")
         if bronze_key:
             uri = store.object_uri(bronze_key)
             parts.append(
@@ -1443,6 +1496,106 @@ WITH r AS (SELECT json_extract_string(payload_json, '$.feed_id') AS feed_id,
 SELECT feed_id, error, http_status, streak FROM r WHERE status IN ('error', 'robots-denied')
 ORDER BY streak DESC, feed_id
 """
+
+
+RUNS_FRESHNESS = """
+WITH observations AS (
+  SELECT json_extract_string(payload_json, '$.feed_id') AS feed_id,
+         json_extract_string(payload_json, '$.status') AS status,
+         TRY_CAST(json_extract_string(payload_json, '$.fetched_at') AS TIMESTAMPTZ) AS fetched_at,
+         TRY_CAST(json_extract_string(payload_json, '$.http_status') AS INTEGER) AS http_status,
+         TRY_CAST(json_extract_string(payload_json, '$.consecutive_errors') AS INTEGER) AS streak,
+         coalesce(json_extract(payload_json, '$.validated_not_modified') = JSON 'true', false) AS validated_304,
+         received_at, payload_json
+  FROM lake_table
+  WHERE source = 'open-feeds' AND domain = 'open-data' AND dataset = 'feed_runs'
+        AND privacy_class = 'public'
+),
+attempts AS (
+  SELECT feed_id, status, fetched_at, http_status, streak,
+         status = 'ok' OR (status = 'not-modified' AND validated_304) AS success_confirmed
+  FROM observations
+  WHERE fetched_at BETWEEN ? AND ? AND status IN ('ok', 'not-modified', 'error', 'robots-denied')
+  QUALIFY row_number() OVER (
+    PARTITION BY feed_id, fetched_at
+    ORDER BY received_at DESC, (status IN ('error', 'robots-denied')) DESC, payload_json DESC
+  ) = 1
+)
+SELECT *,
+       max(fetched_at) FILTER (WHERE success_confirmed) OVER (PARTITION BY feed_id) AS last_success_at
+FROM attempts
+QUALIFY row_number() OVER (PARTITION BY feed_id ORDER BY fetched_at DESC) = 1
+"""
+
+
+def freshness(feeds: Iterable[Feed], data_lake_uri: str) -> dict[str, Any]:
+    """Compare recorded feed attempts and confirmed successes to the configured cadence."""
+    from data_lake.query import query_parquet
+
+    uri = data_lake_uri.strip()
+    if not uri:
+        raise ValueError("Lake URI is required")
+    now = _now()
+    window_start = now - timedelta(days=FRESHNESS_LOOKBACK_DAYS)
+    active = sorted((feed for feed in feeds if feed.enabled), key=lambda feed: feed.id)
+    parts = (
+        committed_parts(uri, DATASET_RUNS, FRESHNESS_LOOKBACK_DAYS, strict=True)
+        if active
+        else []
+    )
+    observations = (
+        query_parquet(parts, RUNS_FRESHNESS, [window_start, now]) if parts else []
+    )
+    latest = {row["feed_id"]: row for row in observations}
+    counts = dict.fromkeys(("fresh", "overdue", "no-success", "unobserved"), 0)
+    result = []
+    for feed in active:
+        observed = latest.get(feed.id)
+        last_success = observed["last_success_at"] if observed else None
+        max_age = timedelta(hours=feed.every_hours) + FRESHNESS_GRACE
+        last_attempt = None
+        attempt_overdue = None
+        if observed is None:
+            status = "unobserved"
+        else:
+            fetched_at = observed["fetched_at"].astimezone(timezone.utc)
+            last_attempt = {
+                "at": fetched_at.isoformat(),
+                **{
+                    field: observed[field]
+                    for field in (
+                        "status",
+                        "http_status",
+                        "streak",
+                        "success_confirmed",
+                    )
+                },
+            }
+            attempt_overdue = fetched_at + max_age < now
+            if last_success is None:
+                status = "no-success"
+            else:
+                status = "overdue" if last_success + max_age < now else "fresh"
+        counts[status] += 1
+        result.append(
+            {
+                "feed_id": feed.id,
+                "every_hours": feed.every_hours,
+                "freshness": status,
+                "last_success_at": last_success.astimezone(timezone.utc).isoformat()
+                if last_success
+                else None,
+                "last_attempt": last_attempt,
+                "attempt_overdue": attempt_overdue,
+            }
+        )
+    return {
+        "as_of": now.isoformat(),
+        "window_start": window_start.isoformat(),
+        "grace_minutes": FRESHNESS_GRACE // timedelta(minutes=1),
+        "counts": counts,
+        "feeds": result,
+    }
 
 
 def report(
@@ -1550,6 +1703,15 @@ def build_parser() -> argparse.ArgumentParser:
     rp.add_argument("--days", type=int, default=7)
     rp.add_argument("--search")
     rp.add_argument("--limit", type=int, default=30)
+    fr = sub.add_parser(
+        "freshness",
+        help="read feed observations from Bronze and compare to their cadences",
+    )
+    fr.add_argument(
+        "--data-lake-uri",
+        default=os.environ.get("SOLO_EMPIRE_DATA_LAKE_URI", DEFAULT_LAKE_URI),
+    )
+    fr.add_argument("--only", help="comma-separated feed ids")
     pr = sub.add_parser(
         "probe", help="fetch feeds and print status + item counts (no lake)"
     )
@@ -1591,7 +1753,16 @@ def main(
     head = 2 if argv[:1] == ["--registry"] else 0
     if not (
         set(argv[head : head + 1])
-        & {"run", "check", "probe", "report", "import-opml", "-h", "--help"}
+        & {
+            "run",
+            "check",
+            "probe",
+            "report",
+            "freshness",
+            "import-opml",
+            "-h",
+            "--help",
+        }
     ):
         argv.insert(head, "run")
     args = parser.parse_args(argv)
@@ -1622,6 +1793,10 @@ def main(
             )
             return 0
         feeds = load_registry(args.registry)
+        if cmd == "freshness":
+            result = freshness(_select(feeds, args.only), args.data_lake_uri)
+            print(json.dumps(result, ensure_ascii=False, indent=1))
+            return 0
         if cmd == "check":
             kinds: defaultdict[str, int] = defaultdict(int)
             for f in feeds:
@@ -1673,9 +1848,10 @@ def main(
     print(json.dumps(result, indent=2, sort_keys=True))
     attempted = result["feeds_due"] - result["feeds_deferred"]
     enabled = result["feeds_enabled"]
+    failed = result["errors"] + result["robots_denied"]
     if result["feeds_due"] and not attempted:
         return 3  # feeds were due but none finished (stalled or out of budget): not a healthy run
-    if (attempted and result["errors"] / attempted > FAIL_RATIO) or (
+    if (attempted and failed / attempted > FAIL_RATIO) or (
         enabled and result["feeds_failing"] / enabled > FAIL_RATIO
     ):
         # Most feeds failing (this run, or on their latest fetch when nothing was due) = the runner

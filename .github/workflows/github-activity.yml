@@ -24,6 +24,7 @@ jobs:
     timeout-minutes: 15
     outputs:
       exit_code: ${{ steps.capture.outputs.exit_code }}
+      bronze_evidence: ${{ steps.capture.outputs.bronze_evidence }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -52,13 +53,28 @@ jobs:
           DATA_LAKE_CLOUD_WRITE_ENABLED: "true"
           SOLO_EMPIRE_DATA_LAKE_URI: ${{ secrets.JOB_DATA_LAKE_URI }}
         run: |
+          set -o pipefail
           set +e
           .venv/bin/python infra/scripts/data_lake/github_activity.py --require-cloud > "$RUNNER_TEMP/result.json" 2> "$RUNNER_TEMP/stderr.log"
           code=$?
           set -e
-          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          if [ "$code" -eq 0 ]; then
+            if evidence=$(jq -sce '
+              select(length == 1) | .[0] | select(.status == "captured")
+              | .bronze_snapshot
+              | select(.snapshot_date | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$"))
+              | select((.datasets | keys) == ["github_events", "github_repos"])
+              | select(.datasets.github_repos | type == "number" and . == floor and . >= 1 and . <= 1000)
+              | select(.datasets.github_events | type == "number" and . == floor and . >= 0 and . <= 300)
+            ' "$RUNNER_TEMP/result.json"); then
+              printf 'bronze_evidence=%s\n' "$evidence" >> "$GITHUB_OUTPUT"
+            else
+              code=2
+            fi
+          fi
+          printf 'exit_code=%s\n' "$code" >> "$GITHUB_OUTPUT"
           # Status, counts and manifest keys only (public log).
-          jq '{status, error, datasets}' "$RUNNER_TEMP/result.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          jq '{status, error, datasets, bronze_snapshot}' "$RUNNER_TEMP/result.json" | tee -a "$GITHUB_STEP_SUMMARY"
           exit $code
 
   heartbeat:
@@ -71,9 +87,10 @@ jobs:
         env:
           HEARTBEAT_TOKEN: ${{ secrets.HEARTBEAT_TOKEN }}
           CODE: ${{ needs.capture.outputs.exit_code }}
+          BRONZE_EVIDENCE: ${{ needs.capture.outputs.bronze_evidence }}
         run: |
-          if [ "$CODE" = "0" ]; then
-            body='{"ok":true,"failed":[]}'
+          if [ "$CODE" = "0" ] && [ -n "$BRONZE_EVIDENCE" ]; then
+            body=$(jq -cn --argjson proof "$BRONZE_EVIDENCE" '{ok:true,failed:[],bronze_snapshot:$proof}')
           else
             body='{"ok":false,"failed":["github-activity"]}'
           fi

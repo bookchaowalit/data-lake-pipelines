@@ -90,9 +90,93 @@ def select_items(payload, now, *, open_only=False, query='', max_age_hours=72, s
     return selected
 
 
+def capture_target(product):
+    repo = product_path(product['local_path']).resolve()
+    if not repo.is_relative_to(WORKSPACE.resolve()):
+        raise ValueError('product outside portfolio boundary')
+    return repo, product['id'].replace('-', '_')
+
+
+def read_checkout_config(path, repo):
+    try:
+        if path.is_file() and path.resolve().is_relative_to(repo):
+            value = json.loads(path.read_text(encoding='utf-8'))
+            if isinstance(value, dict):
+                return value
+    except (OSError, RuntimeError, ValueError):
+        pass
+    return {}
+
+
+def check_product_routes(product, source_ids):
+    try:
+        repo, package_name = capture_target(product)
+        if not repo.is_dir():
+            return 'missing-checkout', source_ids
+        package = repo / 'src' / package_name
+        runner = package / 'capture.py'
+        if not runner.is_file() or not runner.resolve().is_relative_to(repo):
+            return 'missing-runner', source_ids
+    except ValueError:
+        return 'outside-workspace', source_ids
+    except (OSError, RuntimeError):
+        return 'checkout-unavailable', source_ids
+
+    registration = read_checkout_config(repo / 'sources.json', repo)
+    registered = registration.get('enabled_sources')
+    if registration.get('network_enabled') is not True or not isinstance(registered, list):
+        return 'invalid-registration', source_ids
+    base_id = read_checkout_config(package / 'source.json', repo).get('id')
+    if not isinstance(base_id, str) or not base_id:
+        return 'invalid-source-config', source_ids
+
+    invalid = []
+    for source_id in source_ids:
+        selected = base_id if source_id is None else source_id
+        if selected not in registered:
+            invalid.append(source_id)
+        elif selected != base_id:
+            config = read_checkout_config(package / f'source-{selected}.json', repo)
+            if config.get('id') != selected:
+                invalid.append(source_id)
+    return ('unready-sources' if invalid else 'ready'), invalid
+
+
+def portfolio_preflight(products):
+    """Check local routes without importing product packages or running capture."""
+    workspace_ready = (WORKSPACE / 'github').is_dir()
+    rows = []
+    for product in products:
+        source_ids = product.get('enabled_source_ids') or [None]
+        status, invalid = (
+            check_product_routes(product, source_ids)
+            if workspace_ready else ('workspace-unavailable', source_ids)
+        )
+        rows.append({
+            'product_id': product['id'],
+            'status': status,
+            'sources_expected': len(source_ids),
+            'sources_ready': len(source_ids) - len(invalid),
+            'unready_source_ids': invalid,
+        })
+    ready_count = sum(row['status'] == 'ready' for row in rows)
+    status = 'ready' if ready_count == len(rows) else 'blocked'
+    return {
+        'contract': 'discovery.portfolio.preflight.v1',
+        'status': status if workspace_ready else 'workspace-unavailable',
+        'summary': {
+            'products_expected': len(rows),
+            'products_ready': ready_count,
+            'sources_expected': sum(row['sources_expected'] for row in rows),
+            'sources_ready': sum(row['sources_ready'] for row in rows),
+        },
+        'products': rows,
+    }
+
+
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=['acquire','list','queue','status','coverage'])
+    parser.add_argument('command', choices=['acquire','list','queue','status','coverage','preflight'])
     parser.add_argument('--domain')
     parser.add_argument('--state', choices=['observed-live', 'adapter-capable', 'source-registration-required'])
     parser.add_argument('--query',default='')
@@ -106,6 +190,11 @@ def main(argv=None):
         parser.error('--starting-within-days must be nonnegative')
     if args.upcoming_within_days is not None and args.upcoming_within_days < 0:
         parser.error('--upcoming-within-days must be nonnegative')
+    if args.command in {'coverage', 'preflight'} and any((
+        args.query, args.open_only, args.profile, args.deadline_within_days is not None,
+        args.starting_within_days is not None, args.upcoming_within_days is not None,
+    )):
+        parser.error(f'{args.command} does not accept record filters')
     if args.command == 'queue' and args.starting_within_days is not None and args.upcoming_within_days is not None:
         parser.error('queue accepts one of --upcoming-within-days or --starting-within-days')
     if args.command == 'queue' and args.upcoming_within_days is None:
@@ -115,14 +204,16 @@ def main(argv=None):
     if args.command == 'coverage':
         registry=json.loads(CATEGORY_REGISTRY.read_text())
         output=category_coverage(registry, domain=args.domain, state=args.state)
-        if args.query or args.open_only or args.profile or args.deadline_within_days is not None or args.starting_within_days is not None or args.upcoming_within_days is not None:
-            parser.error('coverage does not accept record filters')
         print(json.dumps(output,indent=2,ensure_ascii=False))
         return 0
     if args.state is not None:
         parser.error('--state requires the coverage command')
     products=[p for p in manifest['products'] if p.get('live_sources_enabled') and (not args.domain or p['domain']==args.domain)]
     if not products:parser.error('no enabled source pilot for this domain')
+    if args.command == 'preflight':
+        output = portfolio_preflight(products)
+        print(json.dumps(output, indent=2))
+        return 0 if output['status'] == 'ready' else 1
     result={'contract':'discovery.portfolio.v1','command':args.command,'sources':[],'items':[]}
     now=datetime.now(timezone.utc)
     if args.profile:
@@ -132,12 +223,11 @@ def main(argv=None):
         profile = load_profile(profile_path)
     else:
         profile = None
+    runtime_root = Path((os.environ.get('SOLO_DATA_LAKE_ROOT') or '').strip() or ROOT).expanduser().resolve()
     for product in products:
-        repo=product_path(product['local_path']).resolve()
-        if not repo.is_relative_to(WORKSPACE.resolve()):
-            raise ValueError('product outside portfolio boundary')
+        repo, package_name = capture_target(product)
         command='records' if args.command in {'list','queue'} else args.command
-        module=product['id'].replace('-','_')+'.capture'
+        module=package_name+'.capture'
         source_ids=product.get('enabled_source_ids') or [None]
         for source_id in source_ids:
             invocation=[sys.executable,'-m',module,command,'--lake',str(repo/'data/lake'),'--state-dir',str(repo/'data/control')]
@@ -151,6 +241,7 @@ def main(argv=None):
                         **os.environ,
                         'PYTHONPATH':str(repo/'src'),
                         'PYTHONIOENCODING':'utf-8',
+                        'SOLO_DATA_LAKE_ROOT':str(runtime_root),
                     },
                     capture_output=True,
                     text=True,
