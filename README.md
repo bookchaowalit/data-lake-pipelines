@@ -56,6 +56,18 @@ career-job-scraper (Track B, "17 */6")      → Bronze job_postings
   (workflow `collate-probe.yml` กดรันเอง); `viable: false` = ปิด P4 ใช้ YAML catalog ต่อ; dry run กับ DuckDB: query คอลัมน์ล้ม (`pg_get_serial_sequence`) และ query partition ล้ม (`pg_partitioned_table`) ซึ่ง connector จะทิ้งตารางนั้น
 - lineage: `lake.silver-job-postings` → `lake.gold-jobs-marts` → `consumer.jobs-insights-site` ใน metadata catalog ของ architecture-docs
 
+### นำเข้าประวัติการสมัครงานที่ยืนยันแล้ว
+
+ใช้ export `confirmed-application.v1` และไฟล์ tracker ที่มีอยู่แล้วในพื้นที่ส่วนตัว คำสั่งคืนจำนวนรายการใหม่สำหรับตรวจทาน เติม `--apply` เมื่อพร้อมเขียนไฟล์เดิม
+
+```bash
+python3 infra/scripts/opportunities/import_job_applications.py \
+  --input /path/to/confirmed_applications.json \
+  --tracker /path/to/private/JOB-TRACKER.md
+```
+
+ถ้ากำหนด `SOLO_OPPORTUNITIES_ROOT` ไว้แล้ว คำสั่งยังอ่าน `docs/applications/JOB-TRACKER.md` จากตำแหน่งนั้นได้ เมื่อระบุ `--tracker` คำสั่งจะใช้ไฟล์นั้น การเขียนใช้ lock ข้างไฟล์และแทนที่ tracker หลังสร้างเนื้อหาเสร็จ
+
 ## Event plane: Kafka → Bronze (ADR-0008 M4)
 
 ```text
