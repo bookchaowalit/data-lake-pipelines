@@ -97,7 +97,7 @@ jobs:
       fail-fast: false
       matrix:
         site: [jobs, news, property, sales]
-    uses: bookchaowalit/platform-ci-workflows/.github/workflows/design-floor.yml@3c5e72882cb0f65269df2903d38c891004f2cdd9 # v1.6.11
+    uses: bookchaowalit/platform-ci-workflows/.github/workflows/design-floor.yml@44f839d54c30b968234e0b030a9da414662d3dbe # v1.7.0
     with:
       working-directory: infra/bi/${{ matrix.site }}
       build-command: |
