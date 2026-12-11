@@ -39,12 +39,13 @@ BANGKOK = timezone(timedelta(hours=7))
 
 OUTPUT_TAB = "AI Summaries"
 LATEST_TAB = "AI Summaries Latest"
+CHIEF_SOURCE_TAB = "All Findings"
 OUTPUT_HEADER = [
     "tab", "summary_date", "window", "rows_considered", "summary_th", "top_items", "candidate_tasks",
     "deadlines", "model", "run_id", "tokens_in", "tokens_out", "cost_usd", "status", "error",
 ]
 FINDING_TABS = (
-    "All Findings", "Chief Market Strategist", "Chief Intelligence Officer", "Chief Oppotunities",
+    CHIEF_SOURCE_TAB, "Chief Market Strategist", "Chief Intelligence Officer", "Chief Oppotunities",
     "Chief Business Builder", "Chief Finance", "Chief SME Operations", "Chief Property",
     "Chief Health & Lifestyle", "Chief Career", "Chief of Staff", "Chief Social Media",
 )
@@ -242,9 +243,22 @@ class GoogleSheets:
                       json={"values": rows})
 
     def replace(self, title: str, rows: list[list[str]]) -> None:
-        self._request("POST", f"{self.base}/values/{quote(_a1(title))}:clear", json={})
-        self._request("PUT", f"{self.base}/values/{quote(_a1(title) + '!A1')}",
-                      params={"valueInputOption": "RAW"}, json={"values": rows})
+        metadata = self._request("GET", self.base, params={
+            "ranges": _a1(title), "fields": "sheets.properties(sheetId,title)",
+        })
+        sheet_id = next(
+            (sheet["properties"]["sheetId"] for sheet in metadata.get("sheets", [])
+             if sheet["properties"]["title"] == title),
+            None,
+        )
+        if type(sheet_id) is not int:
+            raise RuntimeError("sheets_replace_target_missing")
+        values = [{"values": [{"userEnteredValue": {"stringValue": cell}} if cell else {} for cell in row]}
+                  for row in rows]
+        # A full-grid range also clears values beyond the replacement rows in the same update.
+        self._request("POST", f"{self.base}:batchUpdate", json={"requests": [{"updateCells": {
+            "range": {"sheetId": sheet_id}, "fields": "userEnteredValue", "rows": values,
+        }}]})
 
 
 def google_access_token(service_account: dict[str, Any], http: httpx.Client) -> str:
@@ -666,6 +680,7 @@ def validate_answer(content: str, allowed_links: set[str], denylist: Sequence[st
 class RunResult:
     rows: list[list[str]] = field(default_factory=list)
     exit_code: int = 0
+    chief_findings_source: dict[str, str | None] | None = None
 
 
 def _log(**fields: Any) -> None:
@@ -1007,6 +1022,33 @@ def assign_owners(answer: dict[str, Any], tab: str, owners: Sequence[str], rows:
     return answer
 
 
+def _chief_findings_observation(
+    source: tuple[list[str], list[Row]] | None, denylist: Sequence[str], now: datetime,
+) -> dict[str, str | None]:
+    observed_at = now.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    evidence: dict[str, str | None] = {
+        "observed_at": observed_at, "status": "missing_source", "latest_logged_date": None,
+    }
+    if source is None:
+        return evidence
+    header, rows = source
+    column = next((name for name in header if name.casefold() == "date logged"), None)
+    if column is None:
+        evidence["status"] = "missing_date_column"
+        return evidence
+    evidence["status"] = "observed"
+    latest = ""
+    for row in rows:
+        stamp = _row_time(row.cells.get(column, ""))
+        if stamp is None or stamp > now:
+            continue
+        day = stamp.astimezone(BANGKOK).date().isoformat()
+        if latest < day and not _contains_term(_row_line(row), denylist):
+            latest = day
+    evidence["latest_logged_date"] = latest or None
+    return evidence
+
+
 def run(sheets: Sheets, gateway: Gateway, denylist: Sequence[str], *, now: datetime,
         dry_run: bool = False, only_tabs: Sequence[str] = ()) -> RunResult:
     denylist = tuple(normalize_text(term) for term in denylist if normalize_text(term))
@@ -1040,8 +1082,12 @@ def run(sheets: Sheets, gateway: Gateway, denylist: Sequence[str], *, now: datet
 
     if not stopped:
         values = sheets.read(tabs)
+        findings = parse_rows(values[CHIEF_SOURCE_TAB]) if CHIEF_SOURCE_TAB in values else None
+        if not only_tabs:
+            result.chief_findings_source = _chief_findings_observation(findings, denylist, now)
         for index, tab in enumerate(tabs):
-            header, rows = parse_rows(values.get(tab, []))
+            header, rows = (findings if tab == CHIEF_SOURCE_TAB and findings is not None
+                            else parse_rows(values.get(tab, [])))
             window_rows, mark = select_new_rows(tab, header, rows, marks.get(tab), now)
             last = max([1] + [r.number for r in rows])
             window = format_window(window_rows[0].number - 1 if window_rows else last, last, mark)
@@ -1105,27 +1151,25 @@ def _service_account(raw: str) -> dict[str, Any]:
         raise RuntimeError("GOOGLE_SERVICE_ACCOUNT_JSON is not valid key JSON or a readable file") from None
 
 
-def _post_heartbeat(ok: bool) -> None:
+def _post_heartbeat(result: RunResult) -> None:
     token = os.environ.get("HEARTBEAT_TOKEN", "").strip()
     if not token:
         return
+    ok = result.exit_code == 0
+    payload: dict[str, Any] = {"ok": ok, "failed": [] if ok else ["sheet-summaries"]}
+    if result.chief_findings_source is not None:
+        payload["chief_findings_source"] = result.chief_findings_source
     try:
-        httpx.post(HEARTBEAT_URL, timeout=15, json={"ok": ok, "failed": [] if ok else ["sheet-summaries"]},
-                   headers={"Authorization": f"Bearer {token}", "User-Agent": "sheet-summaries/1"})
+        response = httpx.post(HEARTBEAT_URL, timeout=15, json=payload,
+                              headers={"Authorization": f"Bearer {token}", "User-Agent": "sheet-summaries/1"})
+        response.raise_for_status()
+    except httpx.HTTPStatusError as exc:
+        _log(event="heartbeat", status="error", error=f"http_{exc.response.status_code}")
     except httpx.HTTPError:
         _log(event="heartbeat", status="error")
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Daily Thai AI summaries for the Chief Findings Warehouse sheet.")
-    parser.add_argument("--dry-run", action="store_true", help="print the would-be AI Summaries rows; write nothing")
-    parser.add_argument("--fixture", help="read tabs from this JSON file ({tab: [[cells]]}) instead of Google")
-    parser.add_argument("--fake-gateway", action="store_true", help="answer from the rows without calling the gateway")
-    parser.add_argument("--tab", action="append", default=[], help="only this tab (repeatable)")
-    args = parser.parse_args(argv)
-    if args.fixture and not args.dry_run:
-        parser.error("--fixture is for --dry-run only")
-
+def _summaries(args: argparse.Namespace) -> RunResult:
     denylist = load_denylist(os.environ.get("CLIENT_DENYLIST_PATH"))
     with httpx.Client() as google_http, httpx.Client(base_url=os.environ.get("AI_GATEWAY_URL", GATEWAY_URL)) as gw_http:
         sheets: Sheets
@@ -1136,12 +1180,30 @@ def main(argv: Sequence[str] | None = None) -> int:
             sheets = GoogleSheets(os.environ.get("SHEET_SUMMARIES_SPREADSHEET_ID", SPREADSHEET_ID),
                                   google_access_token(account, google_http), google_http)
         gateway: Gateway = FakeGateway() if args.fake_gateway else GatewayClient(gw_http, os.environ["AI_GATEWAY_TOKEN"])
-        result = run(sheets, gateway, denylist, now=datetime.now(timezone.utc), dry_run=args.dry_run,
-                     only_tabs=args.tab)
+        return run(sheets, gateway, denylist, now=datetime.now(timezone.utc), dry_run=args.dry_run,
+                   only_tabs=args.tab)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Daily Thai AI summaries for the Chief Findings Warehouse sheet.")
+    parser.add_argument("--dry-run", action="store_true", help="print the would-be AI Summaries rows; write nothing")
+    parser.add_argument("--fixture", help="read tabs from this JSON file ({tab: [[cells]]}) instead of Google")
+    parser.add_argument("--fake-gateway", action="store_true", help="answer from the rows without calling the gateway")
+    parser.add_argument("--tab", action="append", default=[], help="only this tab (repeatable)")
+    args = parser.parse_args(argv)
+    if (args.fixture or args.fake_gateway) and not args.dry_run:
+        parser.error("--fixture and --fake-gateway require --dry-run")
+    publish = not args.dry_run and not args.tab
+    try:
+        result = _summaries(args)
+    except Exception:
+        if publish:
+            _post_heartbeat(RunResult(exit_code=1))
+        raise
     if args.dry_run:
         print(json.dumps({"status": "dry-run", "header": OUTPUT_HEADER, "rows": result.rows}, ensure_ascii=False, indent=2))
-    else:
-        _post_heartbeat(result.exit_code == 0)
+    if publish:
+        _post_heartbeat(result)
     return result.exit_code
 
 
