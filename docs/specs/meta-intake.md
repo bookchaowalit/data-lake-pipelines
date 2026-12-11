@@ -130,9 +130,27 @@ tags and notes are joined). Re-running the cron on the same landing files writes
   - `x_intel.meta_posts`: rows whose `last_captured_at` is older than 365 days deleted;
   - raw `meta/raw/meta_capture/` files whose `date=` is more than 365 days old deleted.
   It logs counts only and never fails the lake run.
-- `#del` (a reply to the bot's confirmation) deletes that capture everywhere at the next cron run: the curated
-  row, its landing JSON and images, and its raw files (one per message, so nothing is rewritten). The capture id goes to `x_intel.meta_deleted` (id and time only) so a later landing or replay of the same
-  capture is refused.
+- `#del` (a reply to the bot's confirmation) removes the exact capture and its landing JSON, images and
+  raw files at the next cron run. When the capture identifies a canonical Meta post, the drain also removes
+  copies of that post sent through the request's Telegram timestamp, including curated copies whose landing
+  files have expired, queued copies and older messages delivered later. Distinct captures sent after that
+  timestamp can enter the lake. When a row contains captures that should survive, the drain rebuilds it
+  in the same database transaction using only parts recorded in `meta_parts`. A matching landing manifest
+  can recover a checkpointed part whose raw object is unavailable. New parts go through the normal raw
+  write and checkpoint steps on a successful drain or retry.
+- The drain commits affected capture IDs to `x_intel.meta_deleted` and the canonical URL hash and cutoff
+  time to `x_intel.meta_deleted_posts` before removing storage objects. Retries finish object cleanup and
+  refuse the same capture IDs. If the exact target has not arrived, its tombstone retains the original
+  request timestamp so a late target can establish the post guard. A transient failure reading either
+  landing snapshot stops the drain before cleanup or curation.
+- The first actual Meta post link supplies the canonical URL when a profile link is also present. A legacy
+  row can mix unrelated posts and acquire a canonical URL when a later album part arrives. The drain uses
+  each capture's own retained parts as post evidence. A newly recorded cutoff also checks older merged and
+  profile-keyed rows for aliases whose landing has expired. A row URL can supply missing evidence for a row that
+  contains just one capture. When surviving checkpointed parts cannot be recovered, the mixed row is removed
+  from silver and surviving capture IDs and any remaining objects are kept for recovery. An old exact
+  tombstone whose target and delete request have both expired still blocks that capture ID. Its original URL
+  cutoff cannot be recovered from the ID alone.
 
 ### Digest
 
@@ -180,7 +198,9 @@ Worker code, cron step, migration, digest section.
   the step deletes older ones it finds).
 - M10 with a clock 366 days after `captured_at`, `meta_retention` removes the curated row and its raw files;
   a 364-day-old capture is kept.
-- M11 `#del` removes the curated row, landing files and the raw row; replaying the same landing JSON is refused.
+- M11 `#del` removes the curated row, landing files and raw rows. Replaying the same capture or delivering
+  an older share of the same canonical post is refused, a later share can land, and an object-store retry
+  finishes cleanup after the deletion has been committed.
 
 ## Decisions (2026-11-11, owner delegated: "คุณคิดเลย")
 
@@ -189,6 +209,9 @@ Worker code, cron step, migration, digest section.
 2. **Author names: never for `surface = group`.** `#author` is ignored on group captures (the bot says so in
    its reply). On feed, page and profile captures `#author` is kept. Group members never agreed to be in the
    lake, and the post text is what matters for intel.
+   For a group part, the Worker discards the tag and its text before writing landing JSON. The drain applies
+   the same rule when it reads an older landing part. URLs from the line are retained as capture inputs.
+   Existing raw objects follow the retention policy above.
 3. **Digest: a section inside the X digest.** No extra messages, and the existing screens (denylist, host
    check, byte budget) apply unchanged. Revisit if Meta items pass 5 a day for a week.
 4. **v2 (Threads) waits for two weeks of v1 use.** Review on or after the 14th day from the first capture: if

@@ -168,11 +168,18 @@ def _value_streams(path: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any
 
 def load_records(registries: Path, catalog: Path) -> dict[str, list[dict[str, Any]]]:
     """Return the export rows per dataset; raises ValueError on a malformed source."""
+    data_sources = [_data_source(row) for row in _rows(registries / "data-sources.yaml", "flows")]
+    catalog_assets = [_asset(row) for row in _rows(catalog / "catalog.yaml", "assets")]
+    asset_ids = {asset["id"] for asset in catalog_assets}
+    for source in data_sources:
+        for asset_id in source["catalog_assets"]:
+            if not isinstance(asset_id, str) or asset_id not in asset_ids:
+                raise ValueError(f"data-sources.yaml: {source['id']} references unknown catalog asset {asset_id!r}")
     value_streams, value_stream_stages = _value_streams(registries / "business-capabilities.yaml")
     return {
-        "data_sources": [_data_source(row) for row in _rows(registries / "data-sources.yaml", "flows")],
+        "data_sources": data_sources,
         "systems": [_system(row) for row in _rows(registries / "online-systems.yaml", "systems")],
-        "catalog_assets": [_asset(row) for row in _rows(catalog / "catalog.yaml", "assets")],
+        "catalog_assets": catalog_assets,
         "lineage_edges": [_edge(row) for row in _rows(catalog / "lineage.yaml", "edges")],
         "capability_domains": [_domain(row) for row in _rows(registries / "business-capabilities.yaml", "domains")],
         "system_capabilities": _system_capabilities(registries / "business-capabilities.yaml"),

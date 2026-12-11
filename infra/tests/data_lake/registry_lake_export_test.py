@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "infra" / "scripts"))
@@ -58,6 +59,22 @@ class LoadRecordsTests(unittest.TestCase):
             {key: edge[key] for key in ("from_asset", "to_asset")},
             {"from_asset": "data-product.jobs", "to_asset": "consumer.portfolio-frontend"},
         )
+
+    def test_export_rejects_an_unknown_source_catalog_asset(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            registries = Path(temp_dir)
+            for path in REGISTRIES.iterdir():
+                (registries / path.name).write_bytes(path.read_bytes())
+            sources = registries / "data-sources.yaml"
+            sources.write_text(sources.read_text(encoding="utf-8").replace("data-product.jobs", "data-product.unknown"),
+                               encoding="utf-8")
+            lake = registries / "lake"
+            with patch("data_lake.registry_lake_export.ingest_records", return_value={
+                "manifest_key": "synthetic", "manifest_existed": False,
+            }) as ingest:
+                with self.assertRaisesRegex(ValueError, r"job-capture.*data-product\.unknown"):
+                    export(registries, CATALOG, lake.as_uri())
+                ingest.assert_not_called()
 
     def test_capability_rows(self):
         domains = [row["id"] for row in self.records["capability_domains"]]

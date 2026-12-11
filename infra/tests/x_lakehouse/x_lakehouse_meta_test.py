@@ -16,8 +16,11 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
+from unittest.mock import patch
 
 import httpx
+import pyarrow as pa
+import pyarrow.parquet as pq
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "infra" / "scripts"))
@@ -173,6 +176,29 @@ class LandingTests(unittest.TestCase):
             again = meta.land(store, "", deleted=set(), curated=set())
             self.assertEqual([p["raw_key"] for p in again], raw)
             self.assertEqual(meta.land(store, "", deleted=set(), curated={first[0]["raw_key"]}), [])  # M6
+
+    def test_group_author_tags_in_legacy_landing_never_enter_raw_parquet(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = LocalStore(Path(tmp))
+            group_link = "https://facebook.com/groups/1/posts/2"
+            profile_link = "https://facebook.com/profile.php?id=42"
+            landing(store, "", msg_id=1,
+                    text=f"Sample content {profile_link}\n{group_link}/#author keep this text\n"
+                         f"#author Synthetic Author {group_link}\n#AUTHOR Second Author\n#note keep this")
+            public_text = f"https://facebook.com/public/posts/3\n{group_link}\n#author Public Author"
+            landing(store, "", msg_id=2, text=public_text)
+            group, public = meta.land(store, "", deleted=set(), curated=set())
+            for part in (group, public):
+                with pa.BufferReader(store.read(part["raw_key"])) as reader:
+                    raw_text = pq.ParquetFile(reader).read(columns=["text"])["text"][0].as_py()
+                self.assertEqual(raw_text, part["text"])
+            self.assertNotRegex(group["text"], r"(?im)^#author|Synthetic Author|Second Author")
+            self.assertIn("Sample content", group["text"])
+            self.assertIn(profile_link, group["text"])
+            self.assertIn(group_link, group["text"])
+            self.assertIn(f"{group_link}/#author keep this text", group["text"])
+            self.assertIn("#note keep this", group["text"])
+            self.assertEqual(public["text"], public_text)
 
     def test_batches_fit_the_gateway_budget(self):
         posts = [{"platform": "facebook", "surface": "group", "text": "ก" * 5000} for _ in range(30)]
@@ -545,6 +571,242 @@ class PgTests(unittest.TestCase):
             self.store.put_new(k, v)
         self.run_meta()
         self.assertEqual(self.rows(), [])
+
+    def test_del_blocks_queued_and_late_old_shares_but_keeps_a_new_share(self):
+        url = "https://facebook.com/a/posts/1"
+        other_url = "https://facebook.com/a/posts/2"
+        profile = "https://facebook.com/profile.php?id=42"
+        cid = landing(self.store, "", msg_id=117, text="original", urls=[profile, url], images=[b"old"])
+        self.run_meta()
+        alias = landing(self.store, "", msg_id=118, text="queued", urls=[url + "?fbclid=x"], images=[b"queued"],
+                        when=NOW + timedelta(minutes=1))
+        landing(self.store, "", msg_id=119, kind="delete", target=cid, when=NOW + timedelta(minutes=2))
+        later = landing(self.store, "", msg_id=120, text="shared again", urls=[profile, url],
+                        when=NOW + timedelta(minutes=3))
+        unrelated = landing(self.store, "", msg_id=121, text="other post", urls=[profile, other_url],
+                            when=NOW + timedelta(minutes=1))
+        self.run_meta(now=NOW + timedelta(minutes=4))
+        late = landing(self.store, "", msg_id=122, text="late old delivery", urls=[url],
+                       when=NOW + timedelta(seconds=90))
+        self.run_meta(now=NOW + timedelta(minutes=5))
+        self.assertEqual({tuple(row["capture_ids"]) for row in self.rows()}, {(later,), (unrelated,)})
+        payload_keys = [k for k in self.store.list("meta") if "/meta_capture_del/" not in k]
+        for deleted in (cid, alias, late):
+            self.assertFalse([k for k in payload_keys if deleted in k])
+        with self.conn.cursor() as cur_:
+            cur_.execute("select capture_id from x_intel.meta_deleted")
+            self.assertEqual({row[0] for row in cur_.fetchall()}, {cid, alias, late})
+        self.conn.commit()
+
+    def test_del_before_first_drain_cleans_all_existing_shares_of_the_post(self):
+        url = "https://threads.com/@example/post/1"
+        first = landing(self.store, "", msg_id=123, text="first", urls=[url], images=[b"first"])
+        landing(self.store, "", msg_id=124, text="alias", urls=[url.replace("threads.com", "threads.net")],
+                when=NOW + timedelta(seconds=15))
+        landing(self.store, "", msg_id=125, kind="delete", target=first, when=NOW + timedelta(seconds=30))
+        self.run_meta(now=NOW + timedelta(minutes=1))
+        self.assertEqual(self.rows(), [])
+        self.assertEqual(self.store.list("meta/raw/meta_capture"), [])
+        self.assertEqual(self.store.list("meta/landing/meta_capture_media"), [])
+
+    def test_del_retries_r2_cleanup_after_committing_the_deletion(self):
+        url = "https://facebook.com/a/posts/3"
+        original = landing(self.store, "", msg_id=126, text="original", urls=[url], images=[b"x"])
+        self.run_meta()
+        queued = landing(self.store, "", msg_id=127, text="still queued", urls=[url], images=[b"x"],
+                         when=NOW + timedelta(seconds=15))
+        landing(self.store, "", msg_id=128, kind="delete", target=original, when=NOW + timedelta(seconds=30))
+        with patch.object(self.store, "delete", side_effect=OSError("temporary test store failure")):
+            with self.assertRaises(OSError):
+                self.run_meta(now=NOW + timedelta(minutes=1))
+
+        self.assertEqual(self.rows(), [])
+        with self.conn.cursor() as cur_:
+            cur_.execute("select capture_id from x_intel.meta_deleted")
+            self.assertEqual({row[0] for row in cur_.fetchall()}, {original, queued})
+        self.conn.commit()
+        self.run_meta(now=NOW + timedelta(minutes=2))
+        self.assertEqual(self.rows(), [])
+        self.assertEqual(self.store.list("meta/raw/meta_capture"), [])
+        self.assertEqual(self.store.list("meta/landing/meta_capture_media"), [])
+
+    def test_del_queued_target_finds_curated_alias_without_landing(self):
+        url = "https://facebook.com/a/posts/21"
+        original = landing(self.store, "", msg_id=201, urls=[url], when=NOW - timedelta(days=40))
+        self.run_meta(now=NOW - timedelta(days=40))
+        self.run_meta(now=NOW - timedelta(days=1))
+        self.assertEqual(self.store.list("meta/landing/meta_capture"), [])
+        queued = landing(self.store, "", msg_id=202, urls=[url + "?fbclid=x"])
+        landing(self.store, "", msg_id=203, kind="delete", target=queued, when=NOW + timedelta(seconds=1))
+
+        self.run_meta(now=NOW + timedelta(minutes=1))
+
+        self.assertEqual(self.rows(), [])
+        self.assertFalse(any(original in k for k in self.store.list("meta/raw")))
+
+    def test_del_late_request_rebuilds_already_curated_new_share(self):
+        url = "https://facebook.com/a/posts/22"
+        original = landing(self.store, "", msg_id=204, text="old text\n#note Old note\n#old", urls=[url], images=[b"old"])
+        later = landing(self.store, "", msg_id=206, text="new text\n#note New note\n#new", urls=[url], images=[b"new"],
+                        when=NOW + timedelta(seconds=30))
+        self.run_meta(now=NOW + timedelta(minutes=1))
+        for k in self.store.list("meta/landing/meta_capture"):
+            self.store.delete(k)
+        landing(self.store, "", msg_id=205, kind="delete", target=original, when=NOW + timedelta(seconds=15))
+
+        self.run_meta(now=NOW + timedelta(minutes=2))
+
+        [row] = self.rows()
+        self.assertEqual(row["capture_ids"], [later])
+        self.assertEqual((row["text"], row["owner_note"], row["tags"]), ("new text", "New note", ["new"]))
+        self.assertEqual(len(row["image_keys"]), 1)
+        self.assertIn(later, row["image_keys"][0])
+        self.assertTrue(any(later in k for k in self.store.list("meta/raw")))
+        self.assertFalse(any(original in k for k in self.store.list("meta/raw")))
+
+    def test_del_resolves_canonical_post_when_target_arrives_after_first_drain(self):
+        url = "https://facebook.com/a/posts/23"
+        capture_id = "tg-abcd1234-207"
+        landing(self.store, "", msg_id=209, kind="delete", target=capture_id, when=NOW + timedelta(seconds=20))
+        self.run_meta(now=NOW + timedelta(minutes=1))
+        for k in self.store.list("meta/landing/meta_capture_del"):
+            self.store.delete(k)
+        landing(self.store, "", msg_id=207, urls=[url])
+        alias = landing(self.store, "", msg_id=208, urls=[url + "?fbclid=x"], when=NOW + timedelta(seconds=10))
+        later = landing(self.store, "", msg_id=210, urls=[url], when=NOW + timedelta(seconds=30))
+
+        self.run_meta(now=NOW + timedelta(minutes=2))
+
+        [row] = self.rows()
+        self.assertEqual(row["capture_ids"], [later])
+        self.assertFalse(any(alias in k for k in self.store.list("meta/raw")))
+
+    def test_del_splits_legacy_row_merged_under_profile_url(self):
+        profile = "https://facebook.com/profile.php?id=42"
+        url = "https://facebook.com/a/posts/24"
+        other_url = "https://facebook.com/a/posts/25"
+        original = landing(self.store, "", msg_id=211, text="old post", urls=[profile, url])
+        unrelated = landing(self.store, "", msg_id=212, text="unrelated post", urls=[profile, other_url])
+        self.run_meta()
+        # Before post-link preference, both captures could have merged under their common profile URL.
+        with self.conn.cursor() as c:
+            c.execute("delete from x_intel.meta_posts where %s = any(capture_ids)", (unrelated,))
+            c.execute("update x_intel.meta_posts set post_url = %s, url_key = %s, capture_ids = %s",
+                      (profile, meta.url_key(profile), [original, unrelated]))
+        self.conn.commit()
+        for k in self.store.list("meta/landing/meta_capture"):
+            self.store.delete(k)
+        queued = landing(self.store, "", msg_id=213, urls=[profile, url], when=NOW + timedelta(seconds=5))
+        landing(self.store, "", msg_id=214, kind="delete", target=original, when=NOW + timedelta(seconds=10))
+
+        self.run_meta(now=NOW + timedelta(minutes=1))
+
+        [row] = self.rows()
+        self.assertEqual((row["capture_ids"], row["post_url"], row["text"]),
+                         ([unrelated], other_url, "unrelated post"))
+        self.assertFalse(any(queued in k or original in k for k in self.store.list("meta/raw")))
+
+    def test_del_unreadable_landing_stops_before_curation_or_cleanup(self):
+        url = "https://facebook.com/a/posts/25"
+        original = landing(self.store, "", msg_id=215, urls=[url])
+        landing(self.store, "", msg_id=216, kind="delete", target=original, when=NOW + timedelta(seconds=5))
+        read = self.store.read
+
+        for directory in ("meta_capture_del", "meta_capture"):
+            def fail_read(key):
+                if f"/{directory}/" in key:
+                    raise OSError("temporary synthetic read failure")
+                return read(key)
+
+            with self.subTest(directory=directory), patch.object(self.store, "read", side_effect=fail_read):
+                with self.assertRaises(OSError):
+                    self.run_meta(now=NOW + timedelta(minutes=1))
+                self.assertTrue(any(original in k for k in self.store.list("meta/landing/meta_capture")))
+        self.assertEqual(self.rows(), [])
+        self.assertEqual(self.store.list("meta/raw"), [])
+
+    def _absorb_legacy_profile_row(self):
+        profile = "https://facebook.com/profile.php?id=52"
+        url = "https://facebook.com/a/posts/32"
+        other_url = "https://facebook.com/a/posts/33"
+        original = landing(self.store, "", msg_id=220, text="first post", urls=[url])
+        album = landing(self.store, "", msg_id=221, group="52", urls=[profile], images=[b"first"])
+        unrelated = landing(self.store, "", msg_id=222, text="distinct post", urls=[profile, other_url])
+        self.run_meta()
+        # Reproduce a row written before post-link preference, then exercise the real _absorb path.
+        with self.conn.cursor() as c:
+            c.execute("delete from x_intel.meta_posts where %s = any(capture_ids)", (unrelated,))
+            c.execute("update x_intel.meta_posts set capture_ids = %s where %s = any(capture_ids)",
+                      ([album, unrelated], album))
+        self.conn.commit()
+        landing(self.store, "", msg_id=223, group="52", urls=[url], when=NOW + timedelta(seconds=15))
+        self.run_meta(now=NOW + timedelta(minutes=1))
+        [row] = self.rows()
+        self.assertEqual((row["post_url"], set(row["capture_ids"])), (url, {original, album, unrelated}))
+        for key in self.store.list("meta/landing/meta_capture"):
+            self.store.delete(key)
+        return url, other_url, original, album, unrelated
+
+    def test_del_uses_exact_capture_post_for_cutoff_after_absorb(self):
+        url, other_url, original, album, unrelated = self._absorb_legacy_profile_row()
+        kept = landing(self.store, "", msg_id=224, urls=[url], when=NOW + timedelta(seconds=20))
+        erased = landing(self.store, "", msg_id=225, urls=[other_url], when=NOW + timedelta(seconds=20))
+        landing(self.store, "", msg_id=226, kind="delete", target=unrelated, when=NOW + timedelta(seconds=30))
+
+        self.run_meta(now=NOW + timedelta(minutes=2))
+
+        [row] = self.rows()
+        self.assertEqual((row["post_url"], set(row["capture_ids"])), (url, {original, album, kept}))
+        self.assertFalse(any(erased in key for key in self.store.list("meta/raw")))
+        with self.conn.cursor() as c:
+            c.execute("select url_key from x_intel.meta_deleted_posts")
+            self.assertEqual(c.fetchall(), [(meta.url_key(other_url),)])
+        self.conn.commit()
+
+    def test_del_preserves_distinct_capture_in_absorbed_canonical_row(self):
+        _, other_url, original, album, unrelated = self._absorb_legacy_profile_row()
+        landing(self.store, "", msg_id=224, kind="delete", target=original, when=NOW + timedelta(seconds=30))
+
+        self.run_meta(now=NOW + timedelta(minutes=2))
+
+        rows = self.rows()
+        self.assertEqual([(row["post_url"], row["capture_ids"]) for row in rows], [(other_url, [unrelated])])
+        self.assertFalse(any(album in key for key in self.store.list("meta/raw")))
+
+    def test_del_discovers_expired_alias_under_another_posts_curated_key(self):
+        url, other_url, original, album, old_alias = self._absorb_legacy_profile_row()
+        queued = landing(self.store, "", msg_id=224, urls=[other_url], when=NOW + timedelta(seconds=20))
+        landing(self.store, "", msg_id=225, kind="delete", target=queued, when=NOW + timedelta(seconds=30))
+
+        self.run_meta(now=NOW + timedelta(minutes=2))
+
+        [row] = self.rows()
+        self.assertEqual((row["post_url"], set(row["capture_ids"])), (url, {original, album}))
+        self.assertFalse(any(old_alias in key or queued in key for key in self.store.list("meta/raw")))
+
+    def test_del_cleanup_failure_does_not_publish_uncheckpointed_survivor_part(self):
+        url = "https://facebook.com/a/posts/34"
+        target = landing(self.store, "", msg_id=227, text="old share", urls=[url])
+        survivor = landing(self.store, "", msg_id=229, group="53", text="checkpointed", urls=[url],
+                           when=NOW + timedelta(seconds=30))
+        self.run_meta(now=NOW + timedelta(minutes=1))
+        landing(self.store, "", msg_id=228, kind="delete", target=target, when=NOW + timedelta(seconds=20))
+        landing(self.store, "", msg_id=230, group="53", text="pending album part", when=NOW + timedelta(seconds=35))
+        with patch.object(self.store, "delete", side_effect=OSError("synthetic cleanup failure")):
+            with self.assertRaises(OSError):
+                self.run_meta(now=NOW + timedelta(minutes=2))
+
+        [row] = self.rows()
+        self.assertEqual((row["capture_ids"], row["text"]), ([survivor], "checkpointed"))
+        self.assertFalse(any(key.endswith("--230.parquet") for key in self.store.list("meta/raw")))
+        with self.conn.cursor() as c:
+            c.execute("select raw_key from x_intel.meta_parts where capture_id = %s", (survivor,))
+            self.assertEqual(len(c.fetchall()), 1)
+        self.conn.commit()
+
+        self.run_meta(now=NOW + timedelta(minutes=3))
+        self.assertEqual(self.rows()[0]["text"], "checkpointed\npending album part")
+        self.assertTrue(any(key.endswith("--230.parquet") for key in self.store.list("meta/raw")))
 
     def test_m7_mart_lists_digest_items_only(self):
         landing(self.store, "", msg_id=19, text="ข่าวด่วน #g กลุ่ม A", urls=["https://facebook.com/groups/1/posts/9"])

@@ -11,7 +11,7 @@ import json
 import os
 import sys
 import unittest
-from unittest.mock import patch
+from unittest.mock import DEFAULT, patch
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "infra" / "scripts"))
 
 from x_lakehouse import curated as cur  # noqa: E402
-from x_lakehouse import digest  # noqa: E402
+from x_lakehouse import digest, scheduled  # noqa: E402
 from x_lakehouse.config import Config  # noqa: E402
 from x_lakehouse.inbox import ensure_inbox  # noqa: E402
 
@@ -738,18 +738,45 @@ class DigestPostgresTests(unittest.TestCase):
                        "ข้อมูลดิบ"):
             self.assertNotIn(needle, blob)
 
+
+class ScheduledDigestTests(unittest.TestCase):
+    def setUp(self):
+        self.events = self.enterContext(patch.object(scheduled, "_EVENTS", []))
+        self.enterContext(patch("builtins.print"))
+        self.enterContext(patch.object(scheduled, "_serve_counts", return_value={}))
+        self.heartbeat = self.enterContext(patch.object(scheduled, "_heartbeat"))
+        self.connect = self.enterContext(patch.object(cur, "connect"))
+
+    def test_failed_meta_skips_the_combined_digest_and_fails_the_heartbeat(self):
+        from x_lakehouse import meta
+
+        cfg = Config(env={"X_LAKE_META": "write", "X_LAKE_DIGEST": "send", "X_LAKE_DB_URL": "fixture"})
+        with (
+            patch.object(scheduled, "open_store", return_value=(object(), "fixture")),
+            patch.object(meta, "run", side_effect=RuntimeError("synthetic Meta delete failure")),
+            patch.object(digest, "run", return_value=[]) as run_digest,
+            patch.multiple(scheduled, _weekly=DEFAULT, _gold=DEFAULT, _bi=DEFAULT, _ops_alert=DEFAULT) as later,
+        ):
+            code = scheduled._finish(True, datetime.now(timezone.utc), cfg)
+
+        self.assertEqual(code, 1)
+        self.heartbeat.assert_called_once_with(False)
+        run_digest.assert_not_called()
+        self.connect.assert_called_once_with("fixture")
+        for hook in later.values():
+            hook.assert_called_once_with(cfg)
+        self.assertIn({"event": "meta", "mode": "write", "status": "error", "error": "RuntimeError"}, self.events)
+        self.assertIn({"event": "digest", "status": "skipped", "reason": "meta_failed"}, self.events)
+        self.assertFalse(next(ev["ok"] for ev in self.events if ev["event"] == "done"))
+
     def test_scheduled_run_logs_digest_and_never_fails_on_it(self):
-        import io
-        from unittest.mock import patch
-        from x_lakehouse import scheduled
-        out = io.StringIO()
-        env = {"X_LAKE_DIGEST": "send", "X_LAKE_DB_URL": DB}  # no denylist: the digest must fail closed
-        with patch.dict(os.environ, env), patch.object(scheduled, "_serve_counts", return_value={}), \
-                patch.object(scheduled, "_heartbeat") as beat, patch("sys.stdout", out):
-            code = scheduled._finish(True, datetime.now(timezone.utc), scheduled.Config())
+        cfg = Config(env={"X_LAKE_DIGEST": "send", "X_LAKE_DB_URL": "fixture"})  # missing denylist
+        with patch("x_lakehouse.marts.ensure_marts"):
+            code = scheduled._finish(True, datetime.now(timezone.utc), cfg)
+
         self.assertEqual(code, 0)
-        beat.assert_called_once_with(True)
-        ev = [json.loads(line) for line in out.getvalue().splitlines() if '"digest"' in line][0]
+        self.heartbeat.assert_called_once_with(True)
+        ev = next(ev for ev in self.events if ev["event"] == "digest")
         self.assertEqual(ev["status"], "error")
         self.assertIn("denylist", ev["error"])
 

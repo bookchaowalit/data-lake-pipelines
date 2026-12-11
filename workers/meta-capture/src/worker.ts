@@ -75,6 +75,9 @@ export function linksOf(text: string, entities: Entity[] = []): string[] {
 
 const FOLD: Record<string, string> = { 'fb.com': 'facebook.com', 'instagr.am': 'instagram.com', 'threads.net': 'threads.com' };
 const PLATFORM: Record<string, string> = { 'facebook.com': 'facebook', 'fb.watch': 'facebook', 'instagram.com': 'instagram', 'threads.com': 'threads' };
+const INLINE_URL = /https?:\/\/[^\s<>"']+/gi;
+const AUTHOR_TAG = new RegExp(String.raw`(?<![\p{L}\p{N}_#])#author(?=\s|#|$)(?:${INLINE_URL.source}|[^\r\n#])*`, 'giu');
+const AUTHOR_OR_URL = new RegExp(`(${INLINE_URL.source})|${AUTHOR_TAG.source}`, 'giu');
 
 function hostOf(url: string): string {
   try {
@@ -86,18 +89,48 @@ function hostOf(url: string): string {
   }
 }
 
-/** A light guess for the reply only; the cron's parser (meta.py) is the one that is stored. */
-export function describe(text: string, links: string[]): { platform: string; surface: string; authorIgnored: boolean } {
-  const meta = links.find((u) => PLATFORM[hostOf(u)]);
-  const tags = new Set([...text.matchAll(/(?<![\w#])#([^\s#]+)/g)].map((m) => m[1].toLowerCase()));
-  let platform = meta ? PLATFORM[hostOf(meta)] : tags.has('ig') ? 'instagram' : tags.has('threads') ? 'threads' : 'unknown';
-  let surface = tags.has('g') ? 'group' : tags.has('feed') ? 'feed' : tags.has('page') ? 'page' : tags.has('profile') ? 'profile' : 'unknown';
-  if (surface === 'unknown' && meta) {
+function metaLink(input: string): { url: URL; platform: string } | undefined {
+  for (let hop = 0; hop < 5; hop++) {
+    let url: URL;
     try {
-      if (new URL(meta).pathname.startsWith('/groups/')) surface = 'group';
-    } catch { /* not a URL */ }
+      url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(input) ? input : `https://${input.replace(/^\/+/, '')}`);
+    } catch {
+      return undefined;
+    }
+    const host = hostOf(url.href);
+    if (['l.facebook.com', 'lm.facebook.com', 'l.instagram.com'].includes(host)
+        || (host === 'facebook.com' && url.pathname === '/l.php')) {
+      const target = url.searchParams.get('u');
+      if (!target) return undefined;
+      try {
+        input = decodeURIComponent(target);
+      } catch {
+        input = target;
+      }
+      continue;
+    }
+    if (PLATFORM[host]) {
+      url.hostname = host;
+      return { url, platform: PLATFORM[host] };
+    }
+    return undefined;
   }
-  return { platform, surface, authorIgnored: surface === 'group' && tags.has('author') };
+  return undefined;
+}
+
+/** Classify a capture before its author metadata reaches the lake. */
+export function describe(text: string, links: string[]): { platform: string; surface: string; authorIgnored: boolean } {
+  const meta = [...links, ...(text.match(INLINE_URL) ?? [])].map(metaLink).filter((link) => link !== undefined);
+  const body = text.replace(INLINE_URL, ' ');
+  const tags = new Set([...body.matchAll(/(?<![\w#])#([^\s#]+)/g)].map((m) => m[1].toLowerCase()));
+  const platform = meta[0]?.platform ?? (tags.has('ig') ? 'instagram' : tags.has('threads') ? 'threads' : 'unknown');
+  let surface = tags.has('g') ? 'group' : tags.has('feed') ? 'feed' : tags.has('page') ? 'page' : tags.has('profile') ? 'profile' : 'unknown';
+  if (surface === 'unknown') {
+    // A profile may precede the post. A later group reference should not reclassify a public post.
+    const primary = meta.find(({ url }) => url.pathname.startsWith('/groups/') || linksSplit([url.href]).post_url);
+    if (primary?.url.pathname.startsWith('/groups/')) surface = 'group';
+  }
+  return { platform, surface, authorIgnored: surface === 'group' && body.match(AUTHOR_TAG) !== null };
 }
 
 async function telegram(env: Env, method: string, body: Record<string, unknown>): Promise<Response> {
@@ -296,8 +329,12 @@ async function handleCapture(env: Env, msg: TelegramMessage, hash: string): Prom
       imageKeys.push(k);
     }
   }
+  const description = describe(text, links);
+  const capturedText = description.authorIgnored
+    ? text.replace(AUTHOR_OR_URL, (token, url) => url ?? (token.match(INLINE_URL) ?? []).join(' '))
+    : text;
   const rec = { v: 1, kind: 'capture', capture_id: id, message_id: msg.message_id, chat_hash: hash, date: msg.date,
-    media_group_id: msg.media_group_id ?? null, text, urls: links, image_keys: imageKeys };
+    media_group_id: msg.media_group_id ?? null, text: capturedText, urls: links, image_keys: imageKeys };
   const fresh = await putNew(env, landingKey(env, `landing/meta_capture/date=${day}/${id}/${msg.message_id}.json`), JSON.stringify(rec), 'application/json');
   // One reply per capture: an album arrives as one update per photo, captioned or not, so the first
   // update to claim the capture's ack marker replies. The marker is claimed after the landing write and
@@ -320,10 +357,9 @@ async function handleCapture(env: Env, msg: TelegramMessage, hash: string): Prom
       }
     }
   } else if (ack) {
-    const d = describe(text, links);
     const lost = fileId && !imageKeys.length ? '\n(โหลดรูปไม่ได้ ส่งใหม่ได้)' : '';
-    const author = d.authorIgnored ? '\n(ไม่เก็บชื่อผู้โพสต์ในกลุ่ม)' : '';
-    const body = `เก็บแล้ว · ${d.platform}/${d.surface} · ${id}${author}${lost}`;
+    const author = description.authorIgnored ? '\n(ไม่เก็บชื่อผู้โพสต์ในกลุ่ม)' : '';
+    const body = `เก็บแล้ว · ${description.platform}/${description.surface} · ${id}${author}${lost}`;
     if ((await reply(env, msg, body)) === 'retry') {
       // Transient refusal: release the marker and answer 500, so Telegram resends the update and the
       // confirmation is tried again (landing files are write-once: the resend stores nothing twice).
