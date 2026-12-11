@@ -33,7 +33,7 @@ if str(SCRIPTS) not in sys.path:
     # data-lake package used by the readiness gate.
     sys.path.insert(0, str(SCRIPTS))
 
-from data_lake.workspace import OWNER_ROOT  # noqa: E402
+from data_lake.workspace import OWNER_ROOT, SEO_WORKSPACE  # noqa: E402
 
 
 @dataclass(frozen=True)
@@ -50,7 +50,7 @@ PRODUCTS: tuple[ProductRuntime, ...] = (
     ProductRuntime("stocks", "book-stock-data", "book_stock.api", 8102, "public/book-products/market-data/sources/stock"),
     ProductRuntime("fx", "book-fx-data", "book_fx.api", 8103, "public/book-products/market-data/sources/fx"),
     ProductRuntime("defi", "book-defi-data", "book_defi.api", 8104, "public/book-products/market-data/sources/defi"),
-    ProductRuntime("seo", "book-seo-data", "book_seo.api", 8106, "private/book-products/marketing-seo-ranking-data"),
+    ProductRuntime("seo", "book-seo-data", "book_seo.api", 8106, SEO_WORKSPACE),
     ProductRuntime("news", "book-news-scraping", "news_data.api", 8108, "public/book-apps/tools/content-news-scraper"),
     ProductRuntime("discovery", "book-discovery-data", "discovery_data.api", 8110, "public/book-apps/tools/tech-discovery-data"),
     ProductRuntime("jobs", "book-job-data", "book_job_data.api", 8109, "public/book-apps/tools/book-job-data-public"),

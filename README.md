@@ -125,6 +125,10 @@ Discovery portfolio ใช้ `SOLO_BOOK_DEV_ROOT` เพื่อหา opportu
 `install` ตรวจซ้ำก่อนลงทะเบียนงาน และบันทึกพาธ Python กับ checkout ไว้ใน task
 ดูผลรอบแรกจาก `data/control/discovery-portfolio-scheduled.json` หลังถึงเวลารันตามตาราง
 
+`setup_market_cron.sh` และ `setup_seo_cron.sh` ต้องรับ `SOLO_BOOK_DEV_ROOT` และ `SOLO_EMPIRE_DATA_LAKE_URI` ตอน `install`.
+ใช้ `plan` ดูคำสั่งที่จะติดตั้ง คำสั่ง cron ส่งตำแหน่ง Book Dev ให้ runner เองเมื่อเริ่มรอบใหม่.
+SEO ใช้ checkout `github/bookchaowalit/public/book-products/marketing-seo-ranking-data` สำหรับ capture, API และ replay.
+
 ## ติดตั้งและทดสอบ
 
 ```bash

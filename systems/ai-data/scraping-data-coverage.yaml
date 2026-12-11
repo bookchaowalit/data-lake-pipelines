@@ -586,7 +586,7 @@ products:
         quality_status: verified
         capture:
           paths:
-            - projects/product/engineering/book-dev/github/bookchaowalit/private/book-products/marketing-seo-ranking-data/data/exported/seo_rankings.csv
+            - projects/product/engineering/book-dev/github/bookchaowalit/public/book-products/marketing-seo-ranking-data/data/exported/seo_rankings.csv
           max_age_hours: 30
     lake:
       required: true

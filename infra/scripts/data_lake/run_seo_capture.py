@@ -36,7 +36,7 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
 from data_lake.capture_lock import acquire_lock as _acquire_lock  # noqa: E402
-from data_lake.workspace import OWNER_ROOT  # noqa: E402
+from data_lake.workspace import OWNER_ROOT, SEO_WORKSPACE  # noqa: E402
 
 
 @dataclass(frozen=True)
@@ -53,7 +53,7 @@ class SeoCapture:
 
     @property
     def workspace(self) -> Path:
-        return OWNER_ROOT / "private/book-products/marketing-seo-ranking-data"
+        return OWNER_ROOT / SEO_WORKSPACE
 
     @property
     def output_dir(self) -> Path:

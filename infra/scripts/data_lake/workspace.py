@@ -16,6 +16,7 @@ import os
 from pathlib import Path
 
 OWNER_REL = "github/bookchaowalit"
+SEO_WORKSPACE = "public/book-products/marketing-seo-ranking-data"
 # Registry/contract paths are written with this historical hub prefix; it is
 # stripped so they resolve under ``$SOLO_BOOK_DEV_ROOT``.
 _LEGACY_PREFIX = "projects/product/engineering/book-dev/"
