@@ -62,7 +62,7 @@ jobs:
 
       - name: Install runtime from uv.lock
         run: |
-          python -m pip install --disable-pip-version-check uv==0.13.1
+          python -m pip install --disable-pip-version-check uv==0.13.13
           uv sync --frozen --all-extras
 
       - name: Run x_lakehouse tests
