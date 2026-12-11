@@ -210,6 +210,26 @@ class LandingTests(unittest.TestCase):
             self.assertLessEqual(size, room)
             self.assertLessEqual(len(b), meta.BATCH)
 
+    def test_group_author_never_reaches_raw(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = LocalStore(Path(tmp))
+            # Landing written before the worker stripped it, an album with the group tag on another photo,
+            # and a page capture (which keeps its author).
+            landing(store, "", msg_id=1, text="#g ตลาด #author สมชาย ใจดี\nราคาขึ้น")
+            landing(store, "", msg_id=2, text="#g ตลาด", group="77")
+            landing(store, "", msg_id=3, text="#author สมหญิง\nรูปที่สอง", group="77")
+            landing(store, "", msg_id=4, text="#page #author ร้านลุงดำ\nโปรวันนี้", urls=["https://facebook.com/lungdam/posts/1"])
+            parts = meta.land(store, "", deleted=set(), curated=set())
+            raw = {k: pq.read_table(io.BytesIO(store.read(k))).to_pylist()[0]["text"]
+                   for k in store.list("meta/raw/meta_capture")}
+            self.assertEqual(len(raw), 4)
+            joined = "\n".join(raw.values()) + "\n".join(p["text"] for p in parts)
+            self.assertNotIn("สมชาย", joined)
+            self.assertNotIn("สมหญิง", joined)
+            self.assertIn("ราคาขึ้น", joined)
+            self.assertIn("รูปที่สอง", joined)
+            self.assertIn("#author ร้านลุงดำ", joined)
+
 
 # ------------------------------------------------------------------------------------------ Postgres
 

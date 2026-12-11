@@ -260,9 +260,17 @@ def _parts(store: Any, prefix: str, sub: str, *, require_read: bool = False) -> 
     return _scan_parts(store, prefix, sub, require_read=require_read)[0]
 
 
-def _without_group_author(part: dict[str, Any]) -> dict[str, Any]:
+def _group_captures(parts: Iterable[dict[str, Any]]) -> set[str]:
+    """Capture ids with any part tagged or linked as a group. An album arrives as one part per photo, and the
+    group tag or link can sit on a different photo than the ``#author`` line."""
+    return {p["capture_id"] for p in parts if parse_message(p["text"], p["urls"]).surface == "group"}
+
+
+def _without_group_author(part: dict[str, Any], *, group: bool = False) -> dict[str, Any]:
+    """Drop ``#author <name>`` from a group part (spec meta-intake.md decision 2). ``group`` marks a part
+    whose capture is a group even when this part alone does not say so (an album)."""
     text = part["text"]
-    if "#author" in text.lower() and parse_message(text, part["urls"]).surface == "group":
+    if "#author" in text.lower() and (group or parse_message(text, part["urls"]).surface == "group"):
         # Legacy landing and raw parts can still contain the tag. Keep URLs from its line.
         return part | {"text": AUTHOR_OR_URL_RE.sub(
             lambda match: match.group("url") or " ".join(URL_RE.findall(match.group(0))), text
@@ -278,7 +286,9 @@ def land(store: Any, prefix: str, *, deleted: set[str], curated: set[str], write
     refused and its landing files removed."""
     have = set(store.list(key(prefix, "raw/meta_capture")))
     out = []
-    for part in _parts(store, prefix, "meta_capture") if pending is None else pending:
+    parts = _parts(store, prefix, "meta_capture") if pending is None else pending
+    groups = _group_captures(parts)
+    for part in parts:
         if part["capture_id"] in deleted:
             if write:
                 _delete(store, [part["landing_key"], *part["image_keys"]])
@@ -286,7 +296,7 @@ def land(store: Any, prefix: str, *, deleted: set[str], curated: set[str], write
         rk = _raw_key(prefix, part)
         if rk in curated:
             continue
-        part = _without_group_author(part)
+        part = _without_group_author(part, group=part["capture_id"] in groups)
         if write and rk not in have:
             store.put_new(rk, _parquet(part))
         out.append(part | {"raw_key": rk})
@@ -901,7 +911,8 @@ def apply_deletes(conn: Any, store: Any, prefix: str, pending: list[dict[str, An
 
     survivors = []
     for cid in sorted(rebuild_ids - ids):
-        survivors.extend(_without_group_author(part) for part in retained[cid])
+        group = bool(_group_captures(retained[cid]))
+        survivors.extend(_without_group_author(part, group=group) for part in retained[cid])
 
     if ids or doomed_posts:
         with conn.cursor() as c:
