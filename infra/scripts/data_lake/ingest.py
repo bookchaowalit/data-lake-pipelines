@@ -34,11 +34,11 @@ if __package__ in {None, ""}:
         ParquetUnavailable,
         write_bronze_parquet,
     )
-    from data_lake.storage import ObjectNotFound, ObjectStore, StorageError  # type: ignore
+    from data_lake.storage import ObjectNotFound, ObjectStore, StorageConflict, StorageError  # type: ignore
     from data_lake.iceberg import IcebergUnavailable  # type: ignore
 else:
     from .parquet import BRONZE_COLUMNS, ParquetUnavailable, write_bronze_parquet
-    from .storage import ObjectNotFound, ObjectStore, StorageError
+    from .storage import ObjectNotFound, ObjectStore, StorageConflict, StorageError
     from .iceberg import IcebergUnavailable
 
 
@@ -243,26 +243,26 @@ def _ingest_payload(
     manifest_key = f"control/manifests/source={source}/batch_id={batch_id}.json"
 
     store = ObjectStore(data_lake_uri)
-    existing_manifest: dict[str, Any] | None = None
-    existing_manifest_bytes: bytes | None = None
-
-    def read_manifest(key: str) -> tuple[dict[str, Any] | None, bytes | None]:
+    def read_manifest(key: str) -> dict[str, Any] | None:
         try:
             body = store.get_bytes(key)
         except ObjectNotFound:
-            return None, None
+            return None
         try:
-            return json.loads(body.decode("utf-8")), body
+            manifest = json.loads(body.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise StorageError(f"Batch manifest is invalid: {key}") from exc
+        if not isinstance(manifest, dict):
+            raise StorageError(f"Batch manifest is invalid: {key}")
+        return manifest
 
-    existing_manifest, existing_manifest_bytes = read_manifest(manifest_key)
+    existing_manifest = read_manifest(manifest_key)
     if existing_manifest is None and batch_id != legacy_batch_id:
         # Preserve idempotency for provider-tagged batches written before the
         # provider-aware identity was introduced, but never reuse a legacy
         # manifest belonging to a different provider/source adapter.
         legacy_key = f"control/manifests/source={source}/batch_id={legacy_batch_id}.json"
-        legacy_manifest, legacy_bytes = read_manifest(legacy_key)
+        legacy_manifest = read_manifest(legacy_key)
         if legacy_manifest is not None:
             compatible = all(
                 legacy_manifest.get(field) == value
@@ -279,41 +279,42 @@ def _ingest_payload(
                 batch_id = legacy_batch_id
                 manifest_key = legacy_key
                 existing_manifest = legacy_manifest
-                existing_manifest_bytes = legacy_bytes
 
     checkpoint_key = f"control/checkpoints/source={source}/batch_id={batch_id}.json"
-    checkpoint: dict[str, Any] | None = None
-    try:
-        checkpoint_bytes = store.get_bytes(checkpoint_key)
-    except ObjectNotFound:
-        # A missing manifest/checkpoint is the normal first-ingest path. Partial
-        # runs are resumed from the immutable checkpoint written before parts.
-        checkpoint = None
-    else:
+    checkpoint_identity = {
+        "source": source,
+        "domain": domain,
+        "dataset": dataset,
+        "schema_version": schema_version,
+        "raw_sha256": raw_sha256,
+        "privacy_class": privacy_class,
+        "retention_class": retention_class,
+        "metadata": metadata,
+        "input_format": extension,
+        "content_type": content_type,
+    }
+
+    def read_checkpoint() -> dict[str, Any] | None:
         try:
-            checkpoint = json.loads(checkpoint_bytes.decode("utf-8"))
+            checkpoint_bytes = store.get_bytes(checkpoint_key)
+        except ObjectNotFound:
+            return None
+        try:
+            found = json.loads(checkpoint_bytes.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise StorageError(f"Batch {batch_id} has an invalid ingest checkpoint") from exc
-        if not isinstance(checkpoint, dict):
+        if not isinstance(found, dict):
             raise StorageError(f"Batch {batch_id} has an invalid ingest checkpoint shape")
         if existing_manifest is None:
-            expected_checkpoint = {
-                "source": source,
-                "domain": domain,
-                "dataset": dataset,
-                "schema_version": schema_version,
-                "raw_sha256": raw_sha256,
-                "privacy_class": privacy_class,
-                "retention_class": retention_class,
-                "metadata": metadata,
-            }
-            for field, value in expected_checkpoint.items():
-                if checkpoint.get(field) != value:
+            for field, value in checkpoint_identity.items():
+                if found.get(field) != value:
                     raise StorageError(f"Batch {batch_id} checkpoint does not match {field}")
             for field in ("received_at", "run_id", "raw_key", "bronze_key"):
-                if not isinstance(checkpoint.get(field), str) or not checkpoint[field]:
+                if not isinstance(found.get(field), str) or not found[field]:
                     raise StorageError(f"Batch {batch_id} checkpoint is missing {field}")
+        return found
 
+    checkpoint = read_checkpoint()
     if existing_manifest is not None:
         expected = {
             "source": source,
@@ -377,98 +378,81 @@ def _ingest_payload(
             "checkpoint_existed": checkpoint is not None,
             "iceberg": None,
         }
-    else:
-        if checkpoint is not None:
-            received_at = str(checkpoint["received_at"])
-            run_id = str(checkpoint["run_id"])
-            raw_key = str(checkpoint["raw_key"])
-            bronze_key = str(checkpoint["bronze_key"])
-        else:
-            received_at = utc_now()
-            received_date = received_at[:10]
-            run_id = f"{received_date}-{batch_id}"
-            # Optional multi-provider partition keeps raw bytes separated before merge.
-            provider_part = ""
-            if isinstance(metadata, dict) and metadata.get("provider"):
-                try:
-                    provider_part = f"/provider={slug(str(metadata['provider']))}"
-                except ValueError:
-                    provider_part = ""
-            raw_key = (
-                f"landing/source={source}{provider_part}/batch_id={batch_id}/payload.{extension}"
+    def prepare_bronze(state: dict[str, Any]) -> bytes:
+        records = [
+            _normalize_record(
+                record,
+                source=source,
+                domain=domain,
+                dataset=dataset,
+                schema_version=schema_version,
+                received_at=state["received_at"],
+                event_time_field=event_time_field,
+                source_record_id_field=source_record_id_field,
+                content_type=content_type,
+                raw_key=state["raw_key"],
+                raw_sha256=raw_sha256,
+                run_id=state["run_id"],
+                metadata=metadata,
+                privacy_class=privacy_class,
+                retention_class=retention_class,
+                raw_input=extension in {"bin", "binary"},
             )
-            bronze_key = (
+            for record in source_records
+        ]
+        if not records:
+            raise ValueError("Input contains no records")
+        # Exercise the writer before putting any objects.
+        with tempfile.TemporaryDirectory(prefix="solo-empire-lake-") as temp_dir:
+            parquet_path = Path(temp_dir) / "part.parquet"
+            write_bronze_parquet(records, parquet_path)
+            return parquet_path.read_bytes()
+
+    checkpoint_existed = checkpoint is not None
+    if checkpoint is None:
+        received_at = utc_now()
+        received_date = received_at[:10]
+        # Optional multi-provider partition keeps raw bytes separated before merge.
+        provider_part = ""
+        if metadata.get("provider"):
+            try:
+                provider_part = f"/provider={slug(str(metadata['provider']))}"
+            except ValueError:
+                pass
+        checkpoint = {
+            **checkpoint_identity,
+            "checkpoint_version": "1",
+            "received_at": received_at,
+            "run_id": f"{received_date}-{batch_id}",
+            "raw_key": f"landing/source={source}{provider_part}/batch_id={batch_id}/payload.{extension}",
+            "bronze_key": (
                 f"bronze/domain={domain}/dataset={dataset}/schema_version={schema_version}/"
                 f"ingest_date={received_date}/source={source}/part-{batch_id}.parquet"
-            )
-
-    if checkpoint is not None:
-        if checkpoint.get("input_format") != extension:
-            raise StorageError(f"Batch {batch_id} checkpoint does not match input format")
-        if checkpoint.get("content_type") != content_type:
-            raise StorageError(f"Batch {batch_id} checkpoint does not match content type")
-    # ``html`` stores exact browser/source bytes in landing while still writing
-    # structured Bronze rows (payload_json) for DuckDB API consumers.
-    raw_input = extension in {"bin", "binary"}
-    records = [
-        _normalize_record(
-            record,
-            source=source,
-            domain=domain,
-            dataset=dataset,
-            schema_version=schema_version,
-            received_at=received_at,
-            event_time_field=event_time_field,
-            source_record_id_field=source_record_id_field,
-            content_type=content_type,
-            raw_key=raw_key,
-            raw_sha256=raw_sha256,
-            run_id=run_id,
-            metadata=metadata,
-            privacy_class=privacy_class,
-            retention_class=retention_class,
-            raw_input=raw_input,
-        )
-        for record in source_records
-    ]
-    if not records:
-        raise ValueError("Input contains no records")
-
-    # Check the writer before putting raw data, so a missing Parquet runtime
-    # cannot leave an apparently successful landing object behind.
-    with tempfile.TemporaryDirectory(prefix="solo-empire-lake-") as temp_dir:
-        parquet_path = Path(temp_dir) / "part.parquet"
-        write_bronze_parquet(records, parquet_path)
-        parquet_bytes = parquet_path.read_bytes()
-
-    checkpoint_result = None
-    if existing_manifest is None and checkpoint is None:
-        checkpoint_payload = {
-            "checkpoint_version": "1",
-            "source": source,
-            "domain": domain,
-            "dataset": dataset,
-            "schema_version": schema_version,
-            "raw_sha256": raw_sha256,
-            "privacy_class": privacy_class,
-            "retention_class": retention_class,
-            "metadata": metadata,
-            "input_format": extension,
-            "content_type": content_type,
-            "received_at": received_at,
-            "run_id": run_id,
-            "raw_key": raw_key,
-            "bronze_key": bronze_key,
+            ),
         }
-        # The checkpoint fixes all values that affect the Parquet bytes.  A
-        # later retry can therefore resume after a raw/Bronze/manifest outage
-        # without producing a conflicting part under the same immutable key.
-        checkpoint_result = store.put_bytes(
-            checkpoint_key,
-            (canonical_json(checkpoint_payload) + "\n").encode("utf-8"),
-            content_type="application/json",
-        )
 
+    parquet_bytes = prepare_bronze(checkpoint)
+    if not checkpoint_existed:
+        try:
+            checkpoint_existed = store.put_bytes(
+                checkpoint_key,
+                (canonical_json(checkpoint) + "\n").encode("utf-8"),
+                content_type="application/json",
+            ).existed
+        except StorageConflict:
+            # A concurrent worker may have fixed a different timestamp and part path
+            # for the same batch. Resume from its immutable checkpoint.
+            winner = read_checkpoint()
+            if winner is None:
+                raise
+            checkpoint = winner
+            checkpoint_existed = True
+            parquet_bytes = prepare_bronze(checkpoint)
+
+    received_at = checkpoint["received_at"]
+    run_id = checkpoint["run_id"]
+    raw_key = checkpoint["raw_key"]
+    bronze_key = checkpoint["bronze_key"]
     raw_result = store.put_bytes(raw_key, raw, content_type=content_type)
     bronze_result = store.put_bytes(bronze_key, parquet_bytes, content_type="application/vnd.apache.parquet")
     iceberg_result: dict[str, Any] | None = None
@@ -484,57 +468,47 @@ def _ingest_payload(
             warehouse_uri=iceberg_warehouse_uri,
             run_id=run_id,
         )
-    if existing_manifest_bytes is not None:
-        # Batch manifests are immutable audit evidence.  A later idempotent
-        # retry may observe a newer Iceberg snapshot after another batch was
-        # appended, so never regenerate this object's snapshot metadata.
-        manifest_result = store.put_bytes(
-            manifest_key,
-            existing_manifest_bytes,
-            content_type="application/json",
-        )
-    else:
-        manifest = {
-            "manifest_version": "1",
-            "batch_id": batch_id,
-            "run_id": run_id,
-            "source": source,
-            "domain": domain,
-            "dataset": dataset,
-            "schema_version": schema_version,
-            "received_at": received_at,
-            "record_count": len(records),
-            "raw": {"key": raw_key, "sha256": raw_sha256, "bytes": len(raw)},
-            "bronze": {
-                "key": bronze_key,
-                "sha256": bronze_result.sha256,
-                "bytes": len(parquet_bytes),
-                "columns": list(BRONZE_COLUMNS),
-            },
-            "privacy_class": privacy_class,
-            "retention_class": retention_class,
-            "metadata": metadata,
+    manifest = {
+        "manifest_version": "1",
+        "batch_id": batch_id,
+        "run_id": run_id,
+        "source": source,
+        "domain": domain,
+        "dataset": dataset,
+        "schema_version": schema_version,
+        "received_at": received_at,
+        "record_count": len(source_records),
+        "raw": {"key": raw_key, "sha256": raw_sha256, "bytes": len(raw)},
+        "bronze": {
+            "key": bronze_key,
+            "sha256": bronze_result.sha256,
+            "bytes": len(parquet_bytes),
+            "columns": list(BRONZE_COLUMNS),
+        },
+        "privacy_class": privacy_class,
+        "retention_class": retention_class,
+        "metadata": metadata,
+    }
+    if iceberg_result:
+        manifest["iceberg"] = {
+            # ``metadata_location`` is a catalog pointer, not immutable
+            # batch lineage. Keep it in the in-process result for exact
+            # reads, but do not persist a mutable catalog pointer.
+            key: value
+            for key, value in iceberg_result.items()
+            if key not in {"status", "metadata_location"}
         }
-        if iceberg_result:
-            manifest["iceberg"] = {
-                # ``metadata_location`` is a catalog pointer, not immutable
-                # batch lineage. Keep it in the in-process result for exact
-                # reads, but do not persist a mutable catalog pointer.
-                key: value
-                for key, value in iceberg_result.items()
-                if key not in {"status", "metadata_location"}
-            }
-        manifest["checkpoint_key"] = checkpoint_key
-        manifest_result = store.put_bytes(
-            manifest_key,
-            (canonical_json(manifest) + "\n").encode("utf-8"),
-            content_type="application/json",
-        )
+    manifest["checkpoint_key"] = checkpoint_key
+    manifest_result = store.put_bytes(
+        manifest_key,
+        (canonical_json(manifest) + "\n").encode("utf-8"),
+        content_type="application/json",
+    )
     return {
         "status": "success",
         "data_lake": store.describe(),
         "run_id": run_id,
-        "record_count": len(records),
+        "record_count": len(source_records),
         "raw_key": raw_result.key,
         "bronze_key": bronze_result.key,
         "manifest_key": manifest_result.key,
@@ -542,9 +516,7 @@ def _ingest_payload(
         "bronze_existed": bronze_result.existed,
         "manifest_existed": manifest_result.existed,
         "checkpoint_key": checkpoint_key,
-        "checkpoint_existed": bool(
-            checkpoint_result.existed if checkpoint_result is not None else checkpoint is not None
-        ),
+        "checkpoint_existed": checkpoint_existed,
         "iceberg": iceberg_result,
     }
 

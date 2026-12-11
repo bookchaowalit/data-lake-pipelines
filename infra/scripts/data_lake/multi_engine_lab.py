@@ -29,6 +29,7 @@ from data_lake.engines.suite import (  # type: ignore
     run_benchmark,
     run_equivalence,
 )
+from data_lake.storage import StorageError  # type: ignore
 
 
 def _print(data: Any, as_json: bool) -> None:
@@ -277,7 +278,11 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    return int(args.func(args))
+    try:
+        return int(args.func(args))
+    except StorageError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

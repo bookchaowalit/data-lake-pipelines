@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import subprocess
 import tempfile
 from dataclasses import dataclass
@@ -27,7 +28,7 @@ class ObjectNotFound(StorageError):
 
 
 class StorageConflict(StorageError):
-    """Raised when an immutable local object key already contains other data."""
+    """Raised when an immutable object key already contains other data."""
 
 
 _TRUE_VALUES = {"1", "true", "yes", "on"}
@@ -288,8 +289,15 @@ class ObjectStore:
                 pass
         if uploaded.returncode != 0:
             error = uploaded.stderr.decode("utf-8", errors="replace").lower()
-            if any(marker in error for marker in ("precondition", "if-none-match", "412", "conditional")):
-                raise StorageConflict(f"Immutable object conflict at {key}")
+            if re.search(r"\((?:preconditionfailed|412)\) when calling the putobject operation\b", error):
+                # A concurrent conditional create may have committed the same object.
+                try:
+                    winner_digest = hashlib.sha256(self.get_bytes(key)).hexdigest()
+                except ObjectNotFound as exc:
+                    raise StorageError(f"Object disappeared after a conditional write at {key}") from exc
+                if winner_digest != digest:
+                    raise StorageConflict(f"Immutable object conflict at {key}")
+                return PutResult(key=key, existed=True, sha256=digest)
             raise StorageError(
                 f"Object upload failed for {key}; AWS CLI exit={uploaded.returncode}"
             )

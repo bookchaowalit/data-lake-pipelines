@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import re
+import time
 from typing import Any
 from urllib.parse import urlparse
 
@@ -133,6 +134,64 @@ def iceberg_table_location(
             close()
 
 
+def _register_file(
+    table: Any, file_location: str, file_uri: str, snapshot_properties: dict[str, str],
+) -> str:
+    from pyiceberg.exceptions import CommitFailedException
+    from pyiceberg.table import TableProperties
+
+    retry_key = TableProperties.COMMIT_NUM_RETRIES
+    configured = table.metadata.properties
+    retries_left = max(0, int(configured.get(retry_key, TableProperties.COMMIT_NUM_RETRIES_DEFAULT)))
+    delay_ms = max(0, int(configured.get(
+        TableProperties.COMMIT_MIN_RETRY_WAIT_MS, TableProperties.COMMIT_MIN_RETRY_WAIT_MS_DEFAULT,
+    )))
+    max_delay_ms = max(0, int(configured.get(
+        TableProperties.COMMIT_MAX_RETRY_WAIT_MS, TableProperties.COMMIT_MAX_RETRY_WAIT_MS_DEFAULT,
+    )))
+    timeout_ms = max(0, int(configured.get(
+        TableProperties.COMMIT_TOTAL_RETRY_TIME_MS, TableProperties.COMMIT_TOTAL_RETRY_TIME_MS_DEFAULT,
+    )))
+    deadline = time.monotonic() + timeout_ms / 1000
+    equivalent_locations = {file_location, file_uri}
+    conflict: CommitFailedException | None = None
+    while True:
+        references = sum(
+            str(row["file_path"]) in equivalent_locations
+            for row in table.inspect.data_files().to_pylist()
+        )
+        if references > 1:
+            raise StorageError(f"Duplicate Iceberg references for {file_location}")
+        if references == 1:
+            return "already_registered"
+        if conflict is not None:
+            remaining = deadline - time.monotonic()
+            if retries_left == 0 or remaining <= 0:
+                raise conflict
+            retries_left -= 1
+            time.sleep(min(delay_ms / 1000, max_delay_ms / 1000, remaining))
+            delay_ms = min(delay_ms * 2, max_delay_ms)
+
+        # PyIceberg's automatic rebase can reuse an append staged before the
+        # competing commit. Disable it only on this loaded table object so the
+        # next attempt refreshes the catalog and checks for the file again.
+        properties = table.metadata.properties
+        original_retries = properties.get(retry_key)
+        properties[retry_key] = "0"
+        try:
+            table.add_files([file_location], snapshot_properties=snapshot_properties)
+        except CommitFailedException as error:
+            conflict = error
+        else:
+            return "registered"
+        finally:
+            if original_retries is None:
+                properties.pop(retry_key, None)
+            else:
+                properties[retry_key] = original_retries
+        table.refresh()
+
+
 def register_bronze_file(
     *,
     data_lake_uri: str,
@@ -150,6 +209,8 @@ def register_bronze_file(
     """
     _configure_remote_s3_environment()
     pq, load_catalog = _require_pyiceberg()
+    from pyiceberg.exceptions import TableAlreadyExistsError
+
     store = ObjectStore(data_lake_uri)
     file_uri = store.object_uri(bronze_key)
     catalog_scheme = urlparse(catalog_uri).scheme.lower()
@@ -202,7 +263,10 @@ def register_bronze_file(
             # would bypass that ownership and can create invalid cloud paths.
             if not is_rest_catalog:
                 create_kwargs["location"] = table_location
-            table = catalog.create_table(table_identifier, **create_kwargs)
+            try:
+                table = catalog.create_table(table_identifier, **create_kwargs)
+            except TableAlreadyExistsError:
+                table = catalog.load_table(table_identifier)
 
         resolved_location = getattr(table, "location", None)
         if callable(resolved_location):
@@ -210,22 +274,10 @@ def register_bronze_file(
         if resolved_location:
             table_location = str(resolved_location)
 
-        referenced_files = {
-            str(row["file_path"])
-            for row in table.inspect.data_files().to_pylist()
-        }
-        equivalent_locations = {file_location, file_uri}
-        if referenced_files.intersection(equivalent_locations):
-            status = "already_registered"
-        else:
-            table.add_files(
-                [file_location],
-                snapshot_properties={
-                    "solo_empire.run_id": run_id or "unknown",
-                    "solo_empire.source_file": bronze_key,
-                },
-            )
-            status = "registered"
+        status = _register_file(table, file_location, file_uri, {
+            "solo_empire.run_id": run_id or "unknown",
+            "solo_empire.source_file": bronze_key,
+        })
         snapshot = table.current_snapshot()
         return {
             "status": status,
