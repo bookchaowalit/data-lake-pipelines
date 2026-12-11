@@ -19,6 +19,8 @@ from contextlib import contextmanager
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "infra/scripts"))
 sys.path.insert(0, str(ROOT / "infra/scripts/utils"))
+from data_lake.telegram_bronze import TelegramBronzeError, committed_bronze_paths  # noqa: E402
+
 STATE_DIR = Path.home() / ".local/state/solo-empire/telegram"
 LAKE_DIR = ROOT / "data/lake/telegram"
 
@@ -292,7 +294,7 @@ def read_posts(args, lake_dir=LAKE_DIR):
     """Read bounded private posts from Bronze; never call Telegram."""
     import pyarrow.parquet as pq
     latest = {}
-    for path in lake_dir.glob("bronze/domain=communication/dataset=channel-posts/**/*.parquet"):
+    for path in committed_bronze_paths(lake_dir, "channels"):
         for batch in pq.ParquetFile(path).iter_batches(columns=["payload_json"]):
             for row in batch.column(0).to_pylist():
                 record = json.loads(row)
@@ -333,7 +335,7 @@ def main():
             return read_posts(args)
         with single_writer(STATE_DIR):
             return asyncio.run(run(args))
-    except SetupError as exc:
+    except (SetupError, TelegramBronzeError) as exc:
         print(str(exc), file=sys.stderr)
         return 2
     except KeyboardInterrupt:

@@ -201,24 +201,28 @@ class PersonalManagerTests(unittest.TestCase):
             with self.assertRaisesRegex(manager.SetupError, "telegram_api_credentials_missing"):
                 manager._credentials(interactive=False)
 
-    def test_search_filters_priority_and_keyword_from_local_jsonl(self):
+    def test_search_filters_priority_and_keyword_from_committed_bronze(self):
+        from data_lake.ingest import ingest_payload
+
         with tempfile.TemporaryDirectory() as temp_dir:
             lake_dir = Path(temp_dir)
-            path = lake_dir / "landing" / "messages.jsonl"
-            path.parent.mkdir(parents=True)
             rows = [
                 {"id": "1", "chat_id": 10, "message_id": 1, "date": "2026-09-13T10:00:00Z", "text": "ด่วน: ใบเสนอราคา", "priority": "urgent"},
                 {"id": "2", "chat_id": 10, "message_id": 2, "date": "2026-09-13T11:00:00Z", "text": "ทั่วไป", "priority": "normal"},
             ]
-            path.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows))
+            raw = "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows).encode()
+            ingest_payload(raw, rows, source="telegram-personal", domain="communication",
+                           dataset="personal-messages", data_lake_uri=str(lake_dir), input_format="jsonl")
             found = manager.search_messages(lake_dir, keyword="ใบเสนอ", priority="urgent", limit=5)
             self.assertEqual([row["id"] for row in found], ["1"])
+            next(lake_dir.glob("control/manifests/source=telegram-personal/*.json")).unlink()
+            self.assertEqual(manager.search_messages(lake_dir, limit=5), [])
 
-    def test_search_ignores_unstructured_landing_rows_when_chat_filter_is_used(self):
+    def test_search_ignores_structured_landing_without_commit(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             path = Path(temp_dir) / "landing" / "raw.jsonl"
             path.parent.mkdir(parents=True)
-            path.write_text(json.dumps({"id": 9, "message": "raw payload"}) + "\n")
+            path.write_text(json.dumps({"id": 9, "chat_id": 17, "message_id": 9, "text": "raw payload"}) + "\n")
             self.assertEqual(manager.search_messages(Path(temp_dir), chat_id=17, limit=5), [])
 
     def test_sync_once_ingests_bounded_dialogs_and_advances_checkpoint(self):

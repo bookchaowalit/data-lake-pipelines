@@ -150,6 +150,15 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["message_id"], 2)
 
+    def test_read_ignores_bronze_when_the_final_manifest_is_missing(self):
+        self.collect([FakeMessage(1, "uncommitted fixture")])
+        next(self.lake_dir.glob("control/manifests/source=telegram-channels/*.json")).unlink()
+        self.assertEqual(len(list(self.lake_dir.rglob("*.parquet"))), 1)
+        output = io.StringIO()
+        with redirect_stdout(output):
+            tracker.read_posts(argparse.Namespace(keyword="", limit=10), self.lake_dir)
+        self.assertEqual(output.getvalue(), "")
+
     def test_setup_cannot_prompt_in_noninteractive_process(self):
         with patch("sys.stdin.isatty", return_value=False):
             with self.assertRaises(tracker.SetupError):

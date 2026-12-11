@@ -29,11 +29,11 @@ jobs:
       format-check: false
       # mypy reads its scope from [tool.mypy] files= (the auto `mypy .` would override it).
       typecheck-command: mypy
-      # Every data-lake test, including dbt_lake_test.py (dbt build on a synthetic Bronze fixture).
+      # Data Lake tests plus the private Telegram readers on synthetic local fixtures.
       # SOLO_EMPIRE_CI=1 makes the runtime-dependent tests fail instead of skip.
       test-command: |
         export SOLO_EMPIRE_CI=1
-        for t in infra/tests/data_lake/*_test.py; do python "$t" || exit 1; done
+        for t in infra/tests/integrations/telegram_*_test.py infra/tests/data_lake/*_test.py; do python "$t" || exit 1; done
       timeout-minutes: 30
 
   # X lakehouse (inbox, digest, curated) tests, including the Postgres ones: they drop and recreate
