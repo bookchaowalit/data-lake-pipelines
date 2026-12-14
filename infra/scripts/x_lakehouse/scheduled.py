@@ -265,6 +265,14 @@ def _bi(cfg: Config) -> None:
             except Exception as exc:  # noqa: BLE001 - the site still builds from the marts
                 feed_win, rows, chart, feed_error = None, None, None, type(exc).__name__
             snap = bi_site.load_snapshot(conn, denylist, feed_win, rows, chart)
+            try:
+                from . import trends
+                from .lake import open_store
+
+                store, prefix = open_store(cfg)
+                snap.trends = trends.load(store, prefix, _hour(), lambda r: digest.any_term(r, denylist))
+            except Exception as exc:  # noqa: BLE001 - the page then says the trend data could not be read
+                feed_error = feed_error or f"trends:{type(exc).__name__}"
         finally:
             conn.close()
         with tempfile.TemporaryDirectory(prefix="x-insights-") as tmp:

@@ -358,7 +358,7 @@ class SiteFeedPagesTests(unittest.TestCase):
         self.assertIn("No new claims since 13 November 2026", bi_site.render_claims(snap))
         with tempfile.TemporaryDirectory() as tmp:
             info = bi_site.build_site(snap, Path(tmp) / "site")
-        self.assertEqual(info["pages"], 5)
+        self.assertEqual(info["pages"], 6)
 
 
 class ClockSkewTests(unittest.TestCase):
