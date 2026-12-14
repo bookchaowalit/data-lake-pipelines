@@ -35,6 +35,15 @@ Direct Upload API (Python, no Node in the image).
 - **B5 Deterministic.** Same rows + same `now` → same bytes. The deploy mark is
   `x-insights@<sha256 of the build, 16 hex>`; when the live deployment carries that mark, nothing is
   uploaded.
+- **B8 Trends (2026-12-15).** `/trends/` (nav "Trends"), from three raw datasets on the lake through
+  `trends.py` (no curated table, no AI call): Thailand's newest trend list (rank, posts, days listed in the
+  last 7 days, "new" when in no earlier snapshot of the week), each watched topic's newest reading (posts in
+  24 h, busiest hour, usual hour = median hour of the 6 days before, ratio, spike), every spike reading of the
+  last 14 days, trends listed most often in Thailand over 7 days, trends listed in more than one place
+  (Thailand + the `x_trends_intl` countries) and the newest list per country. Every raw row naming a client
+  term is dropped before counting ("N trend(s) or topic(s) ... left out"). Windows end on the build hour; only
+  rows stamped before it are used. A read failure leaves the page with a short notice and is logged as
+  `feed_error=trends:<type>`; the rest of the site still builds.
 - **B6 Switch.** `X_LAKE_BI=off|build|deploy` (default `off`). `build` renders to a temp dir and logs
   counts; `deploy` also uploads (needs `CLOUDFLARE_ACCOUNT_ID` + `CLOUDFLARE_PAGES_TOKEN`). A failure is
   logged with its exception type and never changes the lake run's exit code or heartbeat (like the digest).

@@ -41,9 +41,10 @@ from .schemas import PG_SCHEMA  # noqa: E402
 
 S = PG_SCHEMA
 SITE_NAME = "X insights"
-NAV = [("/", "Overview"), ("/feed/", "Top posts"), ("/signals/", "Top signals"), ("/claims/", "Claims")]
+NAV = [("/", "Overview"), ("/feed/", "Top posts"), ("/trends/", "Trends"), ("/signals/", "Top signals"),
+       ("/claims/", "Claims")]
 # With the raw feed (since 2026-11-14) the Signals page only points to Top posts: no Signals link.
-FEED_NAV = [("/", "Overview"), ("/feed/", "Top posts"), ("/claims/", "Claims")]
+FEED_NAV = [("/", "Overview"), ("/feed/", "Top posts"), ("/trends/", "Trends"), ("/claims/", "Claims")]
 RAW_ONLY_SINCE = "13 November 2026"
 TOP_POSTS = 50
 KPI_DAYS = 7
@@ -77,6 +78,7 @@ class Snapshot:
     feed_window: tuple[datetime, datetime] | None = None
     feed_daily: list[dict[str, Any]] = field(default_factory=list)  # day, watch, posts (feed.daily), screened
     feed_totals: dict[str, int] = field(default_factory=dict)  # posts, authors, watches of the screened window
+    trends: Any = None  # trends.TrendView (raw trends + topic counts, screened), or None when not loaded
 
 
 def _rows(cur: Any, cols: Sequence[str]) -> list[dict[str, Any]]:
@@ -175,7 +177,8 @@ def screen(snap: Snapshot, denylist: Sequence[str]) -> Snapshot:
             r = {**r, "domain": WITHHELD}
         daily.append(r)
     withheld["domains"] = len(masked)
-    return Snapshot(snap.as_of, snap.newest, daily, clean[:TOP_SIGNALS], claims, snap.digests, withheld)
+    return Snapshot(snap.as_of, snap.newest, daily, clean[:TOP_SIGNALS], claims, snap.digests, withheld,
+                    trends=snap.trends)
 
 
 # ------------------------------------------------------------------------------------------ render
@@ -493,6 +496,94 @@ def render_feed(snap: Snapshot) -> str:
     return _page("Top posts", "/feed/", body, snap)
 
 
+def _num(value: Any, digits: int = 1) -> str:
+    return "—" if value is None else f"{float(value):.{digits}f}"
+
+
+def _count(value: Any) -> str:
+    return "—" if value is None else _fmt_int(value)
+
+
+def render_trends(snap: Snapshot) -> str:
+    """/trends/: Thailand's trend list now, topic volume and spikes, lasting and shared trends (trends.py)."""
+    from .trends import SPIKE_DAYS, TREND_DAYS
+
+    v = snap.trends
+    if v is None:
+        body = ("<h1>Trends and spikes</h1><p>The trend data could not be read in this build; the next run "
+                "tries again.</p>")
+        return _page("Trends", "/trends/", body, snap)
+    spiking = [t for t in v.topics if t["spike"]]
+    new_now = [t for t in v.th_now if t["new"]]
+    tiles_data = [("th", "Thai trends now", len(v.th_now)), ("new", "New on the list", len(new_now)),
+                  ("spiking", "Topics spiking now", len(spiking)),
+                  ("shared", f"In 2+ places, {TREND_DAYS} days", len(v.shared))]
+    tiles = "".join(f'<div class="kpi"><dt>{escape(label)}</dt><dd data-kpi="{key}">{_fmt_int(n)}</dd></div>'
+                    for key, label, n in tiles_data)
+
+    def name_cell(name: str, url: Any = None) -> str:
+        href = _safe_href(url)
+        return (f'<a href="{escape(href)}" rel="noopener noreferrer"{_lang(name)}>{escape(name)}</a>' if href
+                else f"<span{_lang(name)}>{escape(name)}</span>")
+
+    th_rows = [f'<tr><td class="num">{_e(t["rank"])}</td><th scope="row">{name_cell(t["name"], t["search_url"])}'
+               f'{" <strong>new</strong>" if t["new"] else ""}</th>'
+               f'<td class="num">{_count(t["post_count"])}</td><td class="num">{t["days"]}</td></tr>'
+               for t in v.th_now]
+    th_table = _table("trends-th", f"Thailand, {_time(_ict(v.th_at))} Bangkok time",
+                      [("Rank", True), ("Trend", False), ("Posts", True), (f"Days listed of {TREND_DAYS}", True)],
+                      th_rows, "Thailand trends table")
+    topic_rows = [f'<tr><th scope="row"{_lang(t["topic"])}>{_e(t["topic"])}</th>'
+                  f'<td class="num">{_count(t["total_24h"])}</td><td class="num">{_count(t["max_hour"])}</td>'
+                  f'<td class="num">{_num(t["median"])}</td><td class="num">{_num(t["ratio"])}</td>'
+                  f'<td>{"<strong>spike</strong>" if t["spike"] else "normal"}</td>'
+                  f'<td>{_time(_ict(t["at"]))}</td></tr>' for t in v.topics]
+    topic_table = _table("topics", "Posts per watched topic, newest reading of each",
+                         [("Topic", False), ("Posts, 24 h", True), ("Busiest hour", True), ("Usual hour", True),
+                          ("Busiest ÷ usual", True), ("State", False), ("Read at", False)],
+                         topic_rows, "Topics table")
+    spike_rows = [f'<tr><td>{_time(_ict(t["at"]))}</td><th scope="row"{_lang(t["topic"])}>{_e(t["topic"])}</th>'
+                  f'<td>{_time(_ict(t["max_hour_start"]))}</td><td class="num">{_count(t["max_hour"])}</td>'
+                  f'<td class="num">{_num(t["ratio"])}</td></tr>' for t in v.spikes]
+    spike_table = _table("spikes", f"Spikes, last {SPIKE_DAYS} days, newest first",
+                         [("Read at", False), ("Topic", False), ("Busiest hour began", False),
+                          ("Posts that hour", True), ("Busiest ÷ usual", True)], spike_rows, "Spikes table")
+    last_rows = [f'<tr><th scope="row">{name_cell(t["name"])}</th><td class="num">{t["snapshots"]}</td>'
+                 f'<td class="num">{t["days"]}</td><td class="num">{_e(t["best_rank"])}</td></tr>' for t in v.lasting]
+    last_table = _table("trends-lasting", f"Trends listed most often in Thailand, last {TREND_DAYS} days",
+                        [("Trend", False), ("Times listed", True), ("Days", True), ("Best rank", True)],
+                        last_rows, "Lasting trends table")
+    shared_rows = [f'<tr><th scope="row">{name_cell(t["name"])}</th><td>{escape(", ".join(t["places"]))}</td></tr>'
+                   for t in v.shared]
+    shared_table = _table("trends-shared", f"Trends listed in more than one place, last {TREND_DAYS} days",
+                          [("Trend", False), ("Where", False)], shared_rows, "Shared trends table")
+    countries = list(v.intl_now)
+    depth = max((len(n) for n in v.intl_now.values()), default=0)
+    world_rows = [f'<tr><td class="num">{i + 1}</td>'
+                  + "".join(f"<td>{name_cell(v.intl_now[c][i]) if i < len(v.intl_now[c]) else '—'}</td>"
+                            for c in countries) + "</tr>" for i in range(depth)]
+    world_table = _table("trends-world", f"Trend lists, {_time(_ict(v.intl_at))} Bangkok time",
+                         [("Rank", True)] + [(c, False) for c in countries], world_rows, "World trends table")
+    note = (f'<p class="muted">{v.withheld} trend(s) or topic(s) naming a client are left out.</p>'
+            if v.withheld else "")
+    none_spikes = f"<p>No spikes in the last {SPIKE_DAYS} days.</p>"
+    body = (
+        "<h1>Trends and spikes</h1>"
+        '<p class="lede">What X lists as trending, and how busy the watched topics are compared with their usual '
+        f"hour. Windows end {_time(_ict(v.end))} Bangkok time. A spike means the busiest hour of the last 24 hours "
+        "was well above the topic's usual hour over the 6 days before. Links open the search on X.</p>"
+        f'<dl class="kpis">{tiles}</dl>{note}'
+        f"<h2>Thailand now</h2>{th_table if th_rows else '<p>No Thai trend list in this window.</p>'}"
+        f"<h2>Topics</h2>{topic_table if topic_rows else '<p>No topic readings in this window.</p>'}"
+        f"<h2>Spikes</h2>{spike_table if spike_rows else none_spikes}"
+        f"<h2>Lasting trends</h2>{last_table if last_rows else '<p>No trend was listed more than once.</p>'}"
+        "<h2>Trending in more than one place</h2>"
+        f"{shared_table if shared_rows else '<p>No trend was listed in more than one place.</p>'}"
+        f"<h2>Around the world now</h2>{world_table if world_rows else '<p>No world trend lists in this window.</p>'}"
+    )
+    return _page("Trends", "/trends/", body, snap)
+
+
 def render_not_found(snap: Snapshot) -> str:
     body = '<h1>Page not found</h1><p>That page does not exist. <a href="/">Back to the overview</a>.</p>'
     return _page("Page not found", "", body, snap)
@@ -502,6 +593,7 @@ def build_site(snap: Snapshot, out_dir: Path) -> dict[str, Any]:
     pages = {
         "index.html": render_overview(snap),
         "feed/index.html": render_feed(snap),
+        "trends/index.html": render_trends(snap),
         "signals/index.html": render_signals(snap),
         "claims/index.html": render_claims(snap),
         "404.html": render_not_found(snap),
@@ -515,6 +607,7 @@ def build_site(snap: Snapshot, out_dir: Path) -> dict[str, Any]:
     shutil.copytree(JOBS_ASSETS, out_dir / "assets", ignore=SKIP_ASSETS)
     (out_dir / "_headers").write_text(HEADERS.replace("script-src 'self'", "script-src 'none'"), encoding="utf-8")
     return {"pages": len(pages), "signals": len(snap.signals), "claims": len(snap.claims), "posts": len(snap.feed),
+            "trends": len(snap.trends.th_now) if snap.trends else None,
             "withheld": snap.withheld, "mark": deploy_mark(out_dir)}
 
 
