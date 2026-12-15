@@ -44,6 +44,16 @@ Direct Upload API (Python, no Node in the image).
   term is dropped before counting ("N trend(s) or topic(s) ... left out"). Windows end on the build hour; only
   rows stamped before it are used. A read failure leaves the page with a short notice and is logged as
   `feed_error=trends:<type>`; the rest of the site still builds.
+- **B9 My accounts (2026-12-15).** `/account/` (nav "My accounts"), owner decision 2026-12-15 ("ทำหน้าบัญชีตัวเองต่อเลย"):
+  the owner's own accounts from two **private** raw datasets (`<prefix>/private/raw/`) through `account.py`, no
+  curated table, no AI call. `x_own_account_daily`: per account, followers now, change over 7 and 30 days,
+  the 7-day sums of views, likes, replies, reposts and mentions, and a 30-day day-by-day table (one row per
+  account and day; a run row wins over a CSV backfill row; the change is against the account's previous
+  reading). `x_own_mentions`: posts by others that mention or reply to the accounts, last 30 days, newest 30,
+  one row per post and account; rows the writer flagged (`filter_flags`) are left out and counted. Client
+  rows are dropped as on every page. Only these two private datasets are shown: bookmarks, likes, bookmark
+  folders and the home timeline stay off the site. The site is owner-only (Access, below), which is why the
+  page may show them. A read failure leaves a notice and logs `feed_error=account:<type>`.
 - **B6 Switch.** `X_LAKE_BI=off|build|deploy` (default `off`). `build` renders to a temp dir and logs
   counts; `deploy` also uploads (needs `CLOUDFLARE_ACCOUNT_ID` + `CLOUDFLARE_PAGES_TOKEN`). A failure is
   logged with its exception type and never changes the lake run's exit code or heartbeat (like the digest).
