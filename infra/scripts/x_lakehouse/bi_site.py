@@ -41,10 +41,11 @@ from .schemas import PG_SCHEMA  # noqa: E402
 
 S = PG_SCHEMA
 SITE_NAME = "X insights"
-NAV = [("/", "Overview"), ("/feed/", "Top posts"), ("/trends/", "Trends"), ("/signals/", "Top signals"),
-       ("/claims/", "Claims")]
+NAV = [("/", "Overview"), ("/feed/", "Top posts"), ("/trends/", "Trends"), ("/account/", "My accounts"),
+       ("/signals/", "Top signals"), ("/claims/", "Claims")]
 # With the raw feed (since 2026-11-14) the Signals page only points to Top posts: no Signals link.
-FEED_NAV = [("/", "Overview"), ("/feed/", "Top posts"), ("/trends/", "Trends"), ("/claims/", "Claims")]
+FEED_NAV = [("/", "Overview"), ("/feed/", "Top posts"), ("/trends/", "Trends"), ("/account/", "My accounts"),
+            ("/claims/", "Claims")]
 RAW_ONLY_SINCE = "13 November 2026"
 TOP_POSTS = 50
 KPI_DAYS = 7
@@ -79,6 +80,7 @@ class Snapshot:
     feed_daily: list[dict[str, Any]] = field(default_factory=list)  # day, watch, posts (feed.daily), screened
     feed_totals: dict[str, int] = field(default_factory=dict)  # posts, authors, watches of the screened window
     trends: Any = None  # trends.TrendView (raw trends + topic counts, screened), or None when not loaded
+    account: Any = None  # account.AccountView (the owner's own accounts, screened), or None when not loaded
 
 
 def _rows(cur: Any, cols: Sequence[str]) -> list[dict[str, Any]]:
@@ -178,7 +180,7 @@ def screen(snap: Snapshot, denylist: Sequence[str]) -> Snapshot:
         daily.append(r)
     withheld["domains"] = len(masked)
     return Snapshot(snap.as_of, snap.newest, daily, clean[:TOP_SIGNALS], claims, snap.digests, withheld,
-                    trends=snap.trends)
+                    trends=snap.trends, account=snap.account)
 
 
 # ------------------------------------------------------------------------------------------ render
@@ -584,6 +586,97 @@ def render_trends(snap: Snapshot) -> str:
     return _page("Trends", "/trends/", body, snap)
 
 
+def _signed(value: Any) -> str:
+    return "—" if value is None else (f"+{_fmt_int(value)}" if value > 0 else f"−{_fmt_int(-value)}" if value < 0 else "0")
+
+
+def render_account(snap: Snapshot) -> str:
+    """/account/: the owner's own X accounts, day by day, and the posts that mention them (account.py)."""
+    from .account import DAYS, WEEK
+
+    v = snap.account
+    if v is None:
+        body = ("<h1>My accounts</h1><p>The account data could not be read in this build; the next run "
+                "tries again.</p>")
+        return _page("My accounts", "/account/", body, snap)
+
+    def acct(handle: str) -> str:
+        return f'<a href="https://x.com/{escape(handle)}" rel="noopener noreferrer">@{escape(handle)}</a>'
+
+    def num(value: Any) -> str:
+        return _count(value)
+
+    summary_rows = [
+        f'<tr><th scope="row">{acct(a["handle"])}</th><td class="num">{num(a["followers"])}</td>'
+        f'<td class="num">{_signed(a["gain_7d"])}</td><td class="num">{_signed(a["gain_30d"])}</td>'
+        f'<td class="num">{num(a["week"]["views_24h"])}</td><td class="num">{num(a["week"]["likes_24h"])}</td>'
+        f'<td class="num">{num(a["week"]["replies_24h"])}</td><td class="num">{num(a["week"]["reposts_24h"])}</td>'
+        f'<td class="num">{num(a["week"]["mentions_24h"])}</td>'
+        f'<td>{a["day"].isoformat()}{" <strong>old</strong>" if a["stale"] > 2 else ""}</td></tr>'
+        for a in v.accounts]
+    summary = _table("accounts", f"Each account: followers now and the last {WEEK} days",
+                     [("Account", False), ("Followers", True), (f"Change, {WEEK} days", True),
+                      (f"Change, {DAYS} days", True), (f"Views, {WEEK} days", True), (f"Likes, {WEEK} days", True),
+                      (f"Replies, {WEEK} days", True), (f"Reposts, {WEEK} days", True),
+                      (f"Mentions, {WEEK} days", True), ("Latest day", False)],
+                     summary_rows, "Accounts table")
+    total_f = sum(a["followers"] or 0 for a in v.accounts)
+    gains = [a["gain_7d"] for a in v.accounts if a["gain_7d"] is not None]
+    views = [a["week"]["views_24h"] for a in v.accounts if a["week"]["views_24h"] is not None]
+    tiles_data = [("followers", "Followers, all accounts", _fmt_int(total_f)),
+                  ("gain", f"Change, {WEEK} days", _signed(sum(gains)) if gains else "—"),
+                  ("views", f"Views, {WEEK} days", _fmt_int(sum(views)) if views else "—"),
+                  ("mentions", f"Mentions, {DAYS} days", _fmt_int(v.mention_total))]
+    tiles = "".join(f'<div class="kpi"><dt>{escape(label)}</dt><dd data-kpi="{key}">{value}</dd></div>'
+                    for key, label, value in tiles_data)
+
+    sections = []
+    for a in v.accounts:
+        rows = [f'<tr><th scope="row">{t["day"].isoformat()}</th><td class="num">{num(t["followers"])}</td>'
+                f'<td class="num">{_signed(t["change"])}</td><td class="num">{num(t["posts_24h"])}</td>'
+                f'<td class="num">{num(t["views_24h"])}</td><td class="num">{num(t["likes_24h"])}</td>'
+                f'<td class="num">{num(t["replies_24h"])}</td><td class="num">{num(t["reposts_24h"])}</td>'
+                f'<td class="num">{num(t["mentions_24h"])}</td></tr>' for t in a["days"]]
+        table = _table(f"daily-{escape(a['handle'])}", f"@{a['handle']}, last {DAYS} days, newest first",
+                       [("Day", False), ("Followers", True), ("Change", True), ("Posts", True), ("Views", True),
+                        ("Likes", True), ("Replies", True), ("Reposts", True), ("Mentions", True)],
+                       rows, f"@{a['handle']} daily table", tall=True)
+        sections.append(f"<h3>{acct(a['handle'])}</h3>{table if rows else '<p>No days in this window.</p>'}")
+
+    def post_cell(m: dict[str, Any]) -> str:
+        text = _cut(m["text"])
+        href = _safe_href(m["url"])
+        inner = f"<span{_lang(text)}>{escape(text) or '—'}</span>"
+        return f'<a href="{escape(href)}" rel="noopener noreferrer">{inner}</a>' if href else inner
+
+    mention_rows = [f'<tr><td>{_time(_ict(m["at"]))}</td><td>@{escape(m["own_handle"])}</td>'
+                    f'<td>{escape(str(m["kind"]))}</td><th scope="row">@{escape(m["author"])}</th>'
+                    f'<td>{post_cell(m)}</td><td class="num">{num(m["likes"])}</td>'
+                    f'<td class="num">{num(m["views"])}</td></tr>' for m in v.mentions]
+    shown = (f"the newest {len(v.mentions)} of {v.mention_total}" if v.mention_total > len(v.mentions)
+             else f"{v.mention_total}")
+    mention_table = _table("mentions", f"Posts mentioning the accounts, last {DAYS} days ({shown}), newest first",
+                           [("When", False), ("Account", False), ("Kind", False), ("From", False), ("Post", False),
+                            ("Likes", True), ("Views", True)], mention_rows, "Mentions table")
+    notes = []
+    if v.withheld:
+        notes.append(f"{v.withheld} row(s) naming a client are left out.")
+    if v.flagged:
+        notes.append(f"{v.flagged} mention(s) flagged as spam or adult are left out.")
+    note = f'<p class="muted">{" ".join(notes)}</p>' if notes else ""
+    body = (
+        "<h1>My accounts</h1>"
+        '<p class="lede">Your own X accounts, one reading a day: followers, and the views, likes, replies and '
+        "reposts of the 24 hours before each reading. Days with no reading are missing, not zero. "
+        f"Data up to {_time(_ict(v.end))} Bangkok time. This page is private: only you can open this site.</p>"
+        f'<dl class="kpis">{tiles}</dl>{note}'
+        f"<h2>Overview</h2>{summary if summary_rows else '<p>No account readings yet.</p>'}"
+        f"<h2>Day by day</h2>{''.join(sections) if sections else '<p>No account readings yet.</p>'}"
+        f"<h2>Who mentioned you</h2>{mention_table if mention_rows else f'<p>No mentions in the last {DAYS} days.</p>'}"
+    )
+    return _page("My accounts", "/account/", body, snap)
+
+
 def render_not_found(snap: Snapshot) -> str:
     body = '<h1>Page not found</h1><p>That page does not exist. <a href="/">Back to the overview</a>.</p>'
     return _page("Page not found", "", body, snap)
@@ -594,6 +687,7 @@ def build_site(snap: Snapshot, out_dir: Path) -> dict[str, Any]:
         "index.html": render_overview(snap),
         "feed/index.html": render_feed(snap),
         "trends/index.html": render_trends(snap),
+        "account/index.html": render_account(snap),
         "signals/index.html": render_signals(snap),
         "claims/index.html": render_claims(snap),
         "404.html": render_not_found(snap),
@@ -608,6 +702,7 @@ def build_site(snap: Snapshot, out_dir: Path) -> dict[str, Any]:
     (out_dir / "_headers").write_text(HEADERS.replace("script-src 'self'", "script-src 'none'"), encoding="utf-8")
     return {"pages": len(pages), "signals": len(snap.signals), "claims": len(snap.claims), "posts": len(snap.feed),
             "trends": len(snap.trends.th_now) if snap.trends else None,
+            "accounts": len(snap.account.accounts) if snap.account else None,
             "withheld": snap.withheld, "mark": deploy_mark(out_dir)}
 
 

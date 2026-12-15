@@ -71,7 +71,9 @@ Writer responsibilities (the lake stores what it is sent, it does not compute): 
 `posts_24h`, `views_24h`, `member_delta`, `age_min`, `velocity`, `eng_rate`, `rank`,
 `calendar_candidate`, `filter_flags`, and mapping the collection files' `themes` to `domain` /
 `topic` / `tags` (`themes` itself is an unknown column). Rows with `filter_flags` (adult, spam, …)
-are stored with their flags; none of these datasets is served anywhere. No reply text is stored for
+are stored with their flags; none of these datasets is served anywhere, except that since 2026-12-15 the
+owner-only x-insights site shows `x_own_account_daily` and unflagged `x_own_mentions` on `/account/`
+(owner decision; `account.py`, spec `x-insights.md` B9). No reply text is stored for
 `x_home_timeline` (there is no such column; `reply_text` is refused). Community posts are not a
 dataset: topic posts keep going to `x_feed`. `x_list_sources` has no writer until the owner approves
 X Lists; the allowlist is ready.

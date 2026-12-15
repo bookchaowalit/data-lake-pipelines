@@ -13,7 +13,9 @@ Layers, all separate from the public ones:
 * the inbox tables in schema ``x_intel_private`` (RLS on, no policy; nothing granted to any other role);
   no curated table: the private datasets are raw-only (owner 2026-11-12);
 * raw Parquet under ``<prefix>/private/raw/<dataset>/`` (lake.dataset_root), never under ``raw/``;
-* never served: not in serve_sheet, sheet_summaries, the marts, the digest or the BI site.
+* never served: not in serve_sheet, sheet_summaries, the marts or the digest. The one exception (owner
+  decision 2026-12-15) is the owner-only BI site's /account/ page, which reads x_own_account_daily and
+  x_own_mentions straight from private raw (account.py); the other private datasets stay off it.
 
 The cron (``scheduled.py``, inbox/both modes) drains the private inbox after the public one, checks that
 every drained row reached R2, and after an ok run prunes the private inbox.
