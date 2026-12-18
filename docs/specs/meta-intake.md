@@ -114,6 +114,12 @@ tags and notes are joined). Re-running the cron on the same landing files writes
 - The Worker accepts only requests with Telegram's `X-Telegram-Bot-Api-Secret-Token` and messages from the
   allowlisted owner chat id (`META_CAPTURE_CHAT_IDS`). Anything else gets `200` with no reply and no write.
 - Worker and cron logs carry counts, ids and exception types only, never text, URLs or images.
+- Error reporting (optional, 2026-12-18): with the `SENTRY_DSN` Worker secret (Sentry project `meta-capture`, org
+  `personal-yu0`), the error the Worker catches is also sent to Sentry by `src/sentry.ts` (`@sentry/cloudflare`).
+  Unset, the SDK is never set up and the Worker runs as before. Errors only: no tracing, trace headers or
+  breadcrumbs, `dataCollection` all off, and a `beforeSend` scrub that keeps only the exception type, stack frames
+  (no variables or source lines) and platform contexts, so no header, body, post text, link, chat id or bot token
+  reaches Sentry (test `workers/meta-capture/test/sentry.test.ts`). The SDK needs `compatibility_flags = ["nodejs_als"]`.
 - The Worker refuses every update while `META_CAPTURE_WEBHOOK_SECRET` is unset or shorter than 24 characters,
   and every request without the header (never fails open).
 - A raw file alone does not count as done: `x_intel.meta_parts` records each part in the same transaction as

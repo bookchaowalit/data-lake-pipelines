@@ -4,6 +4,7 @@
 // Logs carry the event, update id and counts only: never text, links or images.
 // Property posts get an instant lead reply and a lead record (spec docs/specs/property-leads.md, src/property.ts).
 import { classify, contactsOf, isLead, leadReply, linksSplit, postKey } from './property';
+import { reportError, withOptionalSentry } from './sentry';
 
 export interface Env {
   LAKE: R2Bucket;
@@ -14,6 +15,8 @@ export interface Env {
   // Tier 2 of the poster (name, phones, LINE IDs): "on" only after the owner signs the LIA in property-leads.md.
   PROPERTY_LEAD_CONTACTS?: string;
   CF_VERSION_METADATA?: { id: string };
+  // Optional Sentry error reporting (a secret); unset = Sentry off (meta-intake.md, Error reporting)
+  SENTRY_DSN?: string;
 }
 
 interface Entity { type: string; offset: number; length: number; url?: string }
@@ -372,7 +375,7 @@ async function handleCapture(env: Env, msg: TelegramMessage, hash: string): Prom
   return { status: fresh ? 'stored' : 'duplicate', images: imageKeys.length };
 }
 
-export default {
+const handler = {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (request.method === 'GET' && url.pathname === '/health') return Response.json({ ok: true });
@@ -417,7 +420,11 @@ export default {
     } catch (error) {
       // 500: Telegram retries the update; every write is write-once, so a retry never duplicates.
       log(env, 'error', { update_id: update.update_id, error: errorName(error) });
+      reportError(error, 'telegram');
       return new Response('', { status: 500 });
     }
   },
 };
+
+// Sentry only when the SENTRY_DSN secret is set; otherwise the handler runs exactly as before.
+export default withOptionalSentry(handler);
