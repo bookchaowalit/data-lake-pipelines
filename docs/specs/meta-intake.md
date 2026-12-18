@@ -120,6 +120,8 @@ tags and notes are joined). Re-running the cron on the same landing files writes
   breadcrumbs, `dataCollection` all off, and a `beforeSend` scrub that keeps only the exception type, stack frames
   (no variables or source lines) and platform contexts, so no header, body, post text, link, chat id or bot token
   reaches Sentry (test `workers/meta-capture/test/sentry.test.ts`). The SDK needs `compatibility_flags = ["nodejs_als"]`.
+  A `SENTRY_DSN` that is not a well-formed DSN string means off (never a crash), and incoming `sentry-trace`,
+  `baggage`, `traceparent` and `tracestate` headers are removed first, so the Worker never continues a caller's trace.
 - The Worker refuses every update while `META_CAPTURE_WEBHOOK_SECRET` is unset or shorter than 24 characters,
   and every request without the header (never fails open).
 - A raw file alone does not count as done: `x_intel.meta_parts` records each part in the same transaction as

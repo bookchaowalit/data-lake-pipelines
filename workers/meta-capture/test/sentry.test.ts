@@ -1,7 +1,7 @@
 // Optional Sentry error reporting (docs/specs/meta-intake.md, "Error reporting"). Off without SENTRY_DSN;
 // with it, nothing from the webhook (headers, body, post text, links, chat id) or a token reaches Sentry.
 import { describe, expect, it, vi } from 'vitest';
-import { reportError, scrubEvent, sentryOptions, withOptionalSentry, type SentryEnv, type WorkerHandler } from '../src/sentry';
+import { reportError, scrubEvent, sentryDsn, sentryOptions, withOptionalSentry, withoutTraceHeaders, type SentryEnv, type WorkerHandler } from '../src/sentry';
 
 const BOT_TOKEN = '123456789:AAH-SENTINEL_bot_token';
 const WEBHOOK_SECRET = 'SENTINEL-webhook-secret';
@@ -165,5 +165,107 @@ describe('withOptionalSentry', () => {
     // A DSN that points nowhere reachable: the SDK queues the (empty) flush, nothing is sent.
     const res = await exported.fetch(new Request('https://capture.test/health'), { SENTRY_DSN: 'https://key@127.0.0.1/1' }, realCtx);
     expect(await res.text()).toBe('plain');
+  });
+});
+
+describe('sentryDsn (a bad SENTRY_DSN means off, never a crash)', () => {
+  it('accepts a well-formed DSN and trims it', () => {
+    expect(sentryDsn(' https://key@o1.ingest.sentry.io/42 ')).toBe('https://key@o1.ingest.sentry.io/42');
+  });
+
+  it('treats a number, an object, an empty string and a malformed DSN as off', () => {
+    for (const value of [42, { dsn: 'https://key@o1.ingest.sentry.io/42' }, ['x'], null, true, '', '   ', 'not a dsn',
+      'https://o1.ingest.sentry.io/42', 'https://key@o1.ingest.sentry.io/', 'ftp://key@host/1', 'https://key@host/1?x=1']) {
+      expect(sentryDsn(value)).toBe(undefined);
+    }
+  });
+
+  it('runs the plain handler, without throwing, for a SENTRY_DSN that is not a usable string', async () => {
+    const wrap = vi.fn();
+    const plain: WorkerHandler<SentryEnv> = { fetch: vi.fn(async () => new Response('plain')) } as unknown as WorkerHandler<SentryEnv>;
+    const exported = withOptionalSentry(plain, wrap as never);
+    const ctx = { waitUntil: () => {}, passThroughOnException: () => {}, props: {} } as unknown as ExecutionContext;
+    for (const SENTRY_DSN of [42, { a: 1 }, '', 'not a dsn']) {
+      const env = { SENTRY_DSN } as unknown as SentryEnv;
+      expect(await (await exported.fetch(new Request('https://w.test/health'), env, ctx)).text()).toBe('plain');
+    }
+    expect(wrap).not.toHaveBeenCalled();
+  });
+});
+
+describe('incoming trace headers never reach Sentry', () => {
+  const BAGGAGE_SENTINEL = 'BAGGAGESENTINEL';
+
+  it('withoutTraceHeaders drops sentry-trace, baggage, traceparent and tracestate and keeps the rest', async () => {
+    const req = new Request('https://w.test/telegram', {
+      method: 'POST',
+      body: '{"x":1}',
+      headers: {
+        'sentry-trace': '0123456789abcdef0123456789abcdef-0123456789abcdef-1',
+        baggage: `sentry-trace_id=0123456789abcdef0123456789abcdef,sentry-release=${BAGGAGE_SENTINEL}`,
+        traceparent: '00-0123456789abcdef0123456789abcdef-0123456789abcdef-01',
+        tracestate: `x=${BAGGAGE_SENTINEL}`,
+        'content-type': 'application/json',
+      },
+    });
+    const out = withoutTraceHeaders(req);
+    for (const name of ['sentry-trace', 'baggage', 'traceparent', 'tracestate']) expect(out.headers.has(name)).toBe(false);
+    expect(out.headers.get('content-type')).toBe('application/json');
+    expect(await out.text()).toBe('{"x":1}');
+    const plain = new Request('https://w.test/health');
+    expect(withoutTraceHeaders(plain)).toBe(plain);
+  });
+
+  it('scrubEvent drops the dynamic sampling context (the envelope trace header)', () => {
+    const event = scrubEvent({ sdkProcessingMetadata: { dynamicSamplingContext: { release: BAGGAGE_SENTINEL } } });
+    expect(JSON.stringify(event)).not.toContain(BAGGAGE_SENTINEL);
+  });
+
+  it('a request with baggage sends none of its values in the envelope (headers or body)', async () => {
+    const sent: string[] = [];
+    const realFetch = globalThis.fetch;
+    const stub = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = input instanceof Request ? input.url : String(input);
+      const body = init?.body ?? (input instanceof Request ? await input.text() : '');
+      sent.push(`${url}\n${JSON.stringify(init?.headers ?? {})}\n${typeof body === 'string' ? body : new TextDecoder().decode(body as Uint8Array)}`);
+      return new Response('{}', { status: 200 });
+    });
+    vi.stubGlobal('fetch', stub);
+    try {
+      const plain: WorkerHandler<SentryEnv> = {
+        fetch: async (request: Request) => {
+          // What the handler sees: no trace headers.
+          expect(request.headers.has('baggage')).toBe(false);
+          reportError(new Error('boom'), 'telegram');
+          return new Response('ok');
+        },
+      } as unknown as WorkerHandler<SentryEnv>;
+      const exported = withOptionalSentry(plain);
+      const pending: Promise<unknown>[] = [];
+      const ctx = { waitUntil: (p: Promise<unknown>) => pending.push(p), passThroughOnException: () => {}, props: {} } as unknown as ExecutionContext;
+      const req = new Request('https://w.test/telegram', {
+        method: 'POST',
+        body: '{}',
+        headers: {
+          'sentry-trace': '0123456789abcdef0123456789abcdef-0123456789abcdef-1',
+          baggage: `sentry-trace_id=0123456789abcdef0123456789abcdef,sentry-public_key=key,sentry-release=${BAGGAGE_SENTINEL},sentry-environment=${BAGGAGE_SENTINEL},sentry-transaction=${BAGGAGE_SENTINEL}`,
+        },
+      });
+      const res = await exported.fetch(req, { SENTRY_DSN: 'https://key@o1.ingest.sentry.io/42' }, ctx);
+      expect(await res.text()).toBe('ok');
+      await Promise.allSettled(pending);
+      // The SDK keeps one client per isolate, so the DSN host can be an earlier test's: match the envelope path.
+      const envelopes = sent.filter((s) => s.includes('/envelope/'));
+      expect(envelopes.length).toBeGreaterThan(0);
+      for (const envelope of envelopes) {
+        expect(envelope).toContain('"type":"event"');
+        expect(envelope).not.toContain(BAGGAGE_SENTINEL);
+        expect(envelope).not.toContain('0123456789abcdef0123456789abcdef');
+        expect(envelope).not.toContain('boom');
+      }
+    } finally {
+      vi.stubGlobal('fetch', realFetch);
+      vi.unstubAllGlobals();
+    }
   });
 });

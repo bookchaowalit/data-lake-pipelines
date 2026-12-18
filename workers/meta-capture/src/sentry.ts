@@ -40,6 +40,7 @@ type ScrubbableEvent = {
     values?: { type?: string; value?: unknown; mechanism?: { data?: unknown }; stacktrace?: { frames?: Frame[] } }[];
   };
   debug_meta?: { images?: { code_file?: string }[] };
+  sdkProcessingMetadata?: { dynamicSamplingContext?: unknown };
 };
 
 // Contexts that describe the platform only; everything else (`trace`, `response`, cloud details) goes.
@@ -61,6 +62,8 @@ export function scrubEvent<T extends ScrubbableEvent>(event: T): T {
   delete event.message;
   delete event.logentry;
   delete event.fingerprint;
+  // The envelope `trace` header is built from this; incoming `baggage` could fill it with sentry-* values.
+  if (event.sdkProcessingMetadata) delete event.sdkProcessingMetadata.dynamicSamplingContext;
   if (event.contexts) {
     const kept: Record<string, unknown> = {};
     for (const key of SAFE_CONTEXTS) if (key in event.contexts) kept[key] = event.contexts[key];
@@ -140,13 +143,42 @@ export interface SentryEnv {
   SENTRY_DSN?: string;
 }
 
+/**
+ * The DSN to use, or undefined (Sentry off). Anything but a non-empty, well-formed DSN string, such as
+ * a number or an object from a JSON var, means off and never throws.
+ */
+export function sentryDsn(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const dsn = value.trim();
+  if (!dsn) return undefined;
+  try {
+    const url = new URL(dsn);
+    const ok = (url.protocol === 'https:' || url.protocol === 'http:') && url.username !== '' && !url.search && !url.hash
+      && /^\/(?:[^/]+\/)*\d+$/.test(url.pathname);
+    return ok ? dsn : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// Trace headers a caller could send: the Worker never continues an incoming trace.
+const TRACE_HEADERS = ['sentry-trace', 'baggage', 'traceparent', 'tracestate'];
+
+/** The same request without trace headers, so the SDK cannot copy incoming baggage into an envelope. */
+export function withoutTraceHeaders(request: Request): Request {
+  if (!TRACE_HEADERS.some((name) => request.headers.has(name))) return request;
+  const headers = new Headers(request.headers);
+  for (const name of TRACE_HEADERS) headers.delete(name);
+  return new Request(request, { headers });
+}
+
 export interface WorkerHandler<E extends SentryEnv> {
   // ctx is optional because the plain handler does not use it; Cloudflare always passes it.
   fetch(request: Request, env: E, ctx?: ExecutionContext): Promise<Response>;
 }
 
 /**
- * Wraps the Worker handler with Sentry only when SENTRY_DSN is set. Without it every call goes to
+ * Wraps the Worker handler with Sentry only when SENTRY_DSN is a valid DSN (see `sentryDsn`). Without it every call goes to
  * `handler` untouched.
  */
 export function withOptionalSentry<E extends SentryEnv>(
@@ -155,12 +187,12 @@ export function withOptionalSentry<E extends SentryEnv>(
 ): WorkerHandler<E> {
   let instrumented: WorkerHandler<E> | undefined;
   const sentried = () =>
-    (instrumented ??= wrap((env: E) => sentryOptions(env.SENTRY_DSN?.trim() || undefined), {
+    (instrumented ??= wrap((env: E) => sentryOptions(sentryDsn(env.SENTRY_DSN)), {
       fetch: (request: Request, env: E, ctx: ExecutionContext) => handler.fetch(request, env, ctx),
     } as ExportedHandler<E>) as unknown as WorkerHandler<E>);
-  const enabled = (env: E) => Boolean(env.SENTRY_DSN?.trim());
+  const enabled = (env: E) => sentryDsn(env?.SENTRY_DSN) !== undefined;
 
   return {
-    fetch: (request, env, ctx) => (enabled(env) ? sentried().fetch(request, env, ctx) : handler.fetch(request, env, ctx)),
+    fetch: (request, env, ctx) => (enabled(env) ? sentried().fetch(withoutTraceHeaders(request), env, ctx) : handler.fetch(request, env, ctx)),
   };
 }
