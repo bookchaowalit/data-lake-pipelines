@@ -16,5 +16,8 @@
   "overrides": {
     "undici": "7.30.1",
     "ws": "8.23.0"
+  },
+  "dependencies": {
+    "@sentry/cloudflare": "11.8.0"
   }
 }
