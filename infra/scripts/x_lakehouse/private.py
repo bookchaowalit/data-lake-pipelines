@@ -193,10 +193,11 @@ begin
     from pg_class c join pg_namespace n on n.oid = c.relnamespace
     where n.nspname = {_lit(P)} and c.relkind in ('r', 'p', 'v', 'm', 'f', 'S') and pg_has_role(c.relowner, 'USAGE')
     union all
-    -- not 'routine': that also matches OUT arguments, so another role's procedure could make ingest() ambiguous
-    select case when p.prokind = 'p' then 'procedure' else 'function' end, p.oid::regprocedure::text
+    -- Functions only, as ALL FUNCTIONS: this role makes no procedures, and PROCEDURE / ROUTINE also match
+    -- OUT arguments, so another role's procedure could make the name ambiguous and fail the run.
+    select 'function', p.oid::regprocedure::text
     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-    where n.nspname = {_lit(P)} and pg_has_role(p.proowner, 'USAGE')
+    where n.nspname = {_lit(P)} and p.prokind <> 'p' and pg_has_role(p.proowner, 'USAGE')
   loop
     execute format('revoke all on %s %s from %s', obj.kind, obj.name, who);
   end loop;
@@ -256,6 +257,9 @@ def exposed_objects(conn: Any) -> list[str]:
             "select distinct o.name from ("
             "  select c.relname::text as name, c.relnamespace as ns, c.relacl as acl from pg_class c"
             "  where c.relkind in ('r', 'p', 'v', 'm', 'f', 'S')"
+            "  union all"
+            "  select c.relname::text, c.relnamespace, t.attacl from pg_attribute t join pg_class c on c.oid = t.attrelid"
+            "  where t.attacl is not null and not t.attisdropped"
             "  union all"
             "  select p.proname::text, p.pronamespace, coalesce(p.proacl, acldefault('f', p.proowner)) from pg_proc p"
             ") o join pg_namespace n on n.oid = o.ns cross join lateral aclexplode(o.acl) a"

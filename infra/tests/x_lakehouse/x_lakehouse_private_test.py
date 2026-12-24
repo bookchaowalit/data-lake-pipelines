@@ -581,10 +581,11 @@ class PrivatePostgresTests(unittest.TestCase):
             self.assertEqual(private.exposed_objects(self.conn), [])
             with self.conn.cursor() as c:  # another role exposes its own object: named, never fatal
                 c.execute("grant usage on sequence x_intel_private.other_bot_id_seq to anon")
+                c.execute("grant select (id) on x_intel_private.other_bot to authenticated")
                 c.execute(f"set role {owner}")
                 c.execute(private.private_ddl())
                 c.execute("reset role")
-            self.assertEqual(private.exposed_objects(self.conn), ["other_bot_id_seq"])
+            self.assertEqual(private.exposed_objects(self.conn), ["other_bot", "other_bot_id_seq"])
         finally:
             self.conn.rollback()
             with self.conn.cursor() as c:
