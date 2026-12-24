@@ -251,7 +251,8 @@ def ensure_private(conn: Any) -> bool:
 
 def exposed_objects(conn: Any) -> list[str]:
     """Tables, views, sequences and functions in the schema on which PUBLIC or a denied role still holds a
-    grant after ``ensure_private``: another role made them, so this role cannot revoke it. Names only."""
+    grant after ``ensure_private``: objects another role made (this role cannot revoke those) and any
+    procedure. Names only."""
     with conn.cursor() as c:
         c.execute(
             "select distinct o.name from ("

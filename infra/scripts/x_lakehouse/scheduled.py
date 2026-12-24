@@ -423,7 +423,7 @@ def _run_inbox(cfg: Config) -> int:
         exposed = private.exposed_objects(lock)
         if exposed:
             _log(event="private_exposed", status="warning", objects=exposed,
-                 note="made by another role in x_intel_private; only its owner can revoke")
+                 note="still granted to public, anon or authenticated in x_intel_private; the owner of the object must revoke")
         store, prefix = open_store(cfg)
         drained = inbox.drain(lock, store=store, prefix=prefix, cfg=cfg, now=started)
         _log(event="drain", source=source, rows=drained["rows"], marked=drained.get("marked", 0),
