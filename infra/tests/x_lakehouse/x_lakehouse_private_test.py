@@ -549,6 +549,10 @@ class PrivatePostgresTests(unittest.TestCase):
                 c.execute("create table x_intel_private.other_bot (id bigserial primary key)")
                 c.execute("create function x_intel_private.other_fn() returns int language sql as 'select 1'")
                 c.execute("revoke all on function x_intel_private.other_fn() from public")
+                # Same name as the door, OUT arguments that match its signature.
+                c.execute("create procedure x_intel_private.ingest(out text, out jsonb, out text) language sql "
+                          "as $p$ select ''::text, '{}'::jsonb, ''::text $p$")
+                c.execute("revoke all on procedure x_intel_private.ingest(out text, out jsonb, out text) from public")
                 c.execute("grant usage on schema x_intel_private to anon")  # exposed by mistake
                 c.execute(f"grant select on {private.P_INBOX} to anon, public")
                 c.execute("grant usage on sequence x_intel_private.ingest_inbox_id_seq to anon")
@@ -566,8 +570,21 @@ class PrivatePostgresTests(unittest.TestCase):
                 "has_sequence_privilege('anon', 'x_intel_private.ingest_inbox_id_seq', 'USAGE'), "
                 "has_function_privilege('anon', 'x_intel_private.ingest(text, jsonb, text)', 'EXECUTE')"),
                 [(False, False, False, False)])
-            self.assertEqual(self.q("select has_function_privilege('postgres', "
-                                    "'x_intel_private.ingest(text, jsonb, text)', 'EXECUTE')"), [(True,)])
+            # Read the ACLs: the test's postgres is a superuser, has_*_privilege() is always true for it.
+            self.assertEqual(self.q(
+                "select 'fn', a.privilege_type from pg_proc p, aclexplode(p.proacl) a "
+                "where p.oid = 'x_intel_private.ingest(text, jsonb, text)'::regprocedure "
+                "and a.grantee = 'postgres'::regrole union all "
+                "select 'schema', a.privilege_type from pg_namespace n, aclexplode(n.nspacl) a "
+                "where n.nspname = 'x_intel_private' and a.grantee = 'postgres'::regrole order by 1"),
+                [("fn", "EXECUTE"), ("schema", "USAGE")])
+            self.assertEqual(private.exposed_objects(self.conn), [])
+            with self.conn.cursor() as c:  # another role exposes its own object: named, never fatal
+                c.execute("grant usage on sequence x_intel_private.other_bot_id_seq to anon")
+                c.execute(f"set role {owner}")
+                c.execute(private.private_ddl())
+                c.execute("reset role")
+            self.assertEqual(private.exposed_objects(self.conn), ["other_bot_id_seq"])
         finally:
             self.conn.rollback()
             with self.conn.cursor() as c:

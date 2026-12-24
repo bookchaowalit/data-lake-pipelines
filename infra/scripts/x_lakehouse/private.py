@@ -174,8 +174,8 @@ revoke all on function {P}.ingest(text, jsonb, text) from public;
 def _grants() -> str:
     """Revoke object by object, only on what this role owns. ``REVOKE ... ON ALL TABLES IN SCHEMA`` fails
     as a whole when another role (a bot connected as ``postgres``) made a table in the schema, and that
-    stopped the cron from 2026-12-16 to 2026-12-24. Such an object is its owner's to grant; the closed
-    schema (no USAGE) still keeps PUBLIC, anon and authenticated away from it."""
+    stopped the cron from 2026-12-16 to 2026-12-24. Only its owner can revoke on such an object, so
+    ``exposed_objects`` names those a denied role holds a grant on, and the cron logs them."""
     rls = "".join(f"alter table {t} enable row level security;\n" for t in (P_INBOX, P_SEEN))
     # The bots' connector role may call the door, nothing else: no SELECT on any private table.
     return rls + f"""do $$
@@ -193,7 +193,8 @@ begin
     from pg_class c join pg_namespace n on n.oid = c.relnamespace
     where n.nspname = {_lit(P)} and c.relkind in ('r', 'p', 'v', 'm', 'f', 'S') and pg_has_role(c.relowner, 'USAGE')
     union all
-    select 'routine', p.oid::regprocedure::text
+    -- not 'routine': that also matches OUT arguments, so another role's procedure could make ingest() ambiguous
+    select case when p.prokind = 'p' then 'procedure' else 'function' end, p.oid::regprocedure::text
     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname = {_lit(P)} and pg_has_role(p.proowner, 'USAGE')
   loop
@@ -247,6 +248,24 @@ def ensure_private(conn: Any) -> bool:
     return bool(PRIVATE_DATASETS)
 
 
+def exposed_objects(conn: Any) -> list[str]:
+    """Tables, views, sequences and functions in the schema on which PUBLIC or a denied role still holds a
+    grant after ``ensure_private``: another role made them, so this role cannot revoke it. Names only."""
+    with conn.cursor() as c:
+        c.execute(
+            "select distinct o.name from ("
+            "  select c.relname::text as name, c.relnamespace as ns, c.relacl as acl from pg_class c"
+            "  where c.relkind in ('r', 'p', 'v', 'm', 'f', 'S')"
+            "  union all"
+            "  select p.proname::text, p.pronamespace, coalesce(p.proacl, acldefault('f', p.proowner)) from pg_proc p"
+            ") o join pg_namespace n on n.oid = o.ns cross join lateral aclexplode(o.acl) a"
+            " left join pg_roles r on r.oid = a.grantee"
+            " where n.nspname = %s and (a.grantee = 0 or r.rolname = any(%s)) order by 1", (P, list(DENIED_ROLES)))
+        names = [n for (n,) in c.fetchall()]
+    conn.commit()
+    return names
+
+
 def drain(conn: Any, *, store: Any, prefix: str, cfg: Any = None, now: datetime | None = None) -> dict[str, Any]:
     """Private inbox -> append_rows (private raw root only; no curated table) -> mark drained."""
     return ib.drain(conn, store=store, prefix=prefix, cfg=cfg, now=now, inbox=P_INBOX, names=list(PRIVATE_DATASETS))
@@ -297,7 +316,7 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
-__all__ = ["P_INBOX", "PRIVATE_NAMES", "drain", "ensure_private", "landed", "private_ddl", "prune", "schema_ready"]
+__all__ = ["P_INBOX", "PRIVATE_NAMES", "drain", "ensure_private", "exposed_objects", "landed", "private_ddl", "prune", "schema_ready"]
 
 if __name__ == "__main__":
     sys.exit(main())
