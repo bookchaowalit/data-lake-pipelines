@@ -533,9 +533,10 @@ class PrivatePostgresTests(unittest.TestCase):
     def test_p6_objects_of_another_role_in_the_schema_do_not_stop_the_run(self):
         """Production, 2026-12-16: a bot connected as postgres made a table in x_intel_private, and the
         schema-wide REVOKE of the lake role failed on it, so nothing was drained for a week."""
-        owner = "x_lake_synthetic"
+        owner = f"x_lake_synthetic_{os.getpid()}"  # roles belong to the cluster: never touch an existing one
         with self.conn.cursor() as c:
-            for role in (owner, "anon", "authenticated"):
+            c.execute(f"create role {owner} nologin")
+            for role in ("anon", "authenticated"):
                 c.execute(f"do $$ begin if not exists (select 1 from pg_roles where rolname = '{role}') "
                           f"then create role {role} nologin; end if; end $$")
             c.execute("drop schema x_intel_private cascade")
@@ -574,10 +575,11 @@ class PrivatePostgresTests(unittest.TestCase):
             self.assertEqual(self.q(
                 "select 'fn', a.privilege_type from pg_proc p, aclexplode(p.proacl) a "
                 "where p.oid = 'x_intel_private.ingest(text, jsonb, text)'::regprocedure "
-                "and a.grantee = 'postgres'::regrole union all "
+                "and a.grantee = to_regrole('postgres') union all "
                 "select 'schema', a.privilege_type from pg_namespace n, aclexplode(n.nspacl) a "
-                "where n.nspname = 'x_intel_private' and a.grantee = 'postgres'::regrole order by 1"),
-                [("fn", "EXECUTE"), ("schema", "USAGE")])
+                "where n.nspname = 'x_intel_private' and a.grantee = to_regrole('postgres') order by 1"),
+                [("fn", "EXECUTE"), ("schema", "USAGE")]
+                if self.q("select 1 from pg_roles where rolname = 'postgres'") else [])
             self.assertEqual(private.exposed_objects(self.conn), [])
             with self.conn.cursor() as c:  # another role exposes its own object: named, never fatal
                 c.execute("grant usage on sequence x_intel_private.other_bot_id_seq to anon")
