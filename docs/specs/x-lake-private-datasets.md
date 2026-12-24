@@ -105,7 +105,9 @@ under `private/`, and checks every drained private row reached R2 (`private.land
 
 Schema `x_intel_private` holds the two inbox tables and the door, nothing else. Grants
 (`private._grants`, re-applied on every inbox/both run): `REVOKE ALL` on the schema, its tables,
-sequences and functions from `PUBLIC`, `anon` and `authenticated`; `postgres` (the bots' connector
+sequences and functions from `PUBLIC`, `anon` and `authenticated`, object by object and only on what
+the lake role owns (a table another role made in the schema is skipped, it does not stop the run; the
+closed schema keeps those roles away from it); `postgres` (the bots' connector
 role) gets `USAGE` on the schema and `EXECUTE` on `x_intel_private.ingest()` only — no `SELECT` on
 either inbox table. The schema is owned by the lake role `x_lake`. Drained inbox rows are deleted 3
 days after the drain (their payload hash stays in `ingest_seen`), so Postgres holds private rows for

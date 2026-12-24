@@ -172,24 +172,39 @@ revoke all on function {P}.ingest(text, jsonb, text) from public;
 
 
 def _grants() -> str:
-    tables = [P_INBOX, P_SEEN]
-    rls = "".join(f"alter table {t} enable row level security;\n" for t in tables)
-    deny = "\n".join(
-        f"  if exists (select 1 from pg_roles where rolname = {_lit(role)}) then\n"
-        f"    revoke all on schema {P} from {role};\n"
-        f"    revoke all on all tables in schema {P} from {role};\n"
-        f"    revoke all on all sequences in schema {P} from {role};\n"
-        f"    revoke all on all functions in schema {P} from {role};\n"
-        f"  end if;" for role in DENIED_ROLES)
+    """Revoke object by object, only on what this role owns. ``REVOKE ... ON ALL TABLES IN SCHEMA`` fails
+    as a whole when another role (a bot connected as ``postgres``) made a table in the schema, and that
+    stopped the cron from 2026-12-16 to 2026-12-24. Such an object is its owner's to grant; the closed
+    schema (no USAGE) still keeps PUBLIC, anon and authenticated away from it."""
+    rls = "".join(f"alter table {t} enable row level security;\n" for t in (P_INBOX, P_SEEN))
     # The bots' connector role may call the door, nothing else: no SELECT on any private table.
-    bot = ("  if exists (select 1 from pg_roles where rolname = 'postgres') and current_user <> 'postgres' then\n"
-           f"    grant usage on schema {P} to postgres;\n"
-           f"    grant execute on function {P}.ingest(text, jsonb, text) to postgres;\n"
-           "  end if;")
-    return (f"revoke all on schema {P} from public;\n"
-            f"revoke all on all tables in schema {P} from public;\n"
-            f"revoke all on all functions in schema {P} from public;\n"
-            + rls + f"do $$ begin\n{deny}\n{bot}\nend $$;\n")
+    return rls + f"""do $$
+declare
+  who text;
+  obj record;
+begin
+  select string_agg(g, ', ') into who from (
+    select 'public' as g
+    union all select quote_ident(rolname) from pg_roles where rolname = any({_arr(DENIED_ROLES)})) s;
+  execute 'revoke all on schema {P} from ' || who;
+  for obj in
+    select case when c.relkind = 'S' then 'sequence' else 'table' end as kind,
+           format('%I.%I', n.nspname, c.relname) as name
+    from pg_class c join pg_namespace n on n.oid = c.relnamespace
+    where n.nspname = {_lit(P)} and c.relkind in ('r', 'p', 'v', 'm', 'f', 'S') and pg_has_role(c.relowner, 'USAGE')
+    union all
+    select 'routine', p.oid::regprocedure::text
+    from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = {_lit(P)} and pg_has_role(p.proowner, 'USAGE')
+  loop
+    execute format('revoke all on %s %s from %s', obj.kind, obj.name, who);
+  end loop;
+  if exists (select 1 from pg_roles where rolname = 'postgres') and current_user <> 'postgres' then
+    grant usage on schema {P} to postgres;
+    grant execute on function {P}.ingest(text, jsonb, text) to postgres;
+  end if;
+end $$;
+"""
 
 
 def private_ddl() -> str:

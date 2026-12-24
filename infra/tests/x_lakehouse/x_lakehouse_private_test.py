@@ -530,6 +530,54 @@ class PrivatePostgresTests(unittest.TestCase):
             c.execute("drop owned by anon, authenticated")
         self.conn.commit()
 
+    def test_p6_objects_of_another_role_in_the_schema_do_not_stop_the_run(self):
+        """Production, 2026-12-16: a bot connected as postgres made a table in x_intel_private, and the
+        schema-wide REVOKE of the lake role failed on it, so nothing was drained for a week."""
+        owner = "x_lake_synthetic"
+        with self.conn.cursor() as c:
+            for role in (owner, "anon", "authenticated"):
+                c.execute(f"do $$ begin if not exists (select 1 from pg_roles where rolname = '{role}') "
+                          f"then create role {role} nologin; end if; end $$")
+            c.execute("drop schema x_intel_private cascade")
+            c.execute(f"create schema x_intel_private authorization {owner}")
+        self.conn.commit()
+        try:
+            with self.conn.cursor() as c:
+                c.execute(f"set role {owner}")
+                c.execute(private.private_ddl())
+                c.execute("reset role")
+                c.execute("create table x_intel_private.other_bot (id bigserial primary key)")
+                c.execute("create function x_intel_private.other_fn() returns int language sql as 'select 1'")
+                c.execute("revoke all on function x_intel_private.other_fn() from public")
+                c.execute("grant usage on schema x_intel_private to anon")  # exposed by mistake
+                c.execute(f"grant select on {private.P_INBOX} to anon, public")
+                c.execute("grant usage on sequence x_intel_private.ingest_inbox_id_seq to anon")
+                c.execute(f"set role {owner}")
+                c.execute("savepoint old_way")
+                with self.assertRaises(Exception) as ctx:  # the statement this replaced
+                    c.execute("revoke all on all tables in schema x_intel_private from public")
+                self.assertIn("permission denied", str(ctx.exception))
+                c.execute("rollback to savepoint old_way")
+                c.execute(private.private_ddl())
+                c.execute("reset role")
+            self.assertEqual(self.q(
+                "select has_schema_privilege('anon', 'x_intel_private', 'USAGE'), "
+                "has_table_privilege('anon', 'x_intel_private.ingest_inbox', 'SELECT'), "
+                "has_sequence_privilege('anon', 'x_intel_private.ingest_inbox_id_seq', 'USAGE'), "
+                "has_function_privilege('anon', 'x_intel_private.ingest(text, jsonb, text)', 'EXECUTE')"),
+                [(False, False, False, False)])
+            self.assertEqual(self.q("select has_function_privilege('postgres', "
+                                    "'x_intel_private.ingest(text, jsonb, text)', 'EXECUTE')"), [(True,)])
+        finally:
+            self.conn.rollback()
+            with self.conn.cursor() as c:
+                c.execute("reset role")
+                c.execute("drop schema if exists x_intel_private cascade")
+                c.execute(f"drop owned by {owner}, anon, authenticated")
+                c.execute(f"drop role {owner}")
+            self.conn.commit()
+            self.assertTrue(private.ensure_private(self.conn))
+
     # -- P7 / P8 -----------------------------------------------------------------------------------
     def test_p7_both_mode_compare_skips_the_bot_only_datasets(self):
         for n in NEW_PUBLIC_NAMES:
