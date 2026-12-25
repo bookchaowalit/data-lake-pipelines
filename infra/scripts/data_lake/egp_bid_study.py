@@ -44,11 +44,11 @@ DRAWS = 2000
 # The lead keyword "พัฒนาระบบ" also finds water mains and roads, so the name must speak of IT.
 IT_WORDS = re.compile(
     r"สารสนเทศ|ซอฟต์แวร์|ซอฟท์แวร์|แอปพลิเคชัน|แอพพลิเคชั่น|เว็บไซต์|ฐานข้อมูล|ปัญญาประดิษฐ์|คลาวด์|ดิจิทัล|คอมพิวเตอร์|แพลตฟอร์ม"
-    r"|ออนไลน์|อิเล็กทรอนิกส์(?!\s*\(\s*e-bidding\s*\))|software|platform|digital|cloud|data|\bAI\b|\bIT\b|system",
+    r"|ออนไลน์|(?<!ประกวดราคา)อิเล็กทรอนิกส์|software|platform|digital|cloud|data|\bAI\b|\bIT\b|system",
     re.I,
 )
 BUILDING_WORK = "จ้างก่อสร้าง"
-BANDS = ((2e6, "under 2 million"), (1e7, "2 to 10 million"), (math.inf, "over 10 million"))
+BANDS = ((2e6, "under 2 million"), (math.nextafter(1e7, math.inf), "2 to 10 million"), (math.inf, "over 10 million"))
 BUYERS = (
     ("university or school", re.compile("มหาวิทยาลัย|วิทยาลัย|โรงเรียน|สถาบัน")),
     ("hospital or health", re.compile("โรงพยาบาล|สาธารณสุข|การแพทย์")),
@@ -104,13 +104,13 @@ def select(rows: Iterable[dict[str, Any]], odd_prices: bool = False) -> tuple[li
                 "buyer_type": next((label for label, words in BUYERS if words.search(buyer)), "other"),
                 "ai": "ปัญญาประดิษฐ์" in name, "care": "บำรุงรักษา" in name,
             })
-    return sorted(kept, key=lambda r: (r["announced"], r["signed"], r["reference"], r["discount"], r["buyer"])), dict(left_out)
+    return sorted(kept, key=lambda r: (r["announced"], r["signed"], r["reference"], r["discount"], r["buyer"], json.dumps(r, sort_keys=True))), dict(left_out)
 
 
 def fingerprint(kept: Sequence[dict[str, Any]]) -> str:
     """Tells whether two runs used the same tenders. The Gold run changes daily, so the same command can read other data."""
-    lines = (f"{r['announced']}|{r['signed']}|{r['reference']:.2f}|{r['discount']:.6f}|{r['buyer']}" for r in kept)
-    return hashlib.sha256("\n".join(lines).encode()).hexdigest()[:16]
+    text = json.dumps([{**r, "discount": round(r["discount"], 9)} for r in kept], ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
 def split(rows: Sequence[dict[str, Any]], share: float = TEST_SHARE, cut: str = "") -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:

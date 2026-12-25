@@ -67,7 +67,7 @@ class SelectTest(unittest.TestCase):
         self.assertEqual([len(study.select([odd], odd_prices=o)[0]) for o in (False, True)], [0, 1])
 
     def test_the_words_for_the_tender_method_do_not_make_it_it_work(self) -> None:
-        for method in ("(e-bidding)", " (e-bidding)", "  ( e-bidding )"):
+        for method in ("", "(e-bidding)", " (e-bidding)", "  ( e-bidding )"):
             name = f"ประกวดราคาซื้อรถบรรทุกน้ำ ด้วยวิธีประกวดราคาอิเล็กทรอนิกส์{method}"
             self.assertEqual(study.select([tender(project_name=name)])[0], [])
 
@@ -90,6 +90,11 @@ class SplitTest(unittest.TestCase):
     def test_the_fingerprint_changes_with_the_data(self) -> None:
         kept, _ = study.select(made_up(False, 60))
         self.assertNotEqual(study.fingerprint(kept), study.fingerprint(kept[1:]))
+        self.assertNotEqual(study.fingerprint(kept), study.fingerprint([{**kept[0], "kind": "another"}, *kept[1:]]))
+
+    def test_ten_million_is_not_over_ten_million(self) -> None:
+        bands = [study.select([tender(price_build=p, sum_price_agree=p)])[0][0]["band"] for p in (1_999_999, 2_000_000, 10_000_000, 10_000_001)]
+        self.assertEqual(bands, ["under 2 million", "2 to 10 million", "2 to 10 million", "over 10 million"])
 
     def test_a_given_cut_off_day_is_kept(self) -> None:
         kept, _ = study.select(made_up(False, 200))

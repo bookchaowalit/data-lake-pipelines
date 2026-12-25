@@ -23,13 +23,13 @@
 <line x1="210.6" x2="538.4" y1="124" y2="124" stroke="#6f9440" stroke-width="2"/>
 <line x1="215.6" x2="353.9" y1="124" y2="124" stroke="#6f9440" stroke-width="10"/>
 <circle cx="245.5" cy="124" r="6" fill="#1d3318" stroke="#ffffff" stroke-width="2"/>
-<text x="16" y="163" fill="#1d211f">2 ถึง 10 ล้านบาท <tspan fill="#5a5f57">(378)</tspan></text>
-<line x1="210.5" x2="489.1" y1="158" y2="158" stroke="#6f9440" stroke-width="2"/>
-<line x1="214.7" x2="316.6" y1="158" y2="158" stroke="#6f9440" stroke-width="10"/>
+<text x="16" y="163" fill="#1d211f">2 ถึง 10 ล้านบาท <tspan fill="#5a5f57">(382)</tspan></text>
+<line x1="210.5" x2="487.1" y1="158" y2="158" stroke="#6f9440" stroke-width="2"/>
+<line x1="214.6" x2="316.6" y1="158" y2="158" stroke="#6f9440" stroke-width="10"/>
 <circle cx="231.2" cy="158" r="6" fill="#1d3318" stroke="#ffffff" stroke-width="2"/>
-<text x="16" y="197" fill="#1d211f">เกิน 10 ล้านบาท <tspan fill="#5a5f57">(144)</tspan></text>
-<line x1="211.1" x2="494.2" y1="192" y2="192" stroke="#6f9440" stroke-width="2"/>
-<line x1="214.5" x2="308.2" y1="192" y2="192" stroke="#6f9440" stroke-width="10"/>
+<text x="16" y="197" fill="#1d211f">เกิน 10 ล้านบาท <tspan fill="#5a5f57">(140)</tspan></text>
+<line x1="211.2" x2="502.6" y1="192" y2="192" stroke="#6f9440" stroke-width="2"/>
+<line x1="215.1" x2="308.2" y1="192" y2="192" stroke="#6f9440" stroke-width="10"/>
 <circle cx="229.1" cy="192" r="6" fill="#1d3318" stroke="#ffffff" stroke-width="2"/>
 <text x="16" y="231" fill="#1d211f">จ้างทำหรือบริการ <tspan fill="#5a5f57">(432)</tspan></text>
 <line x1="210.5" x2="552.2" y1="226" y2="226" stroke="#6f9440" stroke-width="2"/>
