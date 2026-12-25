@@ -9,8 +9,9 @@ contracts for IT work, and compares guesses of the discount (1 - total agreed pr
 * ``model``: gradient boosted quantiles on size, kind, topic and type of buyer.
 
 The test is the tenders announced from a cut-off day on; the past is the contracts signed before that day. A tender
-announced before it and signed after it is in neither, since a bidder on that day could not have known its price. The score is the pinball loss of the 10, 25, 50, 75 and 90 % points (lower is better); the
-difference to the baseline comes with a 95 % interval from resampling whole buyers, since one buyer's tenders are alike.
+announced before it and signed after it is in neither, since a bidder on that day could not have known its price.
+The score is the pinball loss of the 10, 25, 50, 75 and 90 % points (lower is better); the difference
+to the baseline comes with a 95 % interval from resampling whole buyers, since one buyer's tenders are alike.
 A guess is called better only when that interval stays below zero.
 
 Only totals leave this script: no project, buyer or winner is named in the result.
@@ -74,11 +75,12 @@ def day(value: Any) -> str:
         return ""
 
 
-def select(rows: Iterable[dict[str, Any]], odd_prices: bool = False) -> tuple[list[dict[str, Any]], dict[str, int]]:
+def select(rows: Iterable[dict[str, Any]], odd_prices: bool = True) -> tuple[list[dict[str, Any]], dict[str, int]]:
     """The tenders the question is about, by announcement, and how many rows each rule left out.
 
-    A price over 1.5 times or under a tenth of the reference price is left out unless ``odd_prices``: it may be a typing
-    error, which nobody has checked, so the result is also given with those rows in.
+    A price over 1.5 times or under a tenth of the reference price may be a typing error, which nobody has checked. It
+    stays in: a bidder cannot tell beforehand which tender will end like that. Without ``odd_prices`` it is left out, to
+    show how much those few rows weigh.
     """
     kept: list[dict[str, Any]] = []
     left_out: dict[str, int] = defaultdict(int)
@@ -198,7 +200,7 @@ def difference(test: Sequence[dict[str, Any]], guesses: Sequence[Sequence[float]
     return mean_by_buyer(test, [loss(r["discount"], g) - loss(r["discount"], o) for r, g, o in zip(test, guesses, base, strict=True)], draws, seed)
 
 
-def study(rows: Iterable[dict[str, Any]], *, draws: int = DRAWS, with_model: bool = True, odd_prices: bool = False,
+def study(rows: Iterable[dict[str, Any]], *, draws: int = DRAWS, with_model: bool = True, odd_prices: bool = True,
           cut: str = "") -> dict[str, Any]:
     kept, left_out = select(rows, odd_prices)
     past, test = split(kept, cut=cut)
@@ -285,8 +287,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     rows = read(args.csv)
     result = {"measured_at": dt.date.today().isoformat()} | study(rows)
-    every = study(rows, odd_prices=True, cut=result["cut_off"])  # the same day, so that only the added rows differ
-    result["with_unchecked_prices"] = {"tenders": every["tenders"], "discount": every["discount"]["all"], "guesses": every["guesses"]}
+    usual = study(rows, odd_prices=False, cut=result["cut_off"])  # the same day, so that only the odd rows differ
+    result["without_odd_prices"] = {"tenders": usual["tenders"], "discount": usual["discount"]["all"], "guesses": usual["guesses"]}
     text = json.dumps(result, ensure_ascii=False, indent=2) + "\n"
     if args.out:
         Path(args.out, "result.json").write_text(text, encoding="utf-8")

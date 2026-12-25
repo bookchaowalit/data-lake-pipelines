@@ -57,14 +57,15 @@ class SelectTest(unittest.TestCase):
             tender(price_build="0"), tender(sum_price_agree=""), tender(transaction_date=""),
             tender(announce_date="บริษัท ตัวอย่าง จำกัด"), tender(announce_date="2026-02-01"),
             tender(price_build="200000", sum_price_agree="1194000"),
-        ])
+        ], odd_prices=False)
         self.assertEqual(kept, [])
         self.assertEqual(left_out, {"not open e-bidding": 1, "not IT work by its name": 2, "no price or date": 5,
                                     "price far from the reference price, not checked": 1})
 
-    def test_prices_nobody_checked_can_be_kept(self) -> None:
+    def test_a_price_far_from_the_reference_counts_unless_asked_otherwise(self) -> None:
         odd = tender(price_build="200000", sum_price_agree="1194000")
         self.assertEqual([len(study.select([odd], odd_prices=o)[0]) for o in (False, True)], [0, 1])
+        self.assertEqual(len(study.select([odd])[0]), 1)
 
     def test_the_words_for_the_tender_method_do_not_make_it_it_work(self) -> None:
         for method in ("", "(e-bidding)", " (e-bidding)", "  ( e-bidding )"):
@@ -184,6 +185,9 @@ class PublishedResultTest(unittest.TestCase):
         for value in (f"{every['p50']:.1%}", f"{every['p90']:.1%}", f"{every['under_1_percent']:.0%}",
                       str(result["tenders"]), str(result["test"]["tenders"]), str(result["past"]["tenders"]), str(result["in_neither"])):
             self.assertIn(value, report)
+        usual = result["without_odd_prices"]["guesses"]
+        self.assertIn(" ".join(str(guess["loss"]) for guess in usual.values()), report)
+        self.assertEqual([guess.get("better", False) for guess in usual.values()], [guess.get("better", False) for guess in result["guesses"].values()])
         for guess in result["guesses"].values():
             inside, low, high = (100 * value for value in guess["inside_80_percent_range"])
             row = next(line for line in report.splitlines() if f"| {inside:.1f}% ({low:.1f} ถึง {high:.1f}) |" in line)

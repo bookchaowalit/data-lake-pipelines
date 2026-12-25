@@ -15,14 +15,14 @@
 <text x="626.0" y="516" text-anchor="middle" fill="#5a5f57">40%</text>
 <line x1="730.0" x2="730.0" y1="70" y2="494" stroke="#d3d4cb"/>
 <text x="730.0" y="516" text-anchor="middle" fill="#5a5f57">50%</text>
-<text x="16" y="95" fill="#1d211f">ทุกงาน <tspan fill="#5a5f57">(753)</tspan></text>
-<line x1="210.7" x2="518.0" y1="90" y2="90" stroke="#6f9440" stroke-width="2"/>
-<line x1="215.1" x2="324.4" y1="90" y2="90" stroke="#6f9440" stroke-width="10"/>
-<circle cx="234.2" cy="90" r="6" fill="#1d3318" stroke="#ffffff" stroke-width="2"/>
-<text x="16" y="129" fill="#1d211f">ต่ำกว่า 2 ล้านบาท <tspan fill="#5a5f57">(231)</tspan></text>
-<line x1="210.6" x2="538.4" y1="124" y2="124" stroke="#6f9440" stroke-width="2"/>
-<line x1="215.6" x2="353.9" y1="124" y2="124" stroke="#6f9440" stroke-width="10"/>
-<circle cx="245.5" cy="124" r="6" fill="#1d3318" stroke="#ffffff" stroke-width="2"/>
+<text x="16" y="95" fill="#1d211f">ทุกงาน <tspan fill="#5a5f57">(754)</tspan></text>
+<line x1="210.7" x2="517.9" y1="90" y2="90" stroke="#6f9440" stroke-width="2"/>
+<line x1="215.1" x2="324.3" y1="90" y2="90" stroke="#6f9440" stroke-width="10"/>
+<circle cx="234.1" cy="90" r="6" fill="#1d3318" stroke="#ffffff" stroke-width="2"/>
+<text x="16" y="129" fill="#1d211f">ต่ำกว่า 2 ล้านบาท <tspan fill="#5a5f57">(232)</tspan></text>
+<line x1="210.5" x2="537.1" y1="124" y2="124" stroke="#6f9440" stroke-width="2"/>
+<line x1="215.6" x2="353.6" y1="124" y2="124" stroke="#6f9440" stroke-width="10"/>
+<circle cx="244.5" cy="124" r="6" fill="#1d3318" stroke="#ffffff" stroke-width="2"/>
 <text x="16" y="163" fill="#1d211f">2 ถึง 10 ล้านบาท <tspan fill="#5a5f57">(382)</tspan></text>
 <line x1="210.5" x2="487.1" y1="158" y2="158" stroke="#6f9440" stroke-width="2"/>
 <line x1="214.6" x2="316.6" y1="158" y2="158" stroke="#6f9440" stroke-width="10"/>
@@ -35,17 +35,17 @@
 <line x1="210.5" x2="552.2" y1="226" y2="226" stroke="#6f9440" stroke-width="2"/>
 <line x1="215.8" x2="366.4" y1="226" y2="226" stroke="#6f9440" stroke-width="10"/>
 <circle cx="249.7" cy="226" r="6" fill="#1d3318" stroke="#ffffff" stroke-width="2"/>
-<text x="16" y="265" fill="#1d211f">ซื้อหรือเช่า <tspan fill="#5a5f57">(321)</tspan></text>
-<line x1="210.8" x2="389.7" y1="260" y2="260" stroke="#6f9440" stroke-width="2"/>
-<line x1="214.3" x2="276.1" y1="260" y2="260" stroke="#6f9440" stroke-width="10"/>
-<circle cx="222.8" cy="260" r="6" fill="#1d3318" stroke="#ffffff" stroke-width="2"/>
+<text x="16" y="265" fill="#1d211f">ซื้อหรือเช่า <tspan fill="#5a5f57">(322)</tspan></text>
+<line x1="210.8" x2="389.2" y1="260" y2="260" stroke="#6f9440" stroke-width="2"/>
+<line x1="214.1" x2="275.7" y1="260" y2="260" stroke="#6f9440" stroke-width="10"/>
+<circle cx="222.6" cy="260" r="6" fill="#1d3318" stroke="#ffffff" stroke-width="2"/>
 <text x="16" y="299" fill="#1d211f">สถานศึกษา <tspan fill="#5a5f57">(193)</tspan></text>
 <line x1="211.1" x2="428.1" y1="294" y2="294" stroke="#6f9440" stroke-width="2"/>
 <line x1="215.6" x2="293.1" y1="294" y2="294" stroke="#6f9440" stroke-width="10"/>
 <circle cx="224.0" cy="294" r="6" fill="#1d3318" stroke="#ffffff" stroke-width="2"/>
-<text x="16" y="333" fill="#1d211f">โรงพยาบาลและสาธารณสุข <tspan fill="#5a5f57">(69)</tspan></text>
-<line x1="210.0" x2="350.1" y1="328" y2="328" stroke="#6f9440" stroke-width="2"/>
-<line x1="211.4" x2="254.6" y1="328" y2="328" stroke="#6f9440" stroke-width="10"/>
+<text x="16" y="333" fill="#1d211f">โรงพยาบาลและสาธารณสุข <tspan fill="#5a5f57">(70)</tspan></text>
+<line x1="210.0" x2="349.4" y1="328" y2="328" stroke="#6f9440" stroke-width="2"/>
+<line x1="211.1" x2="254.4" y1="328" y2="328" stroke="#6f9440" stroke-width="10"/>
 <circle cx="220.4" cy="328" r="6" fill="#1d3318" stroke="#ffffff" stroke-width="2"/>
 <text x="16" y="367" fill="#1d211f">ท้องถิ่น <tspan fill="#5a5f57">(39)</tspan></text>
 <line x1="210.6" x2="495.8" y1="362" y2="362" stroke="#6f9440" stroke-width="2"/>

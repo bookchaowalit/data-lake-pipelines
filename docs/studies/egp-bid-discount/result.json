@@ -1,11 +1,10 @@
 {
   "measured_at": "2026-12-25",
-  "tenders": 753,
-  "data_fingerprint": "1380992831f82f0c",
+  "tenders": 754,
+  "data_fingerprint": "0cc2ce7027f91906",
   "left_out": {
     "not open e-bidding": 23513,
-    "not IT work by its name": 243,
-    "price far from the reference price, not checked": 1
+    "not IT work by its name": 243
   },
   "cut_off": "2026-04-23",
   "past": {
@@ -14,21 +13,21 @@
     "signed_to": "2026-04-22"
   },
   "test": {
-    "tenders": 229,
+    "tenders": 230,
     "announced_from": "2026-04-23",
     "announced_to": "2026-10-14",
-    "buyers": 146
+    "buyers": 147
   },
   "in_neither": 115,
   "discount": {
     "all": {
-      "tenders": 753,
+      "tenders": 754,
       "p10": 0.0007,
       "p25": 0.0049,
-      "p50": 0.0233,
-      "p75": 0.11,
-      "p90": 0.2962,
-      "under_1_percent": 0.369
+      "p50": 0.0232,
+      "p75": 0.1099,
+      "p90": 0.2961,
+      "under_1_percent": 0.37
     },
     "2 to 10 million": {
       "tenders": 382,
@@ -76,13 +75,13 @@
       "under_1_percent": 0.364
     },
     "buy or rent": {
-      "tenders": 321,
+      "tenders": 322,
       "p10": 0.0008,
-      "p25": 0.0041,
-      "p50": 0.0123,
-      "p75": 0.0636,
-      "p90": 0.1728,
-      "under_1_percent": 0.442
+      "p25": 0.0039,
+      "p50": 0.0121,
+      "p75": 0.0632,
+      "p90": 0.1723,
+      "under_1_percent": 0.444
     },
     "state enterprise": {
       "tenders": 92,
@@ -103,22 +102,22 @@
       "under_1_percent": 0.16
     },
     "under 2 million": {
-      "tenders": 231,
-      "p10": 0.0006,
+      "tenders": 232,
+      "p10": 0.0005,
       "p25": 0.0054,
-      "p50": 0.0341,
-      "p75": 0.1384,
-      "p90": 0.3158,
-      "under_1_percent": 0.351
+      "p50": 0.0332,
+      "p75": 0.1381,
+      "p90": 0.3145,
+      "under_1_percent": 0.353
     },
     "hospital or health": {
-      "tenders": 69,
+      "tenders": 70,
       "p10": 0.0,
-      "p25": 0.0013,
+      "p25": 0.0011,
       "p50": 0.01,
-      "p75": 0.0429,
-      "p90": 0.1347,
-      "under_1_percent": 0.478
+      "p75": 0.0427,
+      "p90": 0.134,
+      "under_1_percent": 0.486
     },
     "local government": {
       "tenders": 39,
@@ -132,87 +131,87 @@
   },
   "guesses": {
     "overall": {
-      "loss": 0.02816,
+      "loss": 0.0389,
       "inside_80_percent_range": [
-        0.825,
-        0.77,
-        0.878
+        0.822,
+        0.762,
+        0.875
       ]
     },
     "group": {
-      "loss": 0.02791,
+      "loss": 0.03865,
       "inside_80_percent_range": [
-        0.821,
-        0.763,
-        0.873
+        0.817,
+        0.757,
+        0.872
       ],
       "against_overall": [
         -0.00025,
-        -0.00101,
-        0.00053
+        -0.00103,
+        0.00048
       ],
       "better": false
     },
     "model": {
-      "loss": 0.0279,
+      "loss": 0.03867,
       "inside_80_percent_range": [
-        0.777,
-        0.716,
-        0.836
+        0.774,
+        0.709,
+        0.833
       ],
       "against_overall": [
-        -0.00025,
-        -0.00131,
-        0.00082
+        -0.00023,
+        -0.00136,
+        0.0008
       ],
       "better": false
     }
   },
-  "with_unchecked_prices": {
-    "tenders": 754,
+  "without_odd_prices": {
+    "tenders": 753,
     "discount": {
-      "tenders": 754,
+      "tenders": 753,
       "p10": 0.0007,
       "p25": 0.0049,
-      "p50": 0.0232,
-      "p75": 0.1099,
-      "p90": 0.2961,
-      "under_1_percent": 0.37
+      "p50": 0.0233,
+      "p75": 0.11,
+      "p90": 0.2962,
+      "under_1_percent": 0.369
     },
     "guesses": {
       "overall": {
-        "loss": 0.0389,
+        "loss": 0.02816,
         "inside_80_percent_range": [
-          0.822,
-          0.762,
-          0.875
+          0.825,
+          0.77,
+          0.878
         ]
       },
       "group": {
-        "loss": 0.03865,
+        "loss": 0.02791,
         "inside_80_percent_range": [
-          0.817,
-          0.757,
-          0.872
+          0.821,
+          0.763,
+          0.873
         ],
         "against_overall": [
           -0.00025,
-          -0.00103,
-          0.00048
+          -0.00101,
+          0.00053
         ],
         "better": false
       },
       "model": {
-        "loss": 0.03867,
+        "loss": 0.0279,
         "inside_80_percent_range": [
-          0.774,
-          0.709,
-          0.833
+          0.777,
+          0.716,
+          0.836
         ],
         "against_overall": [
-          -0.00023,
-          -0.00136,
-          0.0008
+          -0.00025,
+          -0.00131,
+          0.00082
         ],
         "better": false
       }
