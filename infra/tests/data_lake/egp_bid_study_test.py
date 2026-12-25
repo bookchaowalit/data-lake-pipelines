@@ -71,13 +71,15 @@ class SelectTest(unittest.TestCase):
         for method in ("", "(e-bidding)", " (e-bidding)", "  ( e-bidding )"):
             name = f"ประกวดราคาซื้อรถบรรทุกน้ำ ด้วยวิธีประกวดราคาอิเล็กทรอนิกส์{method}"
             self.assertEqual(study.select([tender(project_name=name)])[0], [])
-            for other in ("ราคา  อิเล็ก", "ราคาทางอิเล็ก", "ราคาด้วยวิธีการทางอิเล็ก", "ราคา (ทางอิเล็ก"):
+            for other in ("ราคา  อิเล็ก", "ราคาทางอิเล็ก", "ราคาด้วยวิธีการทางอิเล็ก", "ราคา (ทางอิเล็ก", "ราคา ด้วยวิธีการ ทางอิเล็ก", "ราคา ด้วย วิธี การ ทาง อิเล็ก"):
                 self.assertEqual(study.select([tender(project_name=name.replace("ราคาอิเล็ก", other))])[0], [], other)
         self.assertEqual(len(study.select([tender(project_name="ประกวดราคาซื้อระบบลายมือชื่ออิเล็กทรอนิกส์ ด้วยวิธีประกวดราคาอิเล็กทรอนิกส์")])[0]), 1)
 
     def test_only_odd_prices_in_the_test_leave_the_main_result(self) -> None:
         rows = made_up(False, 200)
-        self.assertIsNotNone(study.both(rows, draws=20, with_model=False)["without_odd_prices"])
+        first = study.both(rows, draws=20, with_model=False)
+        self.assertIsNotNone(first["without_odd_prices"])
+        self.assertEqual(study.both(rows, cut=first["cut_off"], draws=20, with_model=False), first)
         odd = [r | {"sum_price_agree": 9 * float(r["price_build"])} if r["announce_date"] >= rows[140]["announce_date"] else r for r in rows]
         result = study.both(odd, draws=20, with_model=False)
         self.assertIsNone(result["without_odd_prices"])

@@ -49,7 +49,7 @@ IT_WORDS = re.compile(
     re.I,
 )
 # Every name ends with how the tender is held, "ประกวดราคาอิเล็กทรอนิกส์", which says nothing about the work.
-METHOD_WORDS = re.compile(r"(ประกวดราคา|e-bidding)[\s(]*(ด้วย)?(วิธี)?(การ)?(ทาง|แบบ|ระบบ)?\s*อิเล็กทรอนิกส์")
+METHOD_WORDS = re.compile(r"[\s()]*".join(("(ประกวดราคา|e-bidding)", "(ด้วย)?", "(วิธี)?", "(การ)?", "(ทาง|แบบ|ระบบ)?", "อิเล็กทรอนิกส์")))
 BUILDING_WORK = "จ้างก่อสร้าง"
 BANDS = ((2e6, "under 2 million"), (math.nextafter(1e7, math.inf), "2 to 10 million"), (math.inf, "over 10 million"))
 BUYERS = (
@@ -236,9 +236,9 @@ def study(rows: Iterable[dict[str, Any]], *, draws: int = DRAWS, with_model: boo
     return result
 
 
-def both(rows: Sequence[dict[str, Any]], **options: Any) -> dict[str, Any]:
+def both(rows: Sequence[dict[str, Any]], cut: str = "", **options: Any) -> dict[str, Any]:
     """The study on every tender, and beside it the same without the odd prices, split on the same day."""
-    result = study(rows, **options)
+    result = study(rows, cut=cut, **options)
     try:
         usual = study(rows, odd_prices=False, cut=result["cut_off"], **options)
     except ValueError:  # nothing is left on one side of that day: there is no such comparison
