@@ -24,7 +24,8 @@ def tender(**changes: Any) -> dict[str, Any]:
     return {
         "project_name": "ประกวดราคาจ้างพัฒนาระบบสารสนเทศ ด้วยวิธีประกวดราคาอิเล็กทรอนิกส์ (e-bidding)",
         "project_type_name": "จ้างทำของ/จ้างเหมาบริการ", "purchase_method_name": "ประกวดราคาอิเล็กทรอนิกส์ (e-bidding)",
-        "dept_name": "กรมตัวอย่าง", "price_build": "1000000", "sum_price_agree": "900000", "transaction_date": "2026-01-05",
+        "dept_name": "กรมตัวอย่าง", "price_build": "1000000", "sum_price_agree": "900000",
+        "announce_date": "2025-12-01", "transaction_date": "2026-01-05",
     } | changes
 
 
@@ -36,7 +37,8 @@ def made_up(pattern: bool, n: int = 900, seed: int = 4) -> list[dict[str, Any]]:
         discount = min(max(rng.gauss(0.3 if big and pattern else 0.05, 0.03), 0), 0.8)
         price = 20_000_000 if big else 1_000_000
         rows.append(tender(dept_name=f"กรมที่ {rng.randrange(90)}", price_build=price, sum_price_agree=price * (1 - discount),
-                           transaction_date=(dt.date(2026, 1, 1) + dt.timedelta(days=i // 4)).isoformat()))
+                           announce_date=(dt.date(2026, 1, 1) + dt.timedelta(days=i // 4)).isoformat(),
+                           transaction_date=(dt.date(2026, 1, 11) + dt.timedelta(days=i // 4)).isoformat()))
     return rows
 
 
@@ -53,11 +55,16 @@ class SelectTest(unittest.TestCase):
             tender(project_type_name="จ้างก่อสร้าง"),
             tender(project_name="ประกวดราคาจ้างพัฒนาระบบประปาหมู่บ้าน ด้วยวิธีประกวดราคาอิเล็กทรอนิกส์ (e-bidding)"),
             tender(price_build="0"), tender(sum_price_agree=""), tender(transaction_date=""),
+            tender(announce_date="บริษัท ตัวอย่าง จำกัด"), tender(announce_date="2026-02-01"),
             tender(price_build="200000", sum_price_agree="1194000"),
         ])
         self.assertEqual(kept, [])
-        self.assertEqual(left_out, {"not open e-bidding": 1, "not IT work by its name": 2, "no price or date": 3,
-                                    "price that looks like a typing error": 1})
+        self.assertEqual(left_out, {"not open e-bidding": 1, "not IT work by its name": 2, "no price or date": 5,
+                                    "price far from the reference price, not checked": 1})
+
+    def test_prices_nobody_checked_can_be_kept(self) -> None:
+        odd = tender(price_build="200000", sum_price_agree="1194000")
+        self.assertEqual([len(study.select([odd], odd_prices=o)[0]) for o in (False, True)], [0, 1])
 
     def test_the_words_for_the_tender_method_do_not_make_it_it_work(self) -> None:
         name = "ประกวดราคาซื้อรถบรรทุกน้ำ ด้วยวิธีประกวดราคาอิเล็กทรอนิกส์ (e-bidding)"
@@ -65,11 +72,13 @@ class SelectTest(unittest.TestCase):
 
 
 class SplitTest(unittest.TestCase):
-    def test_no_day_is_on_both_sides_and_the_past_comes_first(self) -> None:
+    def test_the_past_was_signed_before_any_test_tender_was_announced(self) -> None:
         kept, _ = study.select(made_up(False, 200))
         past, test = study.split(kept)
-        self.assertLess(max(r["date"] for r in past), min(r["date"] for r in test))
-        self.assertEqual(len(past) + len(test), 200)
+        self.assertLess(max(r["signed"] for r in past), min(r["announced"] for r in test))
+        between = [r for r in kept if r not in past and r not in test]
+        self.assertTrue(between)
+        self.assertTrue(all(r["announced"] < test[0]["announced"] <= r["signed"] for r in between))
 
     def test_one_single_day_cannot_be_split(self) -> None:
         kept, _ = study.select([tender() for _ in range(10)])
@@ -121,12 +130,18 @@ class StudyTest(unittest.TestCase):
         self.assertEqual(once, study.study(rows[::-1], draws=100, with_model=False))
 
     def test_no_buyer_or_project_is_named_and_small_groups_are_left_out(self) -> None:
-        rows = made_up(False, 300) + [tender(dept_name="โรงพยาบาลตัวอย่าง", transaction_date="2026-01-02") for _ in range(19)]
+        rows = made_up(False, 300) + [tender(dept_name="โรงพยาบาลตัวอย่าง", announce_date="2026-01-02", transaction_date="2026-01-12") for _ in range(19)]
         result = study.study(rows, draws=20, with_model=False)
         text = json.dumps(result, ensure_ascii=False)
         self.assertNotIn("กรมที่", text)
         self.assertNotIn("ประกวดราคา", text)
         self.assertNotIn("hospital or health", result["discount"])
+
+    def test_the_chart_shows_prices_above_the_reference(self) -> None:
+        points = {"tenders": 30, "p10": -0.12, "p25": -0.05, "p50": 0.0, "p75": 0.1, "p90": 0.3, "under_1_percent": 0.6}
+        text = study.chart({"discount": {"all": points}})
+        self.assertIn(">-20%<", text)
+        self.assertIn(">0%<", text)
 
     def test_the_chart_is_valid_and_shows_every_group(self) -> None:
         result = study.study(made_up(True, 300), draws=20, with_model=False)
@@ -143,7 +158,7 @@ class PublishedResultTest(unittest.TestCase):
         report = (folder / "README.md").read_text(encoding="utf-8")
         every = result["discount"]["all"]
         for value in (f"{every['p50']:.1%}", f"{every['p90']:.1%}", f"{every['under_1_percent']:.0%}",
-                      str(result["tenders"]), str(result["test"]["tenders"])):
+                      str(result["tenders"]), str(result["test"]["tenders"]), str(result["past"]["tenders"]), str(result["in_neither"])):
             self.assertIn(value, report)
         for name in ("group", "model"):
             self.assertIn(str(result["guesses"][name]["loss"]), report)

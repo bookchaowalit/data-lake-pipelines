@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""How far below the reference price do winners of open IT tenders go, and can it be told before bidding?
+"""How far below the reference price are open IT tenders agreed, and can it be told before bidding?
 
 Reads the Gold table ``egp_contracts`` (docs/specs/gov-procurement.md) or a CSV of it, keeps open e-bidding
-contracts for IT work, and compares guesses of the winner's discount (1 - agreed price / reference price):
+contracts for IT work, and compares guesses of the discount (1 - total agreed price / reference price):
 
 * ``overall``: the past discounts of every tender, the baseline;
 * ``group``: past discounts of the same size and kind of work, pulled towards the overall ones when few;
 * ``model``: gradient boosted quantiles on size, kind, topic and type of buyer.
 
-The past is the first part of the contracts by date and the test is the last part, so nothing from after a tender
-helps to guess it. The score is the pinball loss of the 10, 25, 50, 75 and 90 % points (lower is better); the
+The test is the tenders announced from a cut-off day on; the past is the contracts signed before that day. A tender
+announced before it and signed after it is in neither, since a bidder on that day could not have known its price. The score is the pinball loss of the 10, 25, 50, 75 and 90 % points (lower is better); the
 difference to the baseline comes with a 95 % interval from resampling whole buyers, since one buyer's tenders are alike.
 A guess is called better only when that interval stays below zero.
 
@@ -65,40 +65,53 @@ def number(value: Any) -> float:
     return found if math.isfinite(found) else 0.0
 
 
-def select(rows: Iterable[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, int]]:
-    """The tenders the question is about, oldest first, and how many rows each rule left out."""
+def day(value: Any) -> str:
+    """The date as 2026-01-31, or nothing: text in the wrong column must not reach the published result."""
+    try:
+        return dt.date.fromisoformat(str(value)[:10]).isoformat()
+    except ValueError:
+        return ""
+
+
+def select(rows: Iterable[dict[str, Any]], odd_prices: bool = False) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """The tenders the question is about, by announcement, and how many rows each rule left out.
+
+    A price over 1.5 times or under a tenth of the reference price is left out unless ``odd_prices``: it may be a typing
+    error, which nobody has checked, so the result is also given with those rows in.
+    """
     kept: list[dict[str, Any]] = []
     left_out: dict[str, int] = defaultdict(int)
     for row in rows:
         reference, agreed = number(row.get("price_build")), number(row.get("sum_price_agree"))
         name = str(row.get("project_name") or "")
+        announced, signed = day(row.get("announce_date")), day(row.get("transaction_date"))
         if OPEN_BIDDING not in str(row.get("purchase_method_name") or ""):
             left_out["not open e-bidding"] += 1
         elif row.get("project_type_name") == BUILDING_WORK or not IT_WORDS.search(name):
             left_out["not IT work by its name"] += 1
-        elif reference <= 0 or agreed <= 0 or not row.get("transaction_date"):
+        elif reference <= 0 or agreed <= 0 or not announced or not signed or signed < announced:
             left_out["no price or date"] += 1
-        elif not -0.5 <= 1 - agreed / reference <= 0.9:
-            left_out["price that looks like a typing error"] += 1
+        elif not odd_prices and not -0.5 <= 1 - agreed / reference <= 0.9:
+            left_out["price far from the reference price, not checked"] += 1
         else:
             buyer = str(row.get("dept_name") or "")
             kept.append({
-                "date": str(row["transaction_date"])[:10], "reference": reference,
+                "announced": announced, "signed": signed, "reference": reference,
                 "discount": 1 - agreed / reference, "buyer": buyer,
                 "band": next(label for top, label in BANDS if reference < top),
                 "kind": "buy or rent" if row.get("project_type_name") in {"ซื้อ", "เช่า"} else "build or service",
                 "buyer_type": next((label for label, words in BUYERS if words.search(buyer)), "other"),
                 "ai": "ปัญญาประดิษฐ์" in name, "care": "บำรุงรักษา" in name,
             })
-    return sorted(kept, key=lambda r: (r["date"], r["reference"], r["discount"])), dict(left_out)
+    return sorted(kept, key=lambda r: (r["announced"], r["signed"], r["reference"], r["discount"])), dict(left_out)
 
 
 def split(rows: Sequence[dict[str, Any]], share: float = TEST_SHARE) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Past and test by date; a day is never on both sides."""
+    """What was signed before the cut-off day, and what was announced from that day on; rows come by announcement."""
     if len(rows) < 2:
         raise ValueError("not enough tenders to split")
-    first = rows[int(len(rows) * (1 - share))]["date"]
-    past, test = [r for r in rows if r["date"] < first], [r for r in rows if r["date"] >= first]
+    cut = rows[int(len(rows) * (1 - share))]["announced"]
+    past, test = [r for r in rows if r["signed"] < cut], [r for r in rows if r["announced"] >= cut]
     if not past or not test:
         raise ValueError("every tender is on one side of the split")
     return past, test
@@ -158,12 +171,11 @@ def guess_model(past: Sequence[dict[str, Any]], test: Sequence[dict[str, Any]]) 
     return [sorted(float(c[i]) for c in columns) for i in range(len(test))]
 
 
-def difference(test: Sequence[dict[str, Any]], guesses: Sequence[Sequence[float]], base: Sequence[Sequence[float]],
-               draws: int = DRAWS, seed: int = 0) -> tuple[float, float, float]:
-    """Mean loss minus the baseline's, with a 95 % interval from resampling whole buyers."""
+def mean_by_buyer(test: Sequence[dict[str, Any]], values: Sequence[float], draws: int = DRAWS, seed: int = 0) -> tuple[float, float, float]:
+    """The mean of one value a tender, with a 95 % interval from resampling whole buyers."""
     by_buyer: dict[str, list[float]] = defaultdict(list)
-    for row, guess, other in zip(test, guesses, base, strict=True):
-        by_buyer[row["buyer"]].append(loss(row["discount"], guess) - loss(row["discount"], other))
+    for row, value in zip(test, values, strict=True):
+        by_buyer[row["buyer"]].append(value)
     groups = [(sum(v), len(v)) for v in by_buyer.values()]
     rng = random.Random(seed)
     means = []
@@ -173,15 +185,24 @@ def difference(test: Sequence[dict[str, Any]], guesses: Sequence[Sequence[float]
     return sum(t for t, _ in groups) / sum(n for _, n in groups), quantile(means, 0.025), quantile(means, 0.975)
 
 
-def study(rows: Iterable[dict[str, Any]], *, draws: int = DRAWS, with_model: bool = True) -> dict[str, Any]:
-    kept, left_out = select(rows)
+def difference(test: Sequence[dict[str, Any]], guesses: Sequence[Sequence[float]], base: Sequence[Sequence[float]],
+               draws: int = DRAWS, seed: int = 0) -> tuple[float, float, float]:
+    """Mean loss minus the baseline's, with its 95 % interval."""
+    return mean_by_buyer(test, [loss(r["discount"], g) - loss(r["discount"], o) for r, g, o in zip(test, guesses, base, strict=True)], draws, seed)
+
+
+def study(rows: Iterable[dict[str, Any]], *, draws: int = DRAWS, with_model: bool = True, odd_prices: bool = False) -> dict[str, Any]:
+    kept, left_out = select(rows, odd_prices)
     past, test = split(kept)
     ways = {"overall": guess_overall, "group": guess_group} | ({"model": guess_model} if with_model else {})
     guesses = {name: way(past, test) for name, way in ways.items()}
     result: dict[str, Any] = {
         "tenders": len(kept), "left_out": left_out,
-        "past": {"tenders": len(past), "from": past[0]["date"], "to": past[-1]["date"]},
-        "test": {"tenders": len(test), "from": test[0]["date"], "to": test[-1]["date"], "buyers": len({r["buyer"] for r in test})},
+        "cut_off": test[0]["announced"],
+        "past": {"tenders": len(past), "signed_from": min(r["signed"] for r in past), "signed_to": max(r["signed"] for r in past)},
+        "test": {"tenders": len(test), "announced_from": test[0]["announced"], "announced_to": test[-1]["announced"],
+                 "buyers": len({r["buyer"] for r in test})},
+        "in_neither": len(kept) - len(past) - len(test),
         "discount": {}, "guesses": {},
     }
     cuts: dict[str, list[float]] = {"all": [r["discount"] for r in kept]}
@@ -193,9 +214,9 @@ def study(rows: Iterable[dict[str, Any]], *, draws: int = DRAWS, with_model: boo
             result["discount"][name] = {"tenders": len(values), **{f"p{round(q * 100)}": round(quantile(values, q), 4) for q in QUANTILES},
                                         "under_1_percent": round(sum(v < 0.01 for v in values) / len(values), 3)}
     for name, guess in guesses.items():
-        inside = sum(g[0] <= r["discount"] <= g[-1] for r, g in zip(test, guess, strict=True)) / len(test)
+        inside = mean_by_buyer(test, [float(g[0] <= r["discount"] <= g[-1]) for r, g in zip(test, guess, strict=True)], draws)
         entry = {"loss": round(sum(loss(r["discount"], g) for r, g in zip(test, guess, strict=True)) / len(test), 5),
-                 "inside_80_percent_range": round(inside, 3)}
+                 "inside_80_percent_range": [round(v, 3) for v in inside]}
         if name != "overall":
             mean, low, high = difference(test, guess, guesses["overall"], draws)
             entry |= {"against_overall": [round(mean, 5), round(low, 5), round(high, 5)], "better": high < 0}
@@ -212,21 +233,22 @@ NAMES = {
 
 
 def chart(result: dict[str, Any]) -> str:
-    """The range most winners fall in, one line a group: 10 to 90 % thin, 25 to 75 % thick, the middle one as a dot."""
+    """The range most tenders fall in, one line a group: 10 to 90 % thin, 25 to 75 % thick, the middle one as a dot."""
     groups = [(name, result["discount"][name]) for name in NAMES if name in result["discount"]]
     left, width, row = 210, 520, 34
     top, height = 78, 78 + row * len(groups) + 44
     most = max(0.1, math.ceil(max(g["p90"] for _, g in groups) * 10) / 10)
+    least = min(0.0, math.floor(min(g["p10"] for _, g in groups) * 10) / 10)  # below zero: agreed above the reference price
 
     def x(value: float) -> float:
-        return round(left + max(value, 0) / most * width, 1)
+        return round(left + (value - least) / (most - least) * width, 1)
 
     parts = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {left + width + 70} {height}" role="img" '
              'font-family="Noto Sans Thai, Sarabun, sans-serif" font-size="14">',
-             '<title>ผู้ชนะเสนอราคาต่ำกว่าราคากลางเท่าไร</title>', '<rect width="100%" height="100%" fill="#ffffff"/>',
-             '<text x="16" y="28" font-size="18" font-weight="700" fill="#1d211f">ผู้ชนะเสนอราคาต่ำกว่าราคากลางเท่าไร</text>',
+             '<title>ราคาที่ตกลงต่ำกว่าราคากลางเท่าไร</title>', '<rect width="100%" height="100%" fill="#ffffff"/>',
+             '<text x="16" y="28" font-size="18" font-weight="700" fill="#1d211f">ราคาที่ตกลงต่ำกว่าราคากลางเท่าไร</text>',
              '<text x="16" y="50" fill="#5a5f57">จุด = ตรงกลาง, เส้นหนา = ครึ่งหนึ่งของงาน, เส้นบาง = 8 ใน 10 งาน</text>']
-    for tick in range(int(round(most * 10)) + 1):
+    for tick in range(round(least * 10), round(most * 10) + 1):
         at = x(tick / 10)
         parts.append(f'<line x1="{at}" x2="{at}" y1="{top - 8}" y2="{height - 36}" stroke="#d3d4cb"/>')
         parts.append(f'<text x="{at}" y="{height - 14}" text-anchor="middle" fill="#5a5f57">{tick * 10}%</text>')
@@ -253,7 +275,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--csv", default="", help="a CSV of egp_contracts; without it the newest Gold run is read")
     parser.add_argument("--out", default="", help="write result.json and chart.svg into this folder")
     args = parser.parse_args(argv)
-    result = {"measured_at": dt.date.today().isoformat()} | study(read(args.csv))
+    rows = read(args.csv)
+    result = {"measured_at": dt.date.today().isoformat()} | study(rows)
+    every = study(rows, odd_prices=True)
+    result["with_unchecked_prices"] = {"tenders": every["tenders"], "discount": every["discount"]["all"], "guesses": every["guesses"]}
     text = json.dumps(result, ensure_ascii=False, indent=2) + "\n"
     if args.out:
         Path(args.out, "result.json").write_text(text, encoding="utf-8")
