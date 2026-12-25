@@ -42,6 +42,8 @@ sheets = ["google-auth>=2.40,<3"]
 # Dagster as code for the scheduled marts (ADR-0016 P1, infra/scripts/data_lake/dagster_jobs.py).
 # Pinned: a release at least two weeks old; no webserver or daemon is deployed.
 orchestration = ["dagster==1.13.28"]
+# Quantile model of the tender study (infra/scripts/data_lake/egp_bid_study.py); no scheduled job uses it.
+analysis = ["scikit-learn>=1.7,<2"]
 
 [dependency-groups]
 dev = ["mypy>=1.13", "ruff>=0.8", "types-jsonschema", "types-PyYAML"]
@@ -60,7 +62,7 @@ warn_unused_configs = true
 
 [[tool.mypy.overrides]]
 # Third-party packages without type information.
-module = ["feedparser", "pyarrow", "pyarrow.*", "google.auth", "google.auth.*"]
+module = ["feedparser", "pyarrow", "pyarrow.*", "google.auth", "google.auth.*", "sklearn.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]

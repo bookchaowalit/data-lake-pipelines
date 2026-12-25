@@ -16,6 +16,7 @@ repo นี้คงโครงสร้าง `infra/...` เดิมไว�
 - `infra/scripts/data_lake/gov_procurement.py` — สัญญาจัดซื้อจัดจ้างภาครัฐ (e-GP) จาก govspending API ตามคีย์เวิร์ดงาน IT เข้า Bronze `domain=gov-procurement` (systemd timer บน homelab `deploy/homelab/gov-procurement/` เพราะ API บล็อก IP ของ GitHub, spec `docs/specs/gov-procurement.md`); ตัดเลขบัตรและชื่อผู้ชนะที่เป็นบุคคลธรรมดาก่อนลง lake; `gov_procurement_marts.py` สร้าง Silver/Gold (`egp_contracts`, `egp_contract_winners`, `egp_awards_by_agency_month`, `egp_top_winners`) และ `gov_procurement_digest.py` ส่งสรุปรายสัปดาห์ภาษาไทยทาง Telegram ทุกวันจันทร์จาก Gold
 - `infra/scripts/data_lake/content_channels.py` — สถิติช่อง YouTube ของเราและ LINE OA insights (นับรวมระดับบัญชี ไม่มีข้อมูลรายบุคคล) เข้า Bronze `domain=content` วันละครั้ง (workflow `content-channels`, spec `docs/specs/content-channels-line-oa.md`)
 - `infra/scripts/data_lake/registry_lake_export.py` — ส่ง registry ของ bookchaowalit-empire (data-sources, online-systems) และ metadata catalog ของ architecture-docs (catalog, lineage) เข้า lake เป็น Bronze `domain=metadata` ดู [Metadata ใน lake](#metadata-ใน-lake)
+- [`docs/studies/egp-bid-discount/`](docs/studies/egp-bid-discount/README.md) — งานศึกษา: งานไอทีภาครัฐ ราคาที่ตกลงต่ำกว่าราคากลางเท่าไร และเดาล่วงหน้าได้แค่ไหน (`egp_bid_study.py`, extra `analysis`)
 - `infra/tests/` — test ทั้งหมดของโค้ดข้างต้น
 - ผลิตภัณฑ์ข้อมูล `job.v1` (ผู้บริโภคคือ `book-job-data` และ `crm` job-radar) — `book-job-data` ยังเป็น repo ของตัวเอง; ที่นี่มีเฉพาะ adapter/readiness/e2e
 
