@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+"""The tender study on made-up tenders: what it keeps, that the past never sees the test, and that it can tell a real
+pattern from noise."""
+
+from __future__ import annotations
+
+import datetime as dt
+import importlib.util
+import json
+import random
+import sys
+import unittest
+from pathlib import Path
+from typing import Any
+from xml.etree import ElementTree
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "infra" / "scripts"))
+
+from data_lake import egp_bid_study as study  # noqa: E402
+
+
+def tender(**changes: Any) -> dict[str, Any]:
+    return {
+        "project_name": "ประกวดราคาจ้างพัฒนาระบบสารสนเทศ ด้วยวิธีประกวดราคาอิเล็กทรอนิกส์ (e-bidding)",
+        "project_type_name": "จ้างทำของ/จ้างเหมาบริการ", "purchase_method_name": "ประกวดราคาอิเล็กทรอนิกส์ (e-bidding)",
+        "dept_name": "กรมตัวอย่าง", "price_build": "1000000", "sum_price_agree": "900000", "transaction_date": "2026-01-05",
+    } | changes
+
+
+def made_up(pattern: bool, n: int = 900, seed: int = 4) -> list[dict[str, Any]]:
+    """Tenders of 90 buyers; with a pattern, big ones go for much less than small ones."""
+    rng, rows = random.Random(seed), []
+    for i in range(n):
+        big = rng.random() < 0.5
+        discount = min(max(rng.gauss(0.3 if big and pattern else 0.05, 0.03), 0), 0.8)
+        price = 20_000_000 if big else 1_000_000
+        rows.append(tender(dept_name=f"กรมที่ {rng.randrange(90)}", price_build=price, sum_price_agree=price * (1 - discount),
+                           transaction_date=(dt.date(2026, 1, 1) + dt.timedelta(days=i // 4)).isoformat()))
+    return rows
+
+
+class SelectTest(unittest.TestCase):
+    def test_a_tender_keeps_its_discount(self) -> None:
+        kept, left_out = study.select([tender()])
+        self.assertAlmostEqual(kept[0]["discount"], 0.1)
+        self.assertEqual((kept[0]["band"], kept[0]["kind"], kept[0]["buyer_type"]), ("under 2 million", "build or service", "department"))
+        self.assertEqual(left_out, {})
+
+    def test_every_row_left_out_is_counted_with_its_reason(self) -> None:
+        kept, left_out = study.select([
+            tender(purchase_method_name="เฉพาะเจาะจง"),
+            tender(project_type_name="จ้างก่อสร้าง"),
+            tender(project_name="ประกวดราคาจ้างพัฒนาระบบประปาหมู่บ้าน ด้วยวิธีประกวดราคาอิเล็กทรอนิกส์ (e-bidding)"),
+            tender(price_build="0"), tender(sum_price_agree=""), tender(transaction_date=""),
+            tender(price_build="200000", sum_price_agree="1194000"),
+        ])
+        self.assertEqual(kept, [])
+        self.assertEqual(left_out, {"not open e-bidding": 1, "not IT work by its name": 2, "no price or date": 3,
+                                    "price that looks like a typing error": 1})
+
+    def test_the_words_for_the_tender_method_do_not_make_it_it_work(self) -> None:
+        name = "ประกวดราคาซื้อรถบรรทุกน้ำ ด้วยวิธีประกวดราคาอิเล็กทรอนิกส์ (e-bidding)"
+        self.assertEqual(study.select([tender(project_name=name)])[0], [])
+
+
+class SplitTest(unittest.TestCase):
+    def test_no_day_is_on_both_sides_and_the_past_comes_first(self) -> None:
+        kept, _ = study.select(made_up(False, 200))
+        past, test = study.split(kept)
+        self.assertLess(max(r["date"] for r in past), min(r["date"] for r in test))
+        self.assertEqual(len(past) + len(test), 200)
+
+    def test_one_single_day_cannot_be_split(self) -> None:
+        kept, _ = study.select([tender() for _ in range(10)])
+        with self.assertRaises(ValueError):
+            study.split(kept)
+
+
+class ScoreTest(unittest.TestCase):
+    def test_quantile_between_two_values(self) -> None:
+        self.assertEqual(study.quantile([3, 1, 2], 0.5), 2)
+        self.assertAlmostEqual(study.quantile([0, 1], 0.25), 0.25)
+
+    def test_pinball_costs_more_on_the_side_that_should_be_rare(self) -> None:
+        self.assertAlmostEqual(study.pinball(1.0, 0.0, 0.9), 0.9)
+        self.assertAlmostEqual(study.pinball(0.0, 1.0, 0.9), 0.1)
+        self.assertEqual(study.pinball(0.4, 0.4, 0.5), 0)
+
+    def test_the_same_guess_makes_no_difference(self) -> None:
+        kept, _ = study.select(made_up(False, 100))
+        guesses = study.guess_overall(kept, kept)
+        self.assertEqual(study.difference(kept, guesses, guesses, draws=50), (0, 0, 0))
+
+    def test_a_small_group_is_pulled_towards_all_tenders(self) -> None:
+        kept, _ = study.select(made_up(False, 200) + [tender(project_type_name="ซื้อ", sum_price_agree="500000")])
+        rare = next(r for r in kept if r["kind"] == "buy or rent")
+        median = study.guess_group(kept, [rare])[0][study.QUANTILES.index(0.5)]
+        self.assertLess(median, 0.1)  # one tender at 50 % must not set the guess
+
+
+class StudyTest(unittest.TestCase):
+    def test_a_real_pattern_is_found(self) -> None:
+        result = study.study(made_up(True), draws=300, with_model=False)
+        self.assertTrue(result["guesses"]["group"]["better"])
+        self.assertLess(result["guesses"]["group"]["loss"], result["guesses"]["overall"]["loss"])
+
+    def test_noise_is_not_called_a_pattern(self) -> None:
+        self.assertFalse(study.study(made_up(False), draws=300, with_model=False)["guesses"]["group"]["better"])
+
+    @unittest.skipUnless(importlib.util.find_spec("sklearn"), "scikit-learn is in the analysis extra")
+    def test_the_model_finds_the_pattern_and_its_points_are_in_order(self) -> None:
+        kept, _ = study.select(made_up(True))
+        past, test = study.split(kept)
+        self.assertTrue(all(g == sorted(g) for g in study.guess_model(past, test)))
+        self.assertTrue(study.study(made_up(True), draws=300)["guesses"]["model"]["better"])
+
+    def test_the_result_is_the_same_every_time(self) -> None:
+        rows = made_up(True, 300)
+        once = study.study(rows, draws=100, with_model=False)
+        self.assertEqual(once, study.study(rows[::-1], draws=100, with_model=False))
+
+    def test_no_buyer_or_project_is_named_and_small_groups_are_left_out(self) -> None:
+        rows = made_up(False, 300) + [tender(dept_name="โรงพยาบาลตัวอย่าง", transaction_date="2026-01-02") for _ in range(19)]
+        result = study.study(rows, draws=20, with_model=False)
+        text = json.dumps(result, ensure_ascii=False)
+        self.assertNotIn("กรมที่", text)
+        self.assertNotIn("ประกวดราคา", text)
+        self.assertNotIn("hospital or health", result["discount"])
+
+    def test_the_chart_is_valid_and_shows_every_group(self) -> None:
+        result = study.study(made_up(True, 300), draws=20, with_model=False)
+        root = ElementTree.fromstring(study.chart(result))
+        text = " ".join(t.text or "" for t in root.iter("{http://www.w3.org/2000/svg}text"))
+        for name in result["discount"]:
+            self.assertIn(study.NAMES[name], text)
+
+
+class PublishedResultTest(unittest.TestCase):
+    def test_the_report_quotes_the_published_result(self) -> None:
+        folder = ROOT / "docs" / "studies" / "egp-bid-discount"
+        result = json.loads((folder / "result.json").read_text(encoding="utf-8"))
+        report = (folder / "README.md").read_text(encoding="utf-8")
+        every = result["discount"]["all"]
+        for value in (f"{every['p50']:.1%}", f"{every['p90']:.1%}", f"{every['under_1_percent']:.0%}",
+                      str(result["tenders"]), str(result["test"]["tenders"])):
+            self.assertIn(value, report)
+        for name in ("group", "model"):
+            self.assertIn(str(result["guesses"][name]["loss"]), report)
+
+
+if __name__ == "__main__":
+    unittest.main()

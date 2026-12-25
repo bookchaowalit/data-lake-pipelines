@@ -1,0 +1,156 @@
+{
+  "measured_at": "2026-12-25",
+  "tenders": 753,
+  "left_out": {
+    "not open e-bidding": 23513,
+    "not IT work by its name": 243,
+    "price that looks like a typing error": 1
+  },
+  "past": {
+    "tenders": 527,
+    "from": "2025-10-01",
+    "to": "2026-06-18"
+  },
+  "test": {
+    "tenders": 226,
+    "from": "2026-06-22",
+    "to": "2026-10-30",
+    "buyers": 140
+  },
+  "discount": {
+    "all": {
+      "tenders": 753,
+      "p10": 0.0007,
+      "p25": 0.0049,
+      "p50": 0.0233,
+      "p75": 0.11,
+      "p90": 0.2962,
+      "under_1_percent": 0.369
+    },
+    "under 2 million": {
+      "tenders": 231,
+      "p10": 0.0006,
+      "p25": 0.0054,
+      "p50": 0.0341,
+      "p75": 0.1384,
+      "p90": 0.3158,
+      "under_1_percent": 0.351
+    },
+    "build or service": {
+      "tenders": 432,
+      "p10": 0.0005,
+      "p25": 0.0056,
+      "p50": 0.0382,
+      "p75": 0.1504,
+      "p90": 0.329,
+      "under_1_percent": 0.315
+    },
+    "state enterprise": {
+      "tenders": 92,
+      "p10": 0.0015,
+      "p25": 0.0079,
+      "p50": 0.0299,
+      "p75": 0.151,
+      "p90": 0.3286,
+      "under_1_percent": 0.293
+    },
+    "2 to 10 million": {
+      "tenders": 378,
+      "p10": 0.0005,
+      "p25": 0.0045,
+      "p50": 0.0204,
+      "p75": 0.1025,
+      "p90": 0.2684,
+      "under_1_percent": 0.381
+    },
+    "buy or rent": {
+      "tenders": 321,
+      "p10": 0.0008,
+      "p25": 0.0041,
+      "p50": 0.0123,
+      "p75": 0.0636,
+      "p90": 0.1728,
+      "under_1_percent": 0.442
+    },
+    "department": {
+      "tenders": 335,
+      "p10": 0.0005,
+      "p25": 0.0043,
+      "p50": 0.0267,
+      "p75": 0.1391,
+      "p90": 0.3063,
+      "under_1_percent": 0.355
+    },
+    "university or school": {
+      "tenders": 193,
+      "p10": 0.0011,
+      "p25": 0.0054,
+      "p50": 0.0135,
+      "p75": 0.0799,
+      "p90": 0.2097,
+      "under_1_percent": 0.42
+    },
+    "over 10 million": {
+      "tenders": 144,
+      "p10": 0.0011,
+      "p25": 0.0043,
+      "p50": 0.0184,
+      "p75": 0.0944,
+      "p90": 0.2733,
+      "under_1_percent": 0.368
+    },
+    "local government": {
+      "tenders": 39,
+      "p10": 0.0006,
+      "p25": 0.0036,
+      "p50": 0.0315,
+      "p75": 0.0938,
+      "p90": 0.2748,
+      "under_1_percent": 0.359
+    },
+    "hospital or health": {
+      "tenders": 69,
+      "p10": 0.0,
+      "p25": 0.0013,
+      "p50": 0.01,
+      "p75": 0.0429,
+      "p90": 0.1347,
+      "under_1_percent": 0.478
+    },
+    "other": {
+      "tenders": 25,
+      "p10": 0.0063,
+      "p25": 0.045,
+      "p50": 0.0822,
+      "p75": 0.264,
+      "p90": 0.4217,
+      "under_1_percent": 0.16
+    }
+  },
+  "guesses": {
+    "overall": {
+      "loss": 0.03059,
+      "inside_80_percent_range": 0.805
+    },
+    "group": {
+      "loss": 0.02976,
+      "inside_80_percent_range": 0.805,
+      "against_overall": [
+        -0.00083,
+        -0.00174,
+        5e-05
+      ],
+      "better": false
+    },
+    "model": {
+      "loss": 0.02943,
+      "inside_80_percent_range": 0.761,
+      "against_overall": [
+        -0.00116,
+        -0.00257,
+        0.00026
+      ],
+      "better": false
+    }
+  }
+}
