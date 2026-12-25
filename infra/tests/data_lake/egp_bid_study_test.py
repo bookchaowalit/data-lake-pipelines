@@ -67,8 +67,9 @@ class SelectTest(unittest.TestCase):
         self.assertEqual([len(study.select([odd], odd_prices=o)[0]) for o in (False, True)], [0, 1])
 
     def test_the_words_for_the_tender_method_do_not_make_it_it_work(self) -> None:
-        name = "ประกวดราคาซื้อรถบรรทุกน้ำ ด้วยวิธีประกวดราคาอิเล็กทรอนิกส์ (e-bidding)"
-        self.assertEqual(study.select([tender(project_name=name)])[0], [])
+        for space in ("", " ", "  "):
+            name = f"ประกวดราคาซื้อรถบรรทุกน้ำ ด้วยวิธีประกวดราคาอิเล็กทรอนิกส์{space}(e-bidding)"
+            self.assertEqual(study.select([tender(project_name=name)])[0], [])
 
 
 class SplitTest(unittest.TestCase):
@@ -79,6 +80,13 @@ class SplitTest(unittest.TestCase):
         between = [r for r in kept if r not in past and r not in test]
         self.assertTrue(between)
         self.assertTrue(all(r["announced"] < test[0]["announced"] <= r["signed"] for r in between))
+
+    def test_a_given_cut_off_day_is_kept(self) -> None:
+        kept, _ = study.select(made_up(False, 200))
+        self.assertEqual(study.split(kept, cut="2026-01-20")[1][0]["announced"], "2026-01-20")
+
+    def test_a_handful_of_tenders_still_has_a_result(self) -> None:
+        self.assertEqual(study.study(made_up(False, 72)[::4], draws=20, with_model=False)["discount"]["all"]["tenders"], 18)
 
     def test_one_single_day_cannot_be_split(self) -> None:
         kept, _ = study.select([tender() for _ in range(10)])

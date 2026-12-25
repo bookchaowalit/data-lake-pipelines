@@ -43,7 +43,7 @@ DRAWS = 2000
 # The lead keyword "พัฒนาระบบ" also finds water mains and roads, so the name must speak of IT.
 IT_WORDS = re.compile(
     r"สารสนเทศ|ซอฟต์แวร์|ซอฟท์แวร์|แอปพลิเคชัน|แอพพลิเคชั่น|เว็บไซต์|ฐานข้อมูล|ปัญญาประดิษฐ์|คลาวด์|ดิจิทัล|คอมพิวเตอร์|แพลตฟอร์ม"
-    r"|ออนไลน์|อิเล็กทรอนิกส์(?! ?\(e-bidding\))|software|platform|digital|cloud|data|\bAI\b|\bIT\b|system",
+    r"|ออนไลน์|อิเล็กทรอนิกส์(?!\s*\(e-bidding\))|software|platform|digital|cloud|data|\bAI\b|\bIT\b|system",
     re.I,
 )
 BUILDING_WORK = "จ้างก่อสร้าง"
@@ -106,11 +106,11 @@ def select(rows: Iterable[dict[str, Any]], odd_prices: bool = False) -> tuple[li
     return sorted(kept, key=lambda r: (r["announced"], r["signed"], r["reference"], r["discount"])), dict(left_out)
 
 
-def split(rows: Sequence[dict[str, Any]], share: float = TEST_SHARE) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+def split(rows: Sequence[dict[str, Any]], share: float = TEST_SHARE, cut: str = "") -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """What was signed before the cut-off day, and what was announced from that day on; rows come by announcement."""
     if len(rows) < 2:
         raise ValueError("not enough tenders to split")
-    cut = rows[int(len(rows) * (1 - share))]["announced"]
+    cut = cut or rows[int(len(rows) * (1 - share))]["announced"]
     past, test = [r for r in rows if r["signed"] < cut], [r for r in rows if r["announced"] >= cut]
     if not past or not test:
         raise ValueError("every tender is on one side of the split")
@@ -191,14 +191,15 @@ def difference(test: Sequence[dict[str, Any]], guesses: Sequence[Sequence[float]
     return mean_by_buyer(test, [loss(r["discount"], g) - loss(r["discount"], o) for r, g, o in zip(test, guesses, base, strict=True)], draws, seed)
 
 
-def study(rows: Iterable[dict[str, Any]], *, draws: int = DRAWS, with_model: bool = True, odd_prices: bool = False) -> dict[str, Any]:
+def study(rows: Iterable[dict[str, Any]], *, draws: int = DRAWS, with_model: bool = True, odd_prices: bool = False,
+          cut: str = "") -> dict[str, Any]:
     kept, left_out = select(rows, odd_prices)
-    past, test = split(kept)
+    past, test = split(kept, cut=cut)
     ways = {"overall": guess_overall, "group": guess_group} | ({"model": guess_model} if with_model else {})
     guesses = {name: way(past, test) for name, way in ways.items()}
     result: dict[str, Any] = {
         "tenders": len(kept), "left_out": left_out,
-        "cut_off": test[0]["announced"],
+        "cut_off": cut or test[0]["announced"],
         "past": {"tenders": len(past), "signed_from": min(r["signed"] for r in past), "signed_to": max(r["signed"] for r in past)},
         "test": {"tenders": len(test), "announced_from": test[0]["announced"], "announced_to": test[-1]["announced"],
                  "buyers": len({r["buyer"] for r in test})},
@@ -210,7 +211,7 @@ def study(rows: Iterable[dict[str, Any]], *, draws: int = DRAWS, with_model: boo
         for part in ("band", "kind", "buyer_type"):
             cuts.setdefault(row[part], []).append(row["discount"])
     for name, values in cuts.items():
-        if len(values) >= 20:  # a smaller group says little and could point at one buyer
+        if name == "all" or len(values) >= 20:  # a smaller group says little and could point at one buyer
             result["discount"][name] = {"tenders": len(values), **{f"p{round(q * 100)}": round(quantile(values, q), 4) for q in QUANTILES},
                                         "under_1_percent": round(sum(v < 0.01 for v in values) / len(values), 3)}
     for name, guess in guesses.items():
@@ -277,7 +278,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     rows = read(args.csv)
     result = {"measured_at": dt.date.today().isoformat()} | study(rows)
-    every = study(rows, odd_prices=True)
+    every = study(rows, odd_prices=True, cut=result["cut_off"])  # the same day, so that only the added rows differ
     result["with_unchecked_prices"] = {"tenders": every["tenders"], "discount": every["discount"]["all"], "guesses": every["guesses"]}
     text = json.dumps(result, ensure_ascii=False, indent=2) + "\n"
     if args.out:
