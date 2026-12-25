@@ -70,6 +70,7 @@ class SelectTest(unittest.TestCase):
         for method in ("", "(e-bidding)", " (e-bidding)", "  ( e-bidding )"):
             name = f"ประกวดราคาซื้อรถบรรทุกน้ำ ด้วยวิธีประกวดราคาอิเล็กทรอนิกส์{method}"
             self.assertEqual(study.select([tender(project_name=name)])[0], [])
+            self.assertEqual(study.select([tender(project_name=name.replace("ราคาอิเล็ก", "ราคา  อิเล็ก"))])[0], [])
 
 
 class SplitTest(unittest.TestCase):
@@ -183,8 +184,12 @@ class PublishedResultTest(unittest.TestCase):
         for value in (f"{every['p50']:.1%}", f"{every['p90']:.1%}", f"{every['under_1_percent']:.0%}",
                       str(result["tenders"]), str(result["test"]["tenders"]), str(result["past"]["tenders"]), str(result["in_neither"])):
             self.assertIn(value, report)
-        for name in ("group", "model"):
-            self.assertIn(str(result["guesses"][name]["loss"]), report)
+        for guess in result["guesses"].values():
+            inside, low, high = (100 * value for value in guess["inside_80_percent_range"])
+            row = next(line for line in report.splitlines() if f"| {inside:.1f}% ({low:.1f} ถึง {high:.1f}) |" in line)
+            self.assertIn(f"| {guess['loss']} |", row)
+            for value in guess.get("against_overall", []):
+                self.assertIn(f"{value:.5f}", row)
 
 
 if __name__ == "__main__":

@@ -44,7 +44,7 @@ DRAWS = 2000
 # The lead keyword "พัฒนาระบบ" also finds water mains and roads, so the name must speak of IT.
 IT_WORDS = re.compile(
     r"สารสนเทศ|ซอฟต์แวร์|ซอฟท์แวร์|แอปพลิเคชัน|แอพพลิเคชั่น|เว็บไซต์|ฐานข้อมูล|ปัญญาประดิษฐ์|คลาวด์|ดิจิทัล|คอมพิวเตอร์|แพลตฟอร์ม"
-    r"|ออนไลน์|(?<!ประกวดราคา)อิเล็กทรอนิกส์|software|platform|digital|cloud|data|\bAI\b|\bIT\b|system",
+    r"|ออนไลน์|(?<!ประกวดราคา)(?<!ประกวดราคา )อิเล็กทรอนิกส์|software|platform|digital|cloud|data|\bAI\b|\bIT\b|system",
     re.I,
 )
 BUILDING_WORK = "จ้างก่อสร้าง"
@@ -84,7 +84,7 @@ def select(rows: Iterable[dict[str, Any]], odd_prices: bool = False) -> tuple[li
     left_out: dict[str, int] = defaultdict(int)
     for row in rows:
         reference, agreed = number(row.get("price_build")), number(row.get("sum_price_agree"))
-        name = str(row.get("project_name") or "")
+        name = " ".join(str(row.get("project_name") or "").split())
         announced, signed = day(row.get("announce_date")), day(row.get("transaction_date"))
         if OPEN_BIDDING not in str(row.get("purchase_method_name") or ""):
             left_out["not open e-bidding"] += 1
