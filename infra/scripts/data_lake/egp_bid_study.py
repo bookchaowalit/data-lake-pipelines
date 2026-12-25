@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import csv
 import datetime as dt
+import hashlib
 import json
 import math
 import os
@@ -43,7 +44,7 @@ DRAWS = 2000
 # The lead keyword "พัฒนาระบบ" also finds water mains and roads, so the name must speak of IT.
 IT_WORDS = re.compile(
     r"สารสนเทศ|ซอฟต์แวร์|ซอฟท์แวร์|แอปพลิเคชัน|แอพพลิเคชั่น|เว็บไซต์|ฐานข้อมูล|ปัญญาประดิษฐ์|คลาวด์|ดิจิทัล|คอมพิวเตอร์|แพลตฟอร์ม"
-    r"|ออนไลน์|อิเล็กทรอนิกส์(?!\s*\(e-bidding\))|software|platform|digital|cloud|data|\bAI\b|\bIT\b|system",
+    r"|ออนไลน์|อิเล็กทรอนิกส์(?!\s*\(\s*e-bidding\s*\))|software|platform|digital|cloud|data|\bAI\b|\bIT\b|system",
     re.I,
 )
 BUILDING_WORK = "จ้างก่อสร้าง"
@@ -103,7 +104,13 @@ def select(rows: Iterable[dict[str, Any]], odd_prices: bool = False) -> tuple[li
                 "buyer_type": next((label for label, words in BUYERS if words.search(buyer)), "other"),
                 "ai": "ปัญญาประดิษฐ์" in name, "care": "บำรุงรักษา" in name,
             })
-    return sorted(kept, key=lambda r: (r["announced"], r["signed"], r["reference"], r["discount"])), dict(left_out)
+    return sorted(kept, key=lambda r: (r["announced"], r["signed"], r["reference"], r["discount"], r["buyer"])), dict(left_out)
+
+
+def fingerprint(kept: Sequence[dict[str, Any]]) -> str:
+    """Tells whether two runs used the same tenders. The Gold run changes daily, so the same command can read other data."""
+    lines = (f"{r['announced']}|{r['signed']}|{r['reference']:.2f}|{r['discount']:.6f}|{r['buyer']}" for r in kept)
+    return hashlib.sha256("\n".join(lines).encode()).hexdigest()[:16]
 
 
 def split(rows: Sequence[dict[str, Any]], share: float = TEST_SHARE, cut: str = "") -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -198,7 +205,7 @@ def study(rows: Iterable[dict[str, Any]], *, draws: int = DRAWS, with_model: boo
     ways = {"overall": guess_overall, "group": guess_group} | ({"model": guess_model} if with_model else {})
     guesses = {name: way(past, test) for name, way in ways.items()}
     result: dict[str, Any] = {
-        "tenders": len(kept), "left_out": left_out,
+        "tenders": len(kept), "data_fingerprint": fingerprint(kept), "left_out": left_out,
         "cut_off": cut or test[0]["announced"],
         "past": {"tenders": len(past), "signed_from": min(r["signed"] for r in past), "signed_to": max(r["signed"] for r in past)},
         "test": {"tenders": len(test), "announced_from": test[0]["announced"], "announced_to": test[-1]["announced"],

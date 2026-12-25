@@ -67,8 +67,8 @@ class SelectTest(unittest.TestCase):
         self.assertEqual([len(study.select([odd], odd_prices=o)[0]) for o in (False, True)], [0, 1])
 
     def test_the_words_for_the_tender_method_do_not_make_it_it_work(self) -> None:
-        for space in ("", " ", "  "):
-            name = f"ประกวดราคาซื้อรถบรรทุกน้ำ ด้วยวิธีประกวดราคาอิเล็กทรอนิกส์{space}(e-bidding)"
+        for method in ("(e-bidding)", " (e-bidding)", "  ( e-bidding )"):
+            name = f"ประกวดราคาซื้อรถบรรทุกน้ำ ด้วยวิธีประกวดราคาอิเล็กทรอนิกส์{method}"
             self.assertEqual(study.select([tender(project_name=name)])[0], [])
 
 
@@ -80,6 +80,16 @@ class SplitTest(unittest.TestCase):
         between = [r for r in kept if r not in past and r not in test]
         self.assertTrue(between)
         self.assertTrue(all(r["announced"] < test[0]["announced"] <= r["signed"] for r in between))
+
+    def test_the_order_of_the_file_changes_nothing(self) -> None:
+        rows = made_up(False, 200)
+        same_day = [{**r, "announce_date": rows[0]["announce_date"], "transaction_date": rows[0]["transaction_date"]} for r in rows[:4]]
+        self.assertEqual(study.study(rows + same_day, draws=20, with_model=False),
+                         study.study([*reversed(rows + same_day)], draws=20, with_model=False))
+
+    def test_the_fingerprint_changes_with_the_data(self) -> None:
+        kept, _ = study.select(made_up(False, 60))
+        self.assertNotEqual(study.fingerprint(kept), study.fingerprint(kept[1:]))
 
     def test_a_given_cut_off_day_is_kept(self) -> None:
         kept, _ = study.select(made_up(False, 200))

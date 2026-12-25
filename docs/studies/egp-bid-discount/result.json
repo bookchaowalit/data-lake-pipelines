@@ -1,6 +1,7 @@
 {
   "measured_at": "2026-12-25",
   "tenders": 753,
+  "data_fingerprint": "d011fdb70b41ccdd",
   "left_out": {
     "not open e-bidding": 23513,
     "not IT work by its name": 243,
