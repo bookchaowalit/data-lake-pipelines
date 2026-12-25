@@ -45,9 +45,11 @@ DRAWS = 2000
 # The lead keyword "พัฒนาระบบ" also finds water mains and roads, so the name must speak of IT.
 IT_WORDS = re.compile(
     r"สารสนเทศ|ซอฟต์แวร์|ซอฟท์แวร์|แอปพลิเคชัน|แอพพลิเคชั่น|เว็บไซต์|ฐานข้อมูล|ปัญญาประดิษฐ์|คลาวด์|ดิจิทัล|คอมพิวเตอร์|แพลตฟอร์ม"
-    r"|ออนไลน์|(?<!ประกวดราคา)(?<!ประกวดราคา )อิเล็กทรอนิกส์|software|platform|digital|cloud|data|\bAI\b|\bIT\b|system",
+    r"|ออนไลน์|อิเล็กทรอนิกส์|software|platform|digital|cloud|data|\bAI\b|\bIT\b|system",
     re.I,
 )
+# Every name ends with how the tender is held, "ประกวดราคาอิเล็กทรอนิกส์", which says nothing about the work.
+METHOD_WORDS = re.compile(r"(ประกวดราคา|e-bidding)[\s(]*(ด้วย)?(วิธี)?(การ)?(ทาง|แบบ|ระบบ)?\s*อิเล็กทรอนิกส์")
 BUILDING_WORK = "จ้างก่อสร้าง"
 BANDS = ((2e6, "under 2 million"), (math.nextafter(1e7, math.inf), "2 to 10 million"), (math.inf, "over 10 million"))
 BUYERS = (
@@ -90,7 +92,7 @@ def select(rows: Iterable[dict[str, Any]], odd_prices: bool = True) -> tuple[lis
         announced, signed = day(row.get("announce_date")), day(row.get("transaction_date"))
         if OPEN_BIDDING not in str(row.get("purchase_method_name") or ""):
             left_out["not open e-bidding"] += 1
-        elif row.get("project_type_name") == BUILDING_WORK or not IT_WORDS.search(name):
+        elif row.get("project_type_name") == BUILDING_WORK or not IT_WORDS.search(METHOD_WORDS.sub(" ", name)):
             left_out["not IT work by its name"] += 1
         elif reference <= 0 or agreed <= 0 or not announced or not signed or signed < announced:
             left_out["no price or date"] += 1
@@ -234,6 +236,16 @@ def study(rows: Iterable[dict[str, Any]], *, draws: int = DRAWS, with_model: boo
     return result
 
 
+def both(rows: Sequence[dict[str, Any]], **options: Any) -> dict[str, Any]:
+    """The study on every tender, and beside it the same without the odd prices, split on the same day."""
+    result = study(rows, **options)
+    try:
+        usual = study(rows, odd_prices=False, cut=result["cut_off"], **options)
+    except ValueError:  # nothing is left on one side of that day: there is no such comparison
+        return result | {"without_odd_prices": None}
+    return result | {"without_odd_prices": {"tenders": usual["tenders"], "discount": usual["discount"]["all"], "guesses": usual["guesses"]}}
+
+
 NAMES = {
     "all": "ทุกงาน", "under 2 million": "ต่ำกว่า 2 ล้านบาท", "2 to 10 million": "2 ถึง 10 ล้านบาท", "over 10 million": "เกิน 10 ล้านบาท",
     "build or service": "จ้างทำหรือบริการ", "buy or rent": "ซื้อหรือเช่า", "university or school": "สถานศึกษา",
@@ -286,9 +298,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", default="", help="write result.json and chart.svg into this folder")
     args = parser.parse_args(argv)
     rows = read(args.csv)
-    result = {"measured_at": dt.date.today().isoformat()} | study(rows)
-    usual = study(rows, odd_prices=False, cut=result["cut_off"])  # the same day, so that only the odd rows differ
-    result["without_odd_prices"] = {"tenders": usual["tenders"], "discount": usual["discount"]["all"], "guesses": usual["guesses"]}
+    result = {"measured_at": dt.date.today().isoformat()} | both(rows)
     text = json.dumps(result, ensure_ascii=False, indent=2) + "\n"
     if args.out:
         Path(args.out, "result.json").write_text(text, encoding="utf-8")
