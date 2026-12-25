@@ -42,7 +42,8 @@ QUANTILES = (0.1, 0.25, 0.5, 0.75, 0.9)
 TEST_SHARE = 0.3
 SHRINK = 30  # a group counts as much as the overall guess once it has this many past tenders
 DRAWS = 2000
-# The lead keyword "พัฒนาระบบ" also finds water mains and roads, so the name must speak of IT.
+# The lead keyword "พัฒนาระบบ" also finds water mains and roads, so the name must speak of IT. A rough filter: the README
+# says how many names pass on "อิเล็กทรอนิกส์" alone, and that they were read.
 IT_WORDS = re.compile(
     r"สารสนเทศ|ซอฟต์แวร์|ซอฟท์แวร์|แอปพลิเคชัน|แอพพลิเคชั่น|เว็บไซต์|ฐานข้อมูล|ปัญญาประดิษฐ์|คลาวด์|ดิจิทัล|คอมพิวเตอร์|แพลตฟอร์ม"
     r"|ออนไลน์|อิเล็กทรอนิกส์|software|platform|digital|cloud|data|\bAI\b|\bIT\b|system",
@@ -301,6 +302,7 @@ def main(argv: list[str] | None = None) -> int:
     result = {"measured_at": dt.date.today().isoformat()} | both(rows)
     text = json.dumps(result, ensure_ascii=False, indent=2) + "\n"
     if args.out:
+        Path(args.out).mkdir(parents=True, exist_ok=True)
         Path(args.out, "result.json").write_text(text, encoding="utf-8")
         Path(args.out, "chart.svg").write_text(chart(result), encoding="utf-8")
     print(text, end="")
