@@ -30,7 +30,7 @@ class DuckDBLakeEngine(LakeQueryEngine):
 
     def open(self) -> None:
         try:
-            import duckdb  # type: ignore
+            import duckdb
         except ImportError as exc:
             raise RuntimeError(
                 "DuckDB is required for the production lake query path; "

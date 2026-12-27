@@ -132,7 +132,7 @@ class PropertyMartsTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def rows(self, mart: str) -> list[dict]:
-        import duckdb  # type: ignore
+        import duckdb
 
         data = pm.read_gold(self.store, mart)
         assert data is not None

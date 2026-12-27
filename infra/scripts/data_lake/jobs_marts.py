@@ -105,7 +105,7 @@ EXPORT_FORMAT = "utc-v1"
 
 
 def _writer_versions() -> dict[str, str]:
-    import duckdb  # type: ignore
+    import duckdb
 
     pa, _ = _pyarrow()
     return {"duckdb": duckdb.__version__, "pyarrow": pa.__version__, "export": EXPORT_FORMAT}
@@ -159,7 +159,7 @@ def _run_dbt(
 
 
 def _export_mart(database: Path, mart: str, order_by: tuple[str, ...], destination: Path) -> int:
-    import duckdb  # type: ignore
+    import duckdb
 
     _, pq = _pyarrow()
     con = duckdb.connect(str(database), read_only=True)
@@ -175,7 +175,7 @@ def _export_mart(database: Path, mart: str, order_by: tuple[str, ...], destinati
 
 
 def _freshness(database: Path, now: datetime, stale_hours: float) -> dict[str, Any]:
-    import duckdb  # type: ignore
+    import duckdb
 
     con = duckdb.connect(str(database), read_only=True)
     try:

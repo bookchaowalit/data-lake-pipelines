@@ -83,7 +83,7 @@ def ephemeral_postgres(
         dsn = f"postgresql://{user}:{password}@127.0.0.1:{port}/{database}"
         while time.time() < deadline:
             try:
-                import psycopg  # type: ignore
+                import psycopg
 
                 with psycopg.connect(dsn, connect_timeout=2) as conn:
                     with conn.cursor() as cur:

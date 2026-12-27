@@ -60,7 +60,7 @@ class Snapshot:
 
 
 def load_snapshot(database: Path) -> Snapshot:
-    import duckdb  # type: ignore
+    import duckdb
 
     con = duckdb.connect(str(database), read_only=True)
     try:

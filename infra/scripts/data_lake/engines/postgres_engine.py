@@ -53,7 +53,7 @@ class PostgresLakeEngine(LakeQueryEngine):
 
     def open(self) -> None:
         try:
-            import psycopg  # type: ignore
+            import psycopg
         except ImportError as exc:
             raise RuntimeError(
                 "PostgreSQL lab engine requires psycopg; "
@@ -105,7 +105,7 @@ class PostgresLakeEngine(LakeQueryEngine):
         if self._conn is not None and self._owns_connection:
             try:
                 self._conn.close()
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001 - the work is committed; a failed close loses nothing
                 pass
         self._conn = None
         self._loaded = 0
@@ -117,7 +117,7 @@ class PostgresLakeEngine(LakeQueryEngine):
         with self._conn.cursor() as cur:
             cur.execute(f'TRUNCATE TABLE "{self.schema}"."{self.table}"')
             if rows:
-                from psycopg.types.json import Jsonb  # type: ignore
+                from psycopg.types.json import Jsonb
 
                 insert_sql = f'''
                     INSERT INTO "{self.schema}"."{self.table}" (

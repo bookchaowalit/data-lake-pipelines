@@ -140,8 +140,8 @@ def first_seen(data_lake_uri: str) -> list[tuple[str, datetime]]:
 
 
 def _write_first_seen(pairs: list[tuple[str, datetime]], destination: Path) -> None:
-    import pyarrow as pa  # type: ignore
-    import pyarrow.parquet as pq  # type: ignore
+    import pyarrow as pa
+    import pyarrow.parquet as pq
 
     table = pa.table(
         {

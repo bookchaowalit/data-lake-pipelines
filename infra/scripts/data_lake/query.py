@@ -33,7 +33,7 @@ def _sql_string_literal(value: str) -> str:
 
 def _duckdb():
     try:
-        import duckdb  # type: ignore
+        import duckdb
     except ImportError as exc:
         raise DuckDBUnavailable(
             "DuckDB query support requires DuckDB; install with "

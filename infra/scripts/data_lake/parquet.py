@@ -37,8 +37,8 @@ class ParquetUnavailable(RuntimeError):
 
 def _pyarrow():
     try:
-        import pyarrow as pa  # type: ignore
-        import pyarrow.parquet as pq  # type: ignore
+        import pyarrow as pa
+        import pyarrow.parquet as pq
     except ImportError as exc:
         raise ParquetUnavailable(
             "Parquet ingest requires PyArrow; install with "

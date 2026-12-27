@@ -84,7 +84,7 @@ def _model_fingerprint() -> str:
 
 
 def _freshness(database: Path, now: datetime, stale_hours: float) -> dict[str, Any]:
-    import duckdb  # type: ignore
+    import duckdb
 
     con = duckdb.connect(str(database), read_only=True)
     try:

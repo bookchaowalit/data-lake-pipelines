@@ -41,7 +41,7 @@ def fits_crm(item: dict[str, str]) -> bool:
 
 def articles_from_snapshot(path: Path) -> list[dict[str, str]]:
     """``news_latest_articles`` rows as the CRM's ingest body items (UTC ISO 8601 ``published_at``)."""
-    import duckdb  # type: ignore
+    import duckdb
 
     con = duckdb.connect(str(path), read_only=True)
     try:
