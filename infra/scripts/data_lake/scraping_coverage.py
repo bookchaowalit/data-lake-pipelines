@@ -113,11 +113,7 @@ def _source_rows(source_registry: dict[str, Any]) -> list[dict[str, Any]]:
     return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
 
 
-def validate_config(
-    config: dict[str, Any], source_registry: dict[str, Any] | None = None
-) -> list[str]:
-    """Validate ownership, source mapping, evidence paths, and gap actions."""
-    errors: list[str] = []
+def _check_header(config: dict[str, Any], errors: list[str]) -> None:
     if config.get("schema_version") != SCHEMA_VERSION:
         errors.append(f"schema_version must be {SCHEMA_VERSION}")
 
@@ -127,6 +123,178 @@ def validate_config(
     if isinstance(registry_cfg, dict) and "runtime_path" in registry_cfg and not _safe_pattern(registry_cfg["runtime_path"]):
         errors.append("source_registry.runtime_path must be a safe repository-relative path")
 
+
+def _check_product_identity(product: dict[str, Any], product_id: str, errors: list[str]) -> None:
+    for field in ("name", "domain", "decision", "owner", "retention", "next_action"):
+        if not isinstance(product.get(field), str) or not product[field].strip():
+            errors.append(f"{product_id}: missing {field}")
+    if product.get("priority") not in ALLOWED_PRIORITIES:
+        errors.append(f"{product_id}: priority must be P0, P1, or P2")
+    consumers = product.get("consumers")
+    if not isinstance(consumers, list) or not consumers:
+        errors.append(f"{product_id}: consumers must be non-empty")
+
+    permission = product.get("permission")
+    if not isinstance(permission, dict):
+        errors.append(f"{product_id}: permission must be declared")
+    else:
+        for field in ("status", "classification", "basis"):
+            if not isinstance(permission.get(field), str) or not permission[field].strip():
+                errors.append(f"{product_id}: permission.{field} is required")
+
+
+def _check_source_row(
+    source: Any,
+    product_id: str,
+    mapped_jobs: dict[str, str],
+    inventory_gaps: set[str],
+    errors: list[str],
+) -> None:
+    if not isinstance(source, dict):
+        errors.append(f"{product_id}: source rows must be mappings")
+        return
+    job = source.get("job")
+    if not isinstance(job, str) or not job.strip():
+        errors.append(f"{product_id}: source row missing job")
+        return
+    if job in mapped_jobs:
+        errors.append(f"source job {job} is mapped by both {mapped_jobs[job]} and {product_id}")
+    mapped_jobs[job] = product_id
+    if "inventory_gap" in source and not isinstance(source["inventory_gap"], bool):
+        errors.append(f"{product_id}/{job}: inventory_gap must be boolean")
+    elif source.get("inventory_gap") is True:
+        inventory_gaps.add(job)
+    capture = source.get("capture")
+    if not isinstance(capture, dict):
+        errors.append(f"{product_id}/{job}: capture evidence is required")
+        return
+    paths = capture.get("paths")
+    if not isinstance(paths, list) or not paths:
+        errors.append(f"{product_id}/{job}: capture.paths must be non-empty")
+    else:
+        for pattern in paths:
+            if not _safe_pattern(pattern):
+                errors.append(f"{product_id}/{job}: unsafe capture path {pattern!r}")
+    if not isinstance(capture.get("max_age_hours"), (int, float)) or capture["max_age_hours"] <= 0:
+        errors.append(f"{product_id}/{job}: capture.max_age_hours must be positive")
+
+
+def _check_product_sources(
+    product: dict[str, Any],
+    product_id: str,
+    mapped_jobs: dict[str, str],
+    inventory_gaps: set[str],
+    errors: list[str],
+) -> None:
+    sources = product.get("sources", [])
+    if not isinstance(sources, list):
+        errors.append(f"{product_id}: sources must be a list")
+        sources = []
+    if product.get("required", True) and not sources and not product.get("inventory_gap"):
+        errors.append(f"{product_id}: source-less requirement must set inventory_gap: true")
+    for source in sources:
+        _check_source_row(source, product_id, mapped_jobs, inventory_gaps, errors)
+
+    for tag in product.get("cron_tags", []):
+        if not isinstance(tag, str) or not tag.strip():
+            errors.append(f"{product_id}: cron_tags must contain non-empty strings")
+
+
+def _check_product_lake(product: dict[str, Any], product_id: str, errors: list[str]) -> None:
+    lake = product.get("lake")
+    if not isinstance(lake, dict):
+        errors.append(f"{product_id}: lake target must be declared")
+        return
+    datasets = lake.get("datasets", [])
+    if lake.get("required", True) and (not isinstance(datasets, list) or not datasets):
+        errors.append(f"{product_id}: required lake target needs datasets")
+    for dataset in datasets if isinstance(datasets, list) else []:
+        if not isinstance(dataset, dict) or not isinstance(dataset.get("id"), str):
+            errors.append(f"{product_id}: invalid lake dataset row")
+            continue
+        paths = dataset.get("paths")
+        if not isinstance(paths, list) or not paths:
+            errors.append(f"{product_id}/{dataset.get('id')}: lake paths must be non-empty")
+        else:
+            for pattern in paths:
+                if not _safe_pattern(pattern):
+                    errors.append(f"{product_id}/{dataset.get('id')}: unsafe lake path {pattern!r}")
+        if not isinstance(dataset.get("max_age_hours"), (int, float)) or dataset["max_age_hours"] <= 0:
+            errors.append(f"{product_id}/{dataset.get('id')}: max_age_hours must be positive")
+
+
+def _check_product_delivery(product: dict[str, Any], product_id: str, errors: list[str]) -> None:
+    delivery = product.get("delivery")
+    if not isinstance(delivery, dict) or not isinstance(delivery.get("kind"), str):
+        errors.append(f"{product_id}: delivery.kind is required")
+    elif delivery.get("contract_path") and not _safe_pattern(delivery.get("contract_path")):
+        errors.append(f"{product_id}: unsafe delivery.contract_path")
+
+
+def _check_product(
+    index: int,
+    product: Any,
+    product_ids: set[str],
+    mapped_jobs: dict[str, str],
+    inventory_gaps: set[str],
+    errors: list[str],
+) -> None:
+    if not isinstance(product, dict):
+        errors.append(f"products[{index}] must be a mapping")
+        return
+    product_id = product.get("id")
+    if not isinstance(product_id, str) or not product_id.strip():
+        errors.append(f"products[{index}] missing id")
+        return
+    if product_id in product_ids:
+        errors.append(f"duplicate product id: {product_id}")
+    product_ids.add(product_id)
+
+    _check_product_identity(product, product_id, errors)
+    _check_product_sources(product, product_id, mapped_jobs, inventory_gaps, errors)
+    _check_product_lake(product, product_id, errors)
+    _check_product_delivery(product, product_id, errors)
+
+
+def _check_source_registry(
+    source_registry: dict[str, Any],
+    mapped_jobs: dict[str, str],
+    inventory_gaps: set[str],
+    errors: list[str],
+) -> None:
+    registry_sources = source_registry.get("sources")
+    if not isinstance(registry_sources, list):
+        errors.append("source registry sources must be a list")
+    seen_jobs: set[str] = set()
+    for row in registry_sources if isinstance(registry_sources, list) else []:
+        if not isinstance(row, dict) or not isinstance(row.get("job"), str) or not row["job"].strip():
+            errors.append("source registry rows must have a non-empty job")
+            continue
+        if row["job"] in seen_jobs:
+            errors.append(f"duplicate source registry job: {row['job']}")
+        seen_jobs.add(row["job"])
+        if not isinstance(row.get("status"), str) or not row["status"].strip():
+            errors.append(f"source registry job {row['job']} must have a non-empty status")
+    registry_jobs = {
+        str(row["job"])
+        for row in _source_rows(source_registry)
+        if isinstance(row.get("job"), str)
+    }
+    missing_mappings = sorted(registry_jobs - set(mapped_jobs))
+    unknown_jobs = sorted(set(mapped_jobs) - registry_jobs - inventory_gaps)
+    if missing_mappings:
+        errors.append("unmapped source registry jobs: " + ", ".join(missing_mappings))
+    if unknown_jobs:
+        errors.append("unknown source jobs in requirements: " + ", ".join(unknown_jobs))
+
+
+def validate_config(
+    config: dict[str, Any], source_registry: dict[str, Any] | None = None
+) -> list[str]:
+    """Validate ownership, source mapping, evidence paths, and gap actions."""
+    errors: list[str] = []
+    _check_header(config, errors)
+
     products = config.get("products")
     if not isinstance(products, list) or not products:
         return errors + ["products must be a non-empty list"]
@@ -135,125 +303,10 @@ def validate_config(
     mapped_jobs: dict[str, str] = {}
     inventory_gaps: set[str] = set()
     for index, product in enumerate(products, 1):
-        if not isinstance(product, dict):
-            errors.append(f"products[{index}] must be a mapping")
-            continue
-        product_id = product.get("id")
-        if not isinstance(product_id, str) or not product_id.strip():
-            errors.append(f"products[{index}] missing id")
-            continue
-        if product_id in product_ids:
-            errors.append(f"duplicate product id: {product_id}")
-        product_ids.add(product_id)
-
-        for field in ("name", "domain", "decision", "owner", "retention", "next_action"):
-            if not isinstance(product.get(field), str) or not product[field].strip():
-                errors.append(f"{product_id}: missing {field}")
-        if product.get("priority") not in ALLOWED_PRIORITIES:
-            errors.append(f"{product_id}: priority must be P0, P1, or P2")
-        consumers = product.get("consumers")
-        if not isinstance(consumers, list) or not consumers:
-            errors.append(f"{product_id}: consumers must be non-empty")
-
-        permission = product.get("permission")
-        if not isinstance(permission, dict):
-            errors.append(f"{product_id}: permission must be declared")
-        else:
-            for field in ("status", "classification", "basis"):
-                if not isinstance(permission.get(field), str) or not permission[field].strip():
-                    errors.append(f"{product_id}: permission.{field} is required")
-
-        sources = product.get("sources", [])
-        if not isinstance(sources, list):
-            errors.append(f"{product_id}: sources must be a list")
-            sources = []
-        if product.get("required", True) and not sources and not product.get("inventory_gap"):
-            errors.append(f"{product_id}: source-less requirement must set inventory_gap: true")
-        for source in sources:
-            if not isinstance(source, dict):
-                errors.append(f"{product_id}: source rows must be mappings")
-                continue
-            job = source.get("job")
-            if not isinstance(job, str) or not job.strip():
-                errors.append(f"{product_id}: source row missing job")
-                continue
-            if job in mapped_jobs:
-                errors.append(f"source job {job} is mapped by both {mapped_jobs[job]} and {product_id}")
-            mapped_jobs[job] = product_id
-            if "inventory_gap" in source and not isinstance(source["inventory_gap"], bool):
-                errors.append(f"{product_id}/{job}: inventory_gap must be boolean")
-            elif source.get("inventory_gap") is True:
-                inventory_gaps.add(job)
-            capture = source.get("capture")
-            if not isinstance(capture, dict):
-                errors.append(f"{product_id}/{job}: capture evidence is required")
-                continue
-            paths = capture.get("paths")
-            if not isinstance(paths, list) or not paths:
-                errors.append(f"{product_id}/{job}: capture.paths must be non-empty")
-            else:
-                for pattern in paths:
-                    if not _safe_pattern(pattern):
-                        errors.append(f"{product_id}/{job}: unsafe capture path {pattern!r}")
-            if not isinstance(capture.get("max_age_hours"), (int, float)) or capture["max_age_hours"] <= 0:
-                errors.append(f"{product_id}/{job}: capture.max_age_hours must be positive")
-
-        for tag in product.get("cron_tags", []):
-            if not isinstance(tag, str) or not tag.strip():
-                errors.append(f"{product_id}: cron_tags must contain non-empty strings")
-
-        lake = product.get("lake")
-        if not isinstance(lake, dict):
-            errors.append(f"{product_id}: lake target must be declared")
-        else:
-            datasets = lake.get("datasets", [])
-            if lake.get("required", True) and (not isinstance(datasets, list) or not datasets):
-                errors.append(f"{product_id}: required lake target needs datasets")
-            for dataset in datasets if isinstance(datasets, list) else []:
-                if not isinstance(dataset, dict) or not isinstance(dataset.get("id"), str):
-                    errors.append(f"{product_id}: invalid lake dataset row")
-                    continue
-                paths = dataset.get("paths")
-                if not isinstance(paths, list) or not paths:
-                    errors.append(f"{product_id}/{dataset.get('id')}: lake paths must be non-empty")
-                else:
-                    for pattern in paths:
-                        if not _safe_pattern(pattern):
-                            errors.append(f"{product_id}/{dataset.get('id')}: unsafe lake path {pattern!r}")
-                if not isinstance(dataset.get("max_age_hours"), (int, float)) or dataset["max_age_hours"] <= 0:
-                    errors.append(f"{product_id}/{dataset.get('id')}: max_age_hours must be positive")
-
-        delivery = product.get("delivery")
-        if not isinstance(delivery, dict) or not isinstance(delivery.get("kind"), str):
-            errors.append(f"{product_id}: delivery.kind is required")
-        elif delivery.get("contract_path") and not _safe_pattern(delivery.get("contract_path")):
-            errors.append(f"{product_id}: unsafe delivery.contract_path")
+        _check_product(index, product, product_ids, mapped_jobs, inventory_gaps, errors)
 
     if source_registry is not None:
-        registry_sources = source_registry.get("sources")
-        if not isinstance(registry_sources, list):
-            errors.append("source registry sources must be a list")
-        seen_jobs: set[str] = set()
-        for row in registry_sources if isinstance(registry_sources, list) else []:
-            if not isinstance(row, dict) or not isinstance(row.get("job"), str) or not row["job"].strip():
-                errors.append("source registry rows must have a non-empty job")
-                continue
-            if row["job"] in seen_jobs:
-                errors.append(f"duplicate source registry job: {row['job']}")
-            seen_jobs.add(row["job"])
-            if not isinstance(row.get("status"), str) or not row["status"].strip():
-                errors.append(f"source registry job {row['job']} must have a non-empty status")
-        registry_jobs = {
-            str(row["job"])
-            for row in _source_rows(source_registry)
-            if isinstance(row.get("job"), str)
-        }
-        missing_mappings = sorted(registry_jobs - set(mapped_jobs))
-        unknown_jobs = sorted(set(mapped_jobs) - registry_jobs - inventory_gaps)
-        if missing_mappings:
-            errors.append("unmapped source registry jobs: " + ", ".join(missing_mappings))
-        if unknown_jobs:
-            errors.append("unknown source jobs in requirements: " + ", ".join(unknown_jobs))
+        _check_source_registry(source_registry, mapped_jobs, inventory_gaps, errors)
     return errors
 
 
