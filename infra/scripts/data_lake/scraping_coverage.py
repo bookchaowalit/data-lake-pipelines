@@ -561,21 +561,12 @@ def _percent(value: int, total: int) -> float:
     return round((value / total) * 100, 1) if total else 0.0
 
 
-def build_report(
-    root: Path = ROOT,
-    requirements_path: Path | None = None,
-    source_registry_path: Path | None = None,
-    *,
-    crontab_text: str | None = None,
-    crontab_status: str | None = None,
-    now: datetime | None = None,
-    probe_api: bool = False,
-) -> dict[str, Any]:
-    """Build a redacted, evidence-backed coverage report."""
-    root = root.resolve()
-    now = (now or _utc_now()).astimezone(timezone.utc)
-    requirements_path = (requirements_path or DEFAULT_REQUIREMENTS).resolve()
-    config = _load_yaml(requirements_path, "scraping coverage requirements")
+def _resolve_source_registry(
+    root: Path,
+    config: dict[str, Any],
+    source_registry_path: Path | None,
+) -> tuple[str, Path, dict[str, Any]]:
+    """Pick the source registry (provided, runtime, configured or snapshot) and load it."""
     registry_cfg = config.get("source_registry", {})
     if not isinstance(registry_cfg, dict) or not _safe_pattern(registry_cfg.get("path")):
         raise CoverageConfigError("source_registry.path must be a safe repository-relative path")
@@ -601,217 +592,277 @@ def build_report(
         if source_registry.get("kind") != SNAPSHOT_KIND or source_registry.get("schema_version") != SNAPSHOT_SCHEMA_VERSION:
             raise CoverageConfigError("fallback source registry must declare the snapshot kind and schema")
         registry_mode = "snapshot"
-    validation_errors = validate_config(config, source_registry)
+    return registry_mode, source_registry_path, source_registry
 
-    source_by_job = {
-        str(row["job"]): row
-        for row in _source_rows(source_registry)
-        if isinstance(row.get("job"), str)
-    }
-    windows_jobs: set[str] = set()
-    windows_status = "not-probed"
-    if crontab_text is None:
-        crontab_text, detected_status = _read_crontab()
-        crontab_status = crontab_status or detected_status
-        windows_jobs, windows_status = _read_windows_schedule(root)
+
+def _source_row(
+    root: Path,
+    product: dict[str, Any],
+    product_id: str,
+    source_spec: dict[str, Any],
+    source_by_job: dict[str, dict[str, Any]],
+    registry_mode: str,
+    cron_state: str,
+    now: datetime,
+) -> dict[str, Any]:
+    """One source job of a product: registry row, capture evidence and operational status."""
+    job = str(source_spec.get("job", ""))
+    registry_row = source_by_job.get(job)
+    capture_cfg = source_spec.get("capture", {})
+    capture = _evidence(
+        root,
+        [str(path) for path in capture_cfg.get("paths", [])],
+        float(capture_cfg.get("max_age_hours", 1)),
+        now,
+    )
+    registry_status = str(registry_row.get("status")) if registry_row else "missing"
+    declared_registry_status = registry_status
+    if registry_mode == "snapshot" and registry_status in READY_SOURCE_STATUSES:
+        registry_status = "unknown"
+    quality_status = str(source_spec.get("quality_status", "verified"))
+    if registry_status not in READY_SOURCE_STATUSES:
+        operational = (
+            "blocked" if registry_status in {"blocked", "planned"}
+            else "unverified" if registry_status == "unknown"
+            else "missing_registry"
+        )
+    elif quality_status not in {"verified", "accepted"}:
+        operational = "degraded"
     else:
-        crontab_status = crontab_status or "provided"
+        operational = "ready"
+    return {
+        "product_id": product_id,
+        "job": job,
+        "business": registry_row.get("business") if registry_row else product.get("domain"),
+        "source": registry_row.get("source") if registry_row else None,
+        "channel": registry_row.get("channel") if registry_row else None,
+        "schedule": registry_row.get("schedule") if registry_row else None,
+        "registry_status": registry_status,
+        "declared_registry_status": declared_registry_status,
+        "owner_repository": registry_row.get("owner_repository") if registry_row else None,
+        "quality_status": quality_status,
+        "quality_note": source_spec.get("quality_note"),
+        "capture": capture,
+        "cron_status": cron_state,
+        "operational_status": operational,
+    }
 
-    products: list[dict[str, Any]] = []
-    manifest_cache: dict[Path, dict[Path, tuple[datetime, Path]]] = {}
-    source_matrix: list[dict[str, Any]] = []
-    gaps: list[dict[str, Any]] = []
-    priority_rank = {"P0": 0, "P1": 1, "P2": 2}
 
-    for product in config.get("products", []):
-        if not isinstance(product, dict):
+def _collection_status(source_results: list[dict[str, Any]]) -> str:
+    if not source_results:
+        return "missing_inventory"
+    if all(row["operational_status"] == "ready" for row in source_results):
+        return "ready"
+    if any(row["operational_status"] == "ready" for row in source_results):
+        return "partial"
+    if any(row["operational_status"] == "blocked" for row in source_results):
+        return "blocked"
+    return "unavailable"
+
+
+def _lake_datasets(
+    root: Path,
+    lake_cfg: dict[str, Any],
+    now: datetime,
+    manifest_cache: dict[Path, dict[Path, tuple[datetime, Path]]],
+) -> list[dict[str, Any]]:
+    lake_datasets: list[dict[str, Any]] = []
+    for dataset in lake_cfg.get("datasets", []):
+        if not isinstance(dataset, dict):
             continue
-        product_id = str(product.get("id", "invalid"))
-        priority = str(product.get("priority", "P2"))
-        cron_tags = [str(tag) for tag in product.get("cron_tags", []) if isinstance(tag, str)]
-        cron_matches = [tag for tag in cron_tags if tag in (crontab_text or "")]
-        windows_job = "monitor" if product_id == "collection-operations" else product_id
-        windows_task = (
-            "SoloEmpire-Scraping-" + windows_job if windows_job in windows_jobs else None
+        evidence = _lake_evidence(
+            root,
+            [str(path) for path in dataset.get("paths", [])],
+            float(dataset.get("max_age_hours", 1)),
+            now,
+            manifest_cache,
         )
-        cron_state = "present" if cron_matches or windows_task else ("not_required" if not cron_tags else "missing")
-        source_results: list[dict[str, Any]] = []
+        lake_datasets.append({"id": dataset.get("id"), **evidence})
+    return lake_datasets
 
-        for source_spec in product.get("sources", []):
-            if not isinstance(source_spec, dict):
-                continue
-            job = str(source_spec.get("job", ""))
-            registry_row = source_by_job.get(job)
-            capture_cfg = source_spec.get("capture", {})
-            capture = _evidence(
-                root,
-                [str(path) for path in capture_cfg.get("paths", [])],
-                float(capture_cfg.get("max_age_hours", 1)),
-                now,
-            )
-            registry_status = str(registry_row.get("status")) if registry_row else "missing"
-            declared_registry_status = registry_status
-            if registry_mode == "snapshot" and registry_status in READY_SOURCE_STATUSES:
-                registry_status = "unknown"
-            quality_status = str(source_spec.get("quality_status", "verified"))
-            if registry_status not in READY_SOURCE_STATUSES:
-                operational = (
-                    "blocked" if registry_status in {"blocked", "planned"}
-                    else "unverified" if registry_status == "unknown"
-                    else "missing_registry"
-                )
-            elif quality_status not in {"verified", "accepted"}:
-                operational = "degraded"
-            else:
-                operational = "ready"
-            row = {
-                "product_id": product_id,
-                "job": job,
-                "business": registry_row.get("business") if registry_row else product.get("domain"),
-                "source": registry_row.get("source") if registry_row else None,
-                "channel": registry_row.get("channel") if registry_row else None,
-                "schedule": registry_row.get("schedule") if registry_row else None,
-                "registry_status": registry_status,
-                "declared_registry_status": declared_registry_status,
-                "owner_repository": registry_row.get("owner_repository") if registry_row else None,
-                "quality_status": quality_status,
-                "quality_note": source_spec.get("quality_note"),
-                "capture": capture,
-                "cron_status": cron_state,
-                "operational_status": operational,
-            }
-            source_results.append(row)
-            source_matrix.append(row)
 
-        permission = product.get("permission", {})
-        permission_status = str(permission.get("status", "unknown"))
-        if not source_results:
-            collection_status = "missing_inventory"
-        elif all(row["operational_status"] == "ready" for row in source_results):
-            collection_status = "ready"
-        elif any(row["operational_status"] == "ready" for row in source_results):
-            collection_status = "partial"
-        elif any(row["operational_status"] == "blocked" for row in source_results):
-            collection_status = "blocked"
-        else:
-            collection_status = "unavailable"
+def _stage(
+    *,
+    required: bool,
+    collection_status: str,
+    permission_status: str,
+    cron_state: str,
+    capture_status: str,
+    lake_status: str,
+    contract_status: str,
+) -> str:
+    if not required:
+        return "supporting_control"
+    if collection_status in {"missing_inventory", "blocked", "unavailable"}:
+        return "collection_gap"
+    if collection_status == "partial" or permission_status not in READY_PERMISSION_STATUSES:
+        return "collection_partial"
+    if cron_state == "missing":
+        return "schedule_gap"
+    if capture_status == "stale":
+        return "capture_stale"
+    if capture_status != "fresh":
+        return "capture_gap"
+    if lake_status == "stale":
+        return "lake_stale"
+    if lake_status != "fresh":
+        return "capture_only"
+    if contract_status != "present":
+        return "contract_gap"
+    return "end_to_end"
 
-        capture_status = _aggregate_evidence(
-            [row["capture"] for row in source_results], required=bool(product.get("required", True))
-        )
-        lake_cfg = product.get("lake", {})
-        lake_datasets: list[dict[str, Any]] = []
-        for dataset in lake_cfg.get("datasets", []):
-            if not isinstance(dataset, dict):
-                continue
-            evidence = _lake_evidence(
-                root,
-                [str(path) for path in dataset.get("paths", [])],
-                float(dataset.get("max_age_hours", 1)),
-                now,
-                manifest_cache,
-            )
-            lake_datasets.append({"id": dataset.get("id"), **evidence})
-        lake_status = _aggregate_evidence(lake_datasets, required=bool(lake_cfg.get("required", True)))
-        delivery = product.get("delivery", {})
-        contract = _contract_evidence(root, delivery)
-        api_status = _probe_local_port(delivery.get("api_port"), probe_api)
-        required = bool(product.get("required", True))
-        end_to_end = (
-            required
-            and collection_status == "ready"
-            and permission_status in READY_PERMISSION_STATUSES
-            and cron_state in {"present", "not_required"}
-            and capture_status == "fresh"
-            and lake_status == "fresh"
-            and contract["status"] == "present"
-        )
-        if not required:
-            stage = "supporting_control"
-        elif collection_status in {"missing_inventory", "blocked", "unavailable"}:
-            stage = "collection_gap"
-        elif collection_status == "partial" or permission_status not in READY_PERMISSION_STATUSES:
-            stage = "collection_partial"
-        elif cron_state == "missing":
-            stage = "schedule_gap"
-        elif capture_status == "stale":
-            stage = "capture_stale"
-        elif capture_status != "fresh":
-            stage = "capture_gap"
-        elif lake_status == "stale":
-            stage = "lake_stale"
-        elif lake_status != "fresh":
-            stage = "capture_only"
-        elif contract["status"] != "present":
-            stage = "contract_gap"
-        else:
-            stage = "end_to_end"
 
-        latest_capture_at = max(
-            (row["capture"]["modified_at"] for row in source_results if row["capture"]["modified_at"]),
-            default=None,
-        )
-        product_row = {
-            "id": product_id,
-            "name": product.get("name"),
-            "domain": product.get("domain"),
-            "priority": priority,
-            "required": required,
-            "decision": product.get("decision"),
-            "owner": product.get("owner"),
-            "consumers": product.get("consumers", []),
-            "grain": product.get("grain"),
-            "retention": product.get("retention"),
-            "permission": permission,
-            "source_jobs": [row["job"] for row in source_results],
-            "access_methods": sorted({str(row["channel"]) for row in source_results if row["channel"]}),
-            "schedules": sorted({str(row["schedule"]) for row in source_results if row["schedule"]}),
-            "source_status": collection_status,
-            "cron_status": cron_state,
-            "windows_task": windows_task,
-            "capture_status": capture_status,
-            "latest_capture_at": latest_capture_at,
-            "lake_status": lake_status,
-            "lake_datasets": lake_datasets,
-            "contract": contract,
-            "api_status": api_status,
-            "stage": stage,
-            "end_to_end_ready": end_to_end,
-            "next_action": product.get("next_action"),
-        }
-        products.append(product_row)
-
-        issue_specs: list[tuple[str, bool, str]] = [
-            ("source_inventory", collection_status == "missing_inventory", "No source job is mapped"),
-            (
-                "source_registry",
-                any(row["operational_status"] in {"missing_registry", "unverified"} for row in source_results),
-                "Missing or unverified source registry evidence: " + ", ".join(
-                    row["job"] for row in source_results
-                    if row["operational_status"] in {"missing_registry", "unverified"}
-                ),
+def _product_gaps(
+    product: dict[str, Any],
+    product_row: dict[str, Any],
+    source_results: list[dict[str, Any]],
+    cron_tags: list[str],
+) -> list[dict[str, Any]]:
+    """Gap rows of one required product, in the fixed order of the checks."""
+    collection_status = product_row["source_status"]
+    permission_status = str(product.get("permission", {}).get("status", "unknown"))
+    cron_state = product_row["cron_status"]
+    capture_status = product_row["capture_status"]
+    lake_status = product_row["lake_status"]
+    contract = product_row["contract"]
+    required = product_row["required"]
+    lake_cfg = product.get("lake", {})
+    issue_specs: list[tuple[str, bool, str]] = [
+        ("source_inventory", collection_status == "missing_inventory", "No source job is mapped"),
+        (
+            "source_registry",
+            any(row["operational_status"] in {"missing_registry", "unverified"} for row in source_results),
+            "Missing or unverified source registry evidence: " + ", ".join(
+                row["job"] for row in source_results
+                if row["operational_status"] in {"missing_registry", "unverified"}
             ),
-            ("collection", collection_status not in {"ready", "missing_inventory"}, f"Collection is {collection_status}"),
-            ("permission", permission_status not in READY_PERMISSION_STATUSES, f"Permission is {permission_status}"),
-            ("schedule", bool(cron_tags) and cron_state != "present", "Expected cron tag is missing"),
-            ("capture", capture_status != "fresh", f"Capture evidence is {capture_status}"),
-            ("lake", bool(lake_cfg.get("required", True)) and lake_status != "fresh", f"Lake evidence is {lake_status}"),
-            ("contract", required and contract["status"] != "present", f"Contract is {contract['status']}"),
-        ]
-        if required:
-            for code, condition, detail in issue_specs:
-                if condition:
-                    gaps.append(
-                        {
-                            "priority": priority,
-                            "product_id": product_id,
-                            "code": code,
-                            "detail": detail,
-                            "owner": product.get("owner"),
-                            "next_action": product.get("next_action"),
-                        }
-                    )
+        ),
+        ("collection", collection_status not in {"ready", "missing_inventory"}, f"Collection is {collection_status}"),
+        ("permission", permission_status not in READY_PERMISSION_STATUSES, f"Permission is {permission_status}"),
+        ("schedule", bool(cron_tags) and cron_state != "present", "Expected cron tag is missing"),
+        ("capture", capture_status != "fresh", f"Capture evidence is {capture_status}"),
+        ("lake", bool(lake_cfg.get("required", True)) and lake_status != "fresh", f"Lake evidence is {lake_status}"),
+        ("contract", required and contract["status"] != "present", f"Contract is {contract['status']}"),
+    ]
+    gaps: list[dict[str, Any]] = []
+    if required:
+        for code, condition, detail in issue_specs:
+            if condition:
+                gaps.append(
+                    {
+                        "priority": product_row["priority"],
+                        "product_id": product_row["id"],
+                        "code": code,
+                        "detail": detail,
+                        "owner": product.get("owner"),
+                        "next_action": product.get("next_action"),
+                    }
+                )
+    return gaps
 
+
+def _product_report(
+    root: Path,
+    product: dict[str, Any],
+    source_by_job: dict[str, dict[str, Any]],
+    registry_mode: str,
+    crontab_text: str | None,
+    windows_jobs: set[str],
+    manifest_cache: dict[Path, dict[Path, tuple[datetime, Path]]],
+    now: datetime,
+    probe_api: bool,
+) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
+    """(product row, its source rows, its gap rows) for one product of the requirements."""
+    product_id = str(product.get("id", "invalid"))
+    priority = str(product.get("priority", "P2"))
+    cron_tags = [str(tag) for tag in product.get("cron_tags", []) if isinstance(tag, str)]
+    cron_matches = [tag for tag in cron_tags if tag in (crontab_text or "")]
+    windows_job = "monitor" if product_id == "collection-operations" else product_id
+    windows_task = (
+        "SoloEmpire-Scraping-" + windows_job if windows_job in windows_jobs else None
+    )
+    cron_state = "present" if cron_matches or windows_task else ("not_required" if not cron_tags else "missing")
+
+    source_results = [
+        _source_row(root, product, product_id, source_spec, source_by_job, registry_mode, cron_state, now)
+        for source_spec in product.get("sources", [])
+        if isinstance(source_spec, dict)
+    ]
+
+    permission = product.get("permission", {})
+    permission_status = str(permission.get("status", "unknown"))
+    collection_status = _collection_status(source_results)
+
+    capture_status = _aggregate_evidence(
+        [row["capture"] for row in source_results], required=bool(product.get("required", True))
+    )
+    lake_cfg = product.get("lake", {})
+    lake_datasets = _lake_datasets(root, lake_cfg, now, manifest_cache)
+    lake_status = _aggregate_evidence(lake_datasets, required=bool(lake_cfg.get("required", True)))
+    delivery = product.get("delivery", {})
+    contract = _contract_evidence(root, delivery)
+    api_status = _probe_local_port(delivery.get("api_port"), probe_api)
+    required = bool(product.get("required", True))
+    end_to_end = (
+        required
+        and collection_status == "ready"
+        and permission_status in READY_PERMISSION_STATUSES
+        and cron_state in {"present", "not_required"}
+        and capture_status == "fresh"
+        and lake_status == "fresh"
+        and contract["status"] == "present"
+    )
+    stage = _stage(
+        required=required,
+        collection_status=collection_status,
+        permission_status=permission_status,
+        cron_state=cron_state,
+        capture_status=capture_status,
+        lake_status=lake_status,
+        contract_status=contract["status"],
+    )
+
+    latest_capture_at = max(
+        (row["capture"]["modified_at"] for row in source_results if row["capture"]["modified_at"]),
+        default=None,
+    )
+    product_row = {
+        "id": product_id,
+        "name": product.get("name"),
+        "domain": product.get("domain"),
+        "priority": priority,
+        "required": required,
+        "decision": product.get("decision"),
+        "owner": product.get("owner"),
+        "consumers": product.get("consumers", []),
+        "grain": product.get("grain"),
+        "retention": product.get("retention"),
+        "permission": permission,
+        "source_jobs": [row["job"] for row in source_results],
+        "access_methods": sorted({str(row["channel"]) for row in source_results if row["channel"]}),
+        "schedules": sorted({str(row["schedule"]) for row in source_results if row["schedule"]}),
+        "source_status": collection_status,
+        "cron_status": cron_state,
+        "windows_task": windows_task,
+        "capture_status": capture_status,
+        "latest_capture_at": latest_capture_at,
+        "lake_status": lake_status,
+        "lake_datasets": lake_datasets,
+        "contract": contract,
+        "api_status": api_status,
+        "stage": stage,
+        "end_to_end_ready": end_to_end,
+        "next_action": product.get("next_action"),
+    }
+    return product_row, source_results, _product_gaps(product, product_row, source_results, cron_tags)
+
+
+def _summarize(
+    products: list[dict[str, Any]],
+    source_matrix: list[dict[str, Any]],
+    gaps: list[dict[str, Any]],
+    source_registry: dict[str, Any],
+) -> dict[str, Any]:
     required_products = [row for row in products if row["required"]]
     total_required = len(required_products)
     source_rows = _source_rows(source_registry)
@@ -837,7 +888,7 @@ def build_report(
         "contract_ready": sum(1 for row in required_products if row["contract"]["status"] == "present"),
         "end_to_end_ready": sum(1 for row in required_products if row["end_to_end_ready"]),
     }
-    summary = {
+    return {
         "required_products": total_required,
         **metrics,
         "inventory_coverage_pct": _percent(metrics["inventory_mapped"], total_required),
@@ -858,6 +909,60 @@ def build_report(
         "p1_gaps": sum(1 for gap in gaps if gap["priority"] == "P1"),
         "p2_gaps": sum(1 for gap in gaps if gap["priority"] == "P2"),
     }
+
+
+def build_report(
+    root: Path = ROOT,
+    requirements_path: Path | None = None,
+    source_registry_path: Path | None = None,
+    *,
+    crontab_text: str | None = None,
+    crontab_status: str | None = None,
+    now: datetime | None = None,
+    probe_api: bool = False,
+) -> dict[str, Any]:
+    """Build a redacted, evidence-backed coverage report."""
+    root = root.resolve()
+    now = (now or _utc_now()).astimezone(timezone.utc)
+    requirements_path = (requirements_path or DEFAULT_REQUIREMENTS).resolve()
+    config = _load_yaml(requirements_path, "scraping coverage requirements")
+    registry_mode, source_registry_path, source_registry = _resolve_source_registry(
+        root, config, source_registry_path
+    )
+    validation_errors = validate_config(config, source_registry)
+
+    source_by_job = {
+        str(row["job"]): row
+        for row in _source_rows(source_registry)
+        if isinstance(row.get("job"), str)
+    }
+    windows_jobs: set[str] = set()
+    windows_status = "not-probed"
+    if crontab_text is None:
+        crontab_text, detected_status = _read_crontab()
+        crontab_status = crontab_status or detected_status
+        windows_jobs, windows_status = _read_windows_schedule(root)
+    else:
+        crontab_status = crontab_status or "provided"
+
+    products: list[dict[str, Any]] = []
+    manifest_cache: dict[Path, dict[Path, tuple[datetime, Path]]] = {}
+    source_matrix: list[dict[str, Any]] = []
+    gaps: list[dict[str, Any]] = []
+    priority_rank = {"P0": 0, "P1": 1, "P2": 2}
+
+    for product in config.get("products", []):
+        if not isinstance(product, dict):
+            continue
+        product_row, source_results, product_gaps = _product_report(
+            root, product, source_by_job, registry_mode, crontab_text, windows_jobs,
+            manifest_cache, now, probe_api,
+        )
+        products.append(product_row)
+        source_matrix.extend(source_results)
+        gaps.extend(product_gaps)
+
+    summary = _summarize(products, source_matrix, gaps, source_registry)
     gaps.sort(key=lambda item: (priority_rank.get(item["priority"], 9), item["product_id"], item["code"]))
     report = {
         "contract": SCHEMA_VERSION,
