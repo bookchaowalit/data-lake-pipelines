@@ -102,9 +102,9 @@ def load_ingest_runtime(start: Optional[Path] = None):
         )
     _ensure_data_lake_on_path(solo_root)
     try:
-        from data_lake.ingest import ingest_payload  # type: ignore
-        from data_lake.parquet import ParquetUnavailable  # type: ignore
-        from data_lake.storage import StorageError  # type: ignore
+        from data_lake.ingest import ingest_payload
+        from data_lake.parquet import ParquetUnavailable
+        from data_lake.storage import StorageError
     except ImportError as exc:
         raise LakeUnavailable(
             "data_lake package is not importable. Ensure infra/scripts is on "
@@ -123,7 +123,7 @@ def load_query_runtime(start: Optional[Path] = None):
         )
     _ensure_data_lake_on_path(solo_root)
     try:
-        from data_lake.query import DuckDBUnavailable, query_parquet  # type: ignore
+        from data_lake.query import DuckDBUnavailable, query_parquet
     except ImportError as exc:
         raise LakeUnavailable(
             "data_lake.query is not importable. Ensure DuckDB is installed "
@@ -141,12 +141,12 @@ def load_iceberg_query_runtime(start: Optional[Path] = None):
         )
     _ensure_data_lake_on_path(solo_root)
     try:
-        from data_lake.iceberg import (  # type: ignore
+        from data_lake.iceberg import (
             IcebergUnavailable,
             iceberg_table_location,
         )
-        from data_lake.query import DuckDBUnavailable, query_iceberg  # type: ignore
-        from data_lake.storage import StorageError  # type: ignore
+        from data_lake.query import DuckDBUnavailable, query_iceberg
+        from data_lake.storage import StorageError
     except ImportError as exc:
         raise LakeUnavailable(
             "Iceberg query runtime is not importable. Install the optional "
@@ -669,7 +669,7 @@ def landing_object_bytes(data_lake_uri: str, raw_key: str) -> bytes:
     ingest_payload, ParquetUnavailable, StorageError, solo_root = load_ingest_runtime()
     del ingest_payload, ParquetUnavailable  # import side-effect only
     _ensure_data_lake_on_path(solo_root)
-    from data_lake.storage import ObjectStore  # type: ignore
+    from data_lake.storage import ObjectStore
 
     try:
         return ObjectStore(data_lake_uri).get_bytes(raw_key)

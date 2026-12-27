@@ -213,8 +213,8 @@ class SilverProductContract:
 
 def _pyarrow():
     try:
-        import pyarrow as pa  # type: ignore
-        import pyarrow.parquet as pq  # type: ignore
+        import pyarrow as pa
+        import pyarrow.parquet as pq
     except ImportError as exc:
         raise SilverRuntimeUnavailable(
             "Silver Parquet requires PyArrow; install infra/requirements-data-lake.txt"

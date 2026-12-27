@@ -22,14 +22,14 @@ from typing import Any
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from data_lake.engines.base import available_engines, get_engine  # type: ignore
-from data_lake.engines.lab_runtime import optional_env_postgres  # type: ignore
-from data_lake.engines.suite import (  # type: ignore
+from data_lake.engines.base import available_engines, get_engine
+from data_lake.engines.lab_runtime import optional_env_postgres
+from data_lake.engines.suite import (
     discover_bronze_parquet,
     run_benchmark,
     run_equivalence,
 )
-from data_lake.storage import StorageError  # type: ignore
+from data_lake.storage import StorageError
 
 
 def _print(data: Any, as_json: bool) -> None:
@@ -44,7 +44,7 @@ def _print(data: Any, as_json: bool) -> None:
 
 def seed_demo_lake(lake_root: Path) -> dict[str, Any]:
     """Write a tiny offline Bronze dataset (no CoinGecko)."""
-    from data_lake.ingest import ingest_payload  # type: ignore
+    from data_lake.ingest import ingest_payload
 
     sample = {
         "bitcoin": {

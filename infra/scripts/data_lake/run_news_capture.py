@@ -343,7 +343,7 @@ def _commit_captures(
 def _load_news_store():
     if str(NEWS_REPO) not in sys.path:
         sys.path.insert(0, str(NEWS_REPO))
-    from news_data import store  # type: ignore
+    from news_data import store  # type: ignore[import-not-found]
 
     return store
 

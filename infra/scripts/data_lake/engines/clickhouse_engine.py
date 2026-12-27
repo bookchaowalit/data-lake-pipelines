@@ -58,7 +58,7 @@ class ClickHouseLakeEngine(LakeQueryEngine):
             if not available:
                 raise RuntimeError(detail)
             try:
-                import chdb  # type: ignore  # noqa: F401
+                import chdb  # noqa: F401
             except ImportError as exc:
                 if not self.dsn:
                     raise RuntimeError(
@@ -70,7 +70,7 @@ class ClickHouseLakeEngine(LakeQueryEngine):
             return
 
         try:
-            import clickhouse_connect  # type: ignore
+            import clickhouse_connect
         except ImportError as exc:
             raise RuntimeError(
                 "Native ClickHouse mode requires clickhouse-connect"
@@ -128,16 +128,16 @@ class ClickHouseLakeEngine(LakeQueryEngine):
             rows = read_bronze_dicts(paths)
             if not rows:
                 # Empty placeholder parquet
-                import pyarrow as pa  # type: ignore
-                import pyarrow.parquet as pq  # type: ignore
+                import pyarrow as pa
+                import pyarrow.parquet as pq
 
                 empty = pa.table({"event_id": pa.array([], type=pa.string())})
                 self._parquet_copy = work / "bronze.parquet"
                 pq.write_table(empty, self._parquet_copy)
                 self._loaded = 0
                 return 0
-            import pyarrow as pa  # type: ignore
-            import pyarrow.parquet as pq  # type: ignore
+            import pyarrow as pa
+            import pyarrow.parquet as pq
 
             table = pa.Table.from_pylist(rows)
             self._parquet_copy = work / "bronze.parquet"
@@ -190,7 +190,7 @@ class ClickHouseLakeEngine(LakeQueryEngine):
 
     def _query(self, sql: str) -> list[dict[str, Any]]:
         if self._mode == "embedded_chdb":
-            import chdb  # type: ignore
+            import chdb
 
             result = chdb.query(sql, "JSONEachRow")
             text = result.data() if hasattr(result, "data") else str(result)

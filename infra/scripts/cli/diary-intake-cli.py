@@ -285,7 +285,7 @@ def cmd_ingest(args: argparse.Namespace) -> None:
                 "--actor", "diary-adapter",
             ])
         except Exception:
-            pass
+            pass  # the original failure is raised below; not recording it must not hide it
         raise RuntimeError("diary lake write failed") from exc
 
     run_control([

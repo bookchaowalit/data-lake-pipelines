@@ -90,7 +90,7 @@ def _rows(con: Any, sql: str, params: list[Any] | None = None) -> list[dict[str,
 
 
 def load_snapshot(database: Path) -> Snapshot:
-    import duckdb  # type: ignore
+    import duckdb
 
     con = duckdb.connect(str(database), read_only=True)
     try:

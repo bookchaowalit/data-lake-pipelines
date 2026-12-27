@@ -38,7 +38,7 @@ class BiSnapshotError(RuntimeError):
 
 
 def build_bi_snapshot(manifest_key: str, target: Path, *, data_lake_uri: str = "") -> dict[str, Any]:
-    import duckdb  # type: ignore
+    import duckdb
 
     if not (manifest_key.startswith(GOLD_MANIFEST_PREFIX) and manifest_key.endswith(".json")):
         raise BiSnapshotError(f"{manifest_key} is not a jobs Gold manifest")
