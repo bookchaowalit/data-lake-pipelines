@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-from typing import Any, Iterable
+from typing import Any
+from collections.abc import Iterable
 
 # Fields treated as personal data unless a packet keeps them with a legitimate-interest
 # assessment. Kept personal fields are stored only as HMAC-SHA256.

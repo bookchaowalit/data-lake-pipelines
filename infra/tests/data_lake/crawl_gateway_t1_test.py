@@ -12,7 +12,8 @@ import tempfile
 import unittest
 from datetime import date
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
+from collections.abc import Callable
 
 import httpx
 import yaml

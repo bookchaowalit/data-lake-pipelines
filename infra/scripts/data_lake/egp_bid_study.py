@@ -31,7 +31,8 @@ import re
 import sys
 from collections import defaultdict
 from pathlib import Path
-from typing import Any, Iterable, Sequence
+from typing import Any
+from collections.abc import Iterable, Sequence
 
 ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT / "infra" / "scripts") not in sys.path:

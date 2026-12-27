@@ -24,7 +24,8 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
-from typing import Any, Iterable
+from typing import Any
+from collections.abc import Iterable
 
 from .coerce import TZ, coerce
 
