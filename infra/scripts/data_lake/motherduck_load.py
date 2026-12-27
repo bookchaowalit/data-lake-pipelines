@@ -330,11 +330,6 @@ def latest_pointer(*, data_lake_uri: str = "") -> tuple[str, str]:
     return pointers[-1], pointer["manifest_key"]
 
 
-def latest_manifest_key(*, data_lake_uri: str = "") -> str:
-    """Newest jobs Gold manifest, found through the publish-time pointer."""
-    return latest_pointer(data_lake_uri=data_lake_uri)[1]
-
-
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("--manifest-key", default="", help="jobs Gold manifest (default: newest pointer)")

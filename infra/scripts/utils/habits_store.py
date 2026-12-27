@@ -203,11 +203,6 @@ def open_habits_store(automation: str, *, channel: str = "workflow") -> ApiHabit
 
 # --- small helpers readers share (pure functions over the lists above) ---------------------------
 
-def completed_today(logs: list[dict[str, Any]], day: str) -> set[int]:
-    """Habit ids with a completed log on ``day``."""
-    return {log["habit_id"] for log in logs if log["log_date"] == day and log["completed"]}
-
-
 def scheduled_on(habit: dict[str, Any], weekday: str) -> bool:
     """Whether ``habit`` is scheduled on ``weekday`` ('mon'..'sun'); no schedule means every day."""
     days = habit.get("schedule_days") or []

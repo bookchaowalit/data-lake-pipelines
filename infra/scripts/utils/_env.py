@@ -3,7 +3,7 @@ Shared environment loader for Solo Empire Python scripts.
 Loads infra/.env and provides computed paths.
 
 Usage in scripts:
-    from _env import PROJECT_ROOT, DB_PATH, get_google_creds, get_env
+    from _env import PROJECT_ROOT, DB_PATH, get_env
 """
 
 import os
@@ -108,48 +108,3 @@ def get_secret(key, default=None, required=False):
             ) from None
         return default
     return value
-
-
-def get_google_creds():
-    """Return Google OAuth credentials from Infisical/Vault/env."""
-    return (
-        get_secret("GOOGLE_CLIENT_ID", required=True),
-        get_secret("GOOGLE_CLIENT_SECRET", required=True),
-        get_secret("GOOGLE_REFRESH_TOKEN", required=True),
-    )
-
-
-def get_google_alt_creds():
-    """Return alternate Google OAuth creds (used by get_google_refresh_token.py utility)."""
-    return (
-        get_secret("GOOGLE_CLIENT_ID_ALT", required=True),
-        get_secret("GOOGLE_CLIENT_SECRET_ALT", required=True),
-    )
-
-
-def get_cloudflare_token():
-    """Return Cloudflare API token from environment (or legacy settings.json)."""
-    token = get_secret("CLOUDFLARE_API_TOKEN")
-    if token:
-        return token
-    # Fallback: try legacy Qwen settings
-    import json
-    settings_path = os.path.expanduser("~/.qwen/settings.json")
-    if os.path.exists(settings_path):
-        with open(settings_path) as f:
-            settings = json.load(f)
-            return settings.get("env", {}).get("CLOUDFLARE_API_TOKEN")
-    return None
-
-
-def get_strava_token():
-    """Return Strava access token from environment."""
-    return get_secret("STRAVA_ACCESS_TOKEN")
-
-
-def get_binance_th_creds():
-    """Return (api_key, api_secret) for Binance TH from environment."""
-    return (
-        get_secret("BINANCE_TH_API_KEY"),
-        get_secret("BINANCE_TH_API_SECRET"),
-    )
