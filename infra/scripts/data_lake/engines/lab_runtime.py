@@ -44,6 +44,8 @@ def _wait_tcp(host: str, port: int, timeout_s: float = 60.0) -> None:
     raise TimeoutError(f"Timed out waiting for {host}:{port}: {last_err}")
 
 
+# A throwaway container on this machine, gone when the block ends: its password guards nothing.
+# nosemgrep: python.lang.security.audit.hardcoded-password-default-argument.hardcoded-password-default-argument
 @contextmanager
 def ephemeral_postgres(
     *,
