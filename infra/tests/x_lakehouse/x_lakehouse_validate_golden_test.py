@@ -12,7 +12,6 @@ from __future__ import annotations
 import json
 import sys
 import unittest
-from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
 from unittest.mock import patch
@@ -24,8 +23,8 @@ sys.path.insert(0, str(ROOT / "infra" / "scripts"))
 
 from x_lakehouse import validate  # noqa: E402
 from x_lakehouse.coerce import type_row  # noqa: E402
-from x_lakehouse.pipeline import DatasetCheck, validate_rows  # noqa: E402
-from x_lakehouse.schemas import CURATED, DATASETS  # noqa: E402
+from x_lakehouse.pipeline import DatasetCheck  # noqa: E402
+from x_lakehouse.schemas import DATASETS  # noqa: E402
 
 GOLDEN = ROOT / "infra" / "tests" / "fixtures" / "x_lakehouse_reconcile_golden.json"
 
