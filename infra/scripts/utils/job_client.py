@@ -75,7 +75,7 @@ def _lake_rows(*, dataset: str, history: bool, data_lake_uri: Optional[str]) -> 
 
     if str(scripts) not in sys.path:
         sys.path.insert(0, str(scripts))
-    from data_lake.product_adapter import LakeProductContract, parse_payload_json, read_bronze_rows, select_latest_bronze_rows  # type: ignore
+    from data_lake.product_adapter import LakeProductContract, parse_payload_json, read_bronze_rows, select_latest_bronze_rows
 
     contract = LakeProductContract(
         source="book-job-data",

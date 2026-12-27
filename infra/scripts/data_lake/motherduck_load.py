@@ -86,7 +86,7 @@ def default_target() -> str:
 
 
 def _connect(target: str):
-    import duckdb  # type: ignore
+    import duckdb
 
     if target.startswith("md:"):
         # The token goes in the connection config, never in the connection string or output.

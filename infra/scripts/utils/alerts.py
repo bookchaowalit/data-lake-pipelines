@@ -1,21 +1,21 @@
-#!/usr/bin/env python3
-"""
-Telegram delivery helper for the collection monitor (data_lake/run_collection_monitor.py).
+"""Send one Telegram message through the owner's notification bot.
 
-The alert checks that used to live here (check_alerts and its CLI) ran on the old Solo Empire
-workstation; nothing in this repository, its workflows or its timers runs them, so they were
-removed. ``send_telegram_message`` and ``AlertDeliveryError`` are the part still imported.
+The system checks that used to live here run in platform-ops-cli (`infra/scripts/utils/alerts.py`); this
+repository only ever used the sender. Keeping the rest made every import need the task, habit and ledger
+clients, and a missing one stopped the messages.
 """
+
+from __future__ import annotations
 
 import json
 import sys
+import urllib.error
+import urllib.request
 from pathlib import Path
 
-# Add utils directory to path for imports
 sys.path.insert(0, str(Path(__file__).parent))
-
-from _env import get_env
-from secret_resolver import SecretResolutionError, classify_secret_error
+from _env import get_env  # noqa: E402
+from secret_resolver import SecretResolutionError, classify_secret_error  # noqa: E402
 
 
 class AlertDeliveryError(RuntimeError):
@@ -28,9 +28,6 @@ def send_telegram_message(message, *, parse_mode=None):
     Only safe error codes leave this boundary. Credentials and provider
     response bodies never appear in logs or exception text.
     """
-    import urllib.request
-    import urllib.error
-
     try:
         token = get_env("TELEGRAM_NOTI_BOT_TOKEN") or get_env("TELEGRAM_BOT_TOKEN")
         chat_id = get_env("TELEGRAM_NOTI_CHAT_ID") or get_env("TELEGRAM_CHAT_ID")

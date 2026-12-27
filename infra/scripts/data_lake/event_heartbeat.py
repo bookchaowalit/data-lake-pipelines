@@ -81,7 +81,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--run-id", default=os.environ.get("GITHUB_RUN_ID") or f"local-{uuid.uuid4().hex[:12]}")
     args = parser.parse_args(argv)
     try:
-        from confluent_kafka import Producer  # type: ignore
+        from confluent_kafka import Producer
     except ImportError:
         print("ERROR: confluent-kafka is not installed", file=sys.stderr)
         return 2

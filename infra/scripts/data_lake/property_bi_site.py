@@ -61,7 +61,7 @@ def slug(name: str) -> str:
 
 
 def _read(store: ObjectStore, parts: dict[str, str], mart: str, workdir: Path) -> list[dict[str, Any]]:
-    import duckdb  # type: ignore
+    import duckdb
 
     if mart not in parts:
         raise RuntimeError(f"no Gold part for {mart}")

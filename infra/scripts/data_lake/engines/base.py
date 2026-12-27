@@ -256,8 +256,8 @@ def normalize_lineage_rows(raw_rows: Iterable[dict[str, Any]]) -> list[dict[str,
 def read_bronze_dicts(parquet_paths: Sequence[Path | str]) -> list[dict[str, Any]]:
     """Load Bronze Parquet parts via PyArrow (no CSV)."""
     try:
-        import pyarrow as pa  # type: ignore
-        import pyarrow.parquet as pq  # type: ignore
+        import pyarrow as pa
+        import pyarrow.parquet as pq
     except ImportError as exc:  # pragma: no cover
         raise RuntimeError(
             "Reading Bronze Parquet requires PyArrow; install infra/requirements-data-lake.txt"

@@ -46,7 +46,7 @@ AVRO_SCHEMA_VERSION = "1"
 
 def _fastavro():
     try:
-        import fastavro  # type: ignore
+        import fastavro
     except ImportError as exc:
         raise AvroUnavailable(
             "Avro streaming requires fastavro; install with "

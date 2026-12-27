@@ -677,7 +677,7 @@ class ExportTimezoneTest(unittest.TestCase):
     gold_run_id under another TZ fails with StorageConflict. The export pins DuckDB to UTC."""
 
     def test_timestamptz_columns_export_as_utc_under_any_host_timezone(self):
-        import duckdb  # type: ignore
+        import duckdb
 
         from data_lake.jobs_marts import _export_mart
 
@@ -700,7 +700,7 @@ class ExportTimezoneTest(unittest.TestCase):
                     else:
                         os.environ["TZ"] = previous
             self.assertEqual(outputs[0], outputs[1])
-            import pyarrow.parquet as pq  # type: ignore
+            import pyarrow.parquet as pq
 
             self.assertEqual(str(pq.read_schema(Path(tmp) / "UTC.parquet").field("at").type.tz), "UTC")
 

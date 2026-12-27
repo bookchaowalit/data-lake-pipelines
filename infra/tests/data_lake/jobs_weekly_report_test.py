@@ -97,7 +97,7 @@ def publish(
     published: str = "2026-11-30T00:00:00Z",
 ) -> ObjectStore:
     """Write the marts as parquet plus a Gold manifest and pointer into a file:// lake."""
-    import duckdb  # type: ignore
+    import duckdb
 
     store = ObjectStore(Path(root).as_uri())
     marts = []

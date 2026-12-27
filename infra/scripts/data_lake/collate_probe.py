@@ -423,7 +423,7 @@ def probe_duckdb(
     queries: dict[str, str] | None = None,
     server_version: int = DRY_RUN_SERVER_VERSION,
 ) -> dict[str, Any]:
-    import duckdb  # type: ignore
+    import duckdb
 
     queries = queries or load_queries()
     con = duckdb.connect(path, read_only=True)

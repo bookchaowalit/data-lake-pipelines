@@ -33,16 +33,16 @@ from collections.abc import Iterable, Mapping
 
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    from data_lake.avro import (  # type: ignore
+    from data_lake.avro import (
         AVRO_SCHEMA_VERSION,
         AvroUnavailable,
         read_avro,
         write_avro,
     )
-    from data_lake.iceberg import IcebergUnavailable  # type: ignore
-    from data_lake.ingest import canonical_json, slug, utc_now  # type: ignore
-    from data_lake.parquet import BRONZE_COLUMNS, ParquetUnavailable, write_bronze_parquet  # type: ignore
-    from data_lake.storage import ObjectNotFound, ObjectStore, StorageError  # type: ignore
+    from data_lake.iceberg import IcebergUnavailable
+    from data_lake.ingest import canonical_json, slug, utc_now
+    from data_lake.parquet import BRONZE_COLUMNS, ParquetUnavailable, write_bronze_parquet
+    from data_lake.storage import ObjectNotFound, ObjectStore, StorageError
 else:
     from .avro import AVRO_SCHEMA_VERSION, AvroUnavailable, read_avro, write_avro
     from .iceberg import IcebergUnavailable
@@ -446,7 +446,7 @@ class ConfluentConsumer:
     """confluent-kafka consumer behind the small poll/commit/close shape the sink uses."""
 
     def __init__(self, config: dict[str, str], topic: str, *, join_timeout: float = 30.0):
-        from confluent_kafka import Consumer  # type: ignore
+        from confluent_kafka import Consumer
 
         self._consumer = Consumer({**config, "enable.auto.commit": False})
         self._consumer.subscribe([topic])
@@ -492,12 +492,12 @@ class ConfluentConsumer:
 
     @staticmethod
     def _partition_eof() -> int:
-        from confluent_kafka import KafkaError  # type: ignore
+        from confluent_kafka import KafkaError
 
         return KafkaError._PARTITION_EOF
 
     def commit(self, offsets: dict[str, int]) -> None:
-        from confluent_kafka import KafkaException, TopicPartition  # type: ignore
+        from confluent_kafka import KafkaException, TopicPartition
 
         partitions = []
         for key, next_offset in offsets.items():
@@ -954,7 +954,7 @@ def _check_status(status_file: str, max_age_seconds: float, as_json: bool) -> in
 
 def _kafka_consumer(args: argparse.Namespace) -> Any:
     try:
-        import confluent_kafka  # type: ignore  # noqa: F401
+        import confluent_kafka  # noqa: F401
     except ImportError as exc:
         raise AvroUnavailable(
             "The Kafka-compatible sink requires confluent-kafka; install with "

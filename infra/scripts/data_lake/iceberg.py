@@ -31,8 +31,8 @@ def _component(value: str) -> str:
 
 def _require_pyiceberg():
     try:
-        import pyarrow.parquet as pq  # type: ignore
-        from pyiceberg.catalog import load_catalog  # type: ignore
+        import pyarrow.parquet as pq
+        from pyiceberg.catalog import load_catalog
     except ImportError as exc:
         raise IcebergUnavailable(
             "Iceberg registration requires PyIceberg and its SQLite/S3 extras; "
