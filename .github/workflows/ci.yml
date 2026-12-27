@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   data-lake:
-    uses: bookchaowalit/platform-ci-workflows/.github/workflows/ci-python.yml@87dc5e1c7e0416886a6371d5a101bb2ccba38edd # v1.1.1
+    uses: bookchaowalit/platform-ci-workflows/.github/workflows/ci-python.yml@fed89ab002af9e6ae3d4772f4c34c6c4c6d96c21 # v1.8.3
     with:
       python-version: "3.12"
       # install "auto" = uv sync --frozen --all-extras from uv.lock (pyproject.toml mirrors
@@ -97,7 +97,7 @@ jobs:
       fail-fast: false
       matrix:
         site: [jobs, news, property, sales]
-    uses: bookchaowalit/platform-ci-workflows/.github/workflows/design-floor.yml@94e6da380d371b361d317fb9ec1985aa32a7a3d0 # v1.8.0
+    uses: bookchaowalit/platform-ci-workflows/.github/workflows/design-floor.yml@fed89ab002af9e6ae3d4772f4c34c6c4c6d96c21 # v1.8.3
     with:
       working-directory: infra/bi/${{ matrix.site }}
       build-command: |
@@ -109,4 +109,4 @@ jobs:
           python "$GITHUB_WORKSPACE/infra/tests/support/design_floor_sites.py" "${{ matrix.site }}"
 
   security:
-    uses: bookchaowalit/platform-ci-workflows/.github/workflows/security.yml@493a7f5c322219e61245cf17f1fa34de2c35a22b # v1.6.6
+    uses: bookchaowalit/platform-ci-workflows/.github/workflows/security.yml@fed89ab002af9e6ae3d4772f4c34c6c4c6d96c21 # v1.8.3
