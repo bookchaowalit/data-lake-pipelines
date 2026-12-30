@@ -127,7 +127,7 @@ def evaluate(rows: Iterable[tuple[Any, ...]], now: datetime, s: Settings = Setti
     arrivals: list[tuple[datetime, str]] = []
     for run_id, dataset, sent, received, *rest in rows:
         if dataset == VOLUME_DATASET:
-            arrivals.append((received, str(rest[0] or "")[:1].upper() if rest else ""))
+            arrivals.append((received, str(rest[0] or "").strip()[:1].upper() if rest else ""))
         if dataset not in STAMPED or sent in (None, "") or received <= now - s.lookback:
             continue
         if naive(sent):
