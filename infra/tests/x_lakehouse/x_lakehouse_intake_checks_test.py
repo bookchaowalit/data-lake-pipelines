@@ -127,7 +127,9 @@ class StaleDatasetTests(unittest.TestCase):
     def test_reads_partition_names_after_the_morning_window_only(self):
         class Lake:
             def list(self, prefix):
-                return [f"{prefix.rstrip("/")}/date=2026-11-{d}/part-0001.parquet" for d in (20, 22)]
+                root = prefix.rstrip("/")  # an unpublished part and a future date do not count as new data
+                return [f"{root}/date=2026-11-{d}/part-0001.parquet" for d in (20, 22, 27)] + [
+                    f"{root}/date=2026-11-24/part-0001.parquet.tmp"]
 
         s = ic.Settings.from_cfg(Config(env={"X_LAKE_INTAKE_STALE_DAYS": "x_bookmarks:3"}))
         self.assertEqual(ic.check_stale(Lake(), "", at(25, 8, 24), s),

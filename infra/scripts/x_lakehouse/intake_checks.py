@@ -49,7 +49,7 @@ STALE_DAYS = {"x_bookmarks": 3, "x_home_timeline": 2, "x_own_account_daily": 2, 
               "x_post_engagers": 3, "x_list_sources": 3, "x_trends_th": 2, "x_trends_intl": 3, "alpha_feed": 2,
               "x_account_snapshots": 5, "x_topic_counts": 5}
 STALE_REPEAT = 7
-_PART_DATE = re.compile(r"/date=(\d{4}-\d{2}-\d{2})/")
+_PART_DATE = re.compile(r"/date=(\d{4}-\d{2}-\d{2})/part-\d{4,}\.parquet$")  # published parts only
 _ZONE = re.compile(r"(Z|[+-]\d{2}:?\d{2})$", re.IGNORECASE)
 
 
@@ -190,9 +190,12 @@ def check_stale(store: Any, prefix: str, now: datetime, s: Settings = Settings()
     from .lake import raw_dir
     from .schemas import DATASETS
 
+    today = now.astimezone(TZ).date()
     newest: dict[str, date | None] = {}
     for name in s.stale_days:
         if name in DATASETS:
-            days = [m.group(1) for k in store.list(raw_dir(prefix, DATASETS[name])) if (m := _PART_DATE.search(k))]
-            newest[name] = date.fromisoformat(max(days)) if days else None
-    return stale_issues(newest, now.astimezone(TZ).date(), s.stale_days)
+            days = [date.fromisoformat(m.group(1)) for k in store.list(raw_dir(prefix, DATASETS[name]))
+                    if (m := _PART_DATE.search(k))]
+            # a sender's fast clock can date a part after today; that is no sign of fresh data
+            newest[name] = max((d for d in days if d <= today), default=None)
+    return stale_issues(newest, today, s.stale_days)
