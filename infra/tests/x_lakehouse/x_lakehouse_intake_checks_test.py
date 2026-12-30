@@ -8,8 +8,9 @@ from __future__ import annotations
 
 import sys
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "infra" / "scripts"))
@@ -27,6 +28,9 @@ def at(day: int, h: int, m: int = 0) -> datetime:
 
 def feed(run: str, n: int, stamp: str, received: datetime, dataset: str = "x_feed") -> list[tuple]:
     return [(run, dataset, stamp, received)] * n
+
+
+NO_FAMILIES = ic.Settings(families={})  # for rows built without a query_id
 
 
 class FutureStampTests(unittest.TestCase):
@@ -64,7 +68,7 @@ class MissingRunTests(unittest.TestCase):
 
     def test_a_normal_day_has_no_issue_and_each_window_is_checked_once(self):
         rows = feed("run1125m", 386, "2026-11-25 08:00", at(25, 8, 2))
-        self.assertEqual(ic.evaluate(rows, at(25, 8, 23))["issues"], [])
+        self.assertEqual(ic.evaluate(rows, at(25, 8, 23), NO_FAMILIES)["issues"], [])
         self.assertEqual(ic.evaluate([], at(25, 16, 26))["windows"], [])  # 08:15 closed 8 h ago: not again
         self.assertEqual([w["window"] for w in ic.evaluate([], at(26, 8, 23))["windows"]], ["2026-11-26 06:00-08:15"])
 
@@ -75,11 +79,69 @@ class MissingRunTests(unittest.TestCase):
         self.assertEqual(out["issues"], ["intake 2026-11-25 07:00-07:30: x_feed 9 rows (< 10)"])
 
 
+def searches(received: datetime, **counts: int) -> list[tuple]:
+    """x_feed rows by kind of search, e.g. K=1710 for 1,710 rows of keyword searches."""
+    return [("run", "x_feed", "2026-11-25 07:00", received, f"{f}{i % 60}") for f, n in counts.items() for i in range(n)]
+
+
+class FamilyTests(unittest.TestCase):
+    def test_a_morning_without_the_keyword_searches_is_reported(self):
+        # The counts of 2026-12-30: 640 rows passed the row floor with no keyword search among them.
+        out = ic.evaluate(searches(at(25, 7, 58), A=408, X=97, T=42, L=93), at(25, 8, 24))
+        self.assertEqual(out["issues"], ["intake 2026-11-25 06:00-08:15: keyword searches 0 rows (< 800)"])
+        self.assertEqual(out["windows"][0]["families"], {"K": 0, "A": 408, "X": 97, "T": 42})
+
+    def test_a_cut_short_keyword_set_is_reported(self):
+        out = ic.evaluate(searches(at(25, 7, 58), K=394, A=423, X=95, T=49), at(25, 8, 24))
+        self.assertEqual(out["issues"], ["intake 2026-11-25 06:00-08:15: keyword searches 394 rows (< 800)"])
+
+    def test_healthy_runs_pass_and_each_window_has_its_own_floors(self):
+        self.assertEqual(ic.evaluate(searches(at(25, 7, 58), K=1125, A=383, X=97, T=41), at(25, 8, 24))["issues"], [])
+        self.assertEqual(ic.evaluate(searches(at(25, 18, 46), K=175, A=232, T=29), at(25, 22, 22))["issues"], [])
+
+    def test_no_run_is_one_line_only(self):
+        self.assertEqual(ic.evaluate([], at(25, 8, 24))["issues"], ["intake 2026-11-25 06:00-08:15: no x_feed run"])
+
+    def test_floors_come_from_the_config_and_off_skips_them(self):
+        rows = searches(at(25, 7, 58), A=200)
+        for raw, issues in (("06:00=A:300", ["intake 2026-11-25 06:00-08:15: account searches 200 rows (< 300)"]),
+                            ("off", [])):
+            s = ic.Settings.from_cfg(Config(env={"X_LAKE_INTAKE_FAMILIES": raw}))
+            self.assertEqual(ic.evaluate(rows, at(25, 8, 24), s)["issues"], issues)
+
+
+class StaleDatasetTests(unittest.TestCase):
+    def test_reported_on_two_mornings_when_the_limit_passes_then_weekly(self):
+        last, hits = date(2026, 12, 17), []
+        for n in range(18):
+            day = last + timedelta(days=n)
+            if ic.stale_issues({"x_bookmarks": last}, day, {"x_bookmarks": 3}):
+                hits.append(n)
+        self.assertEqual(hits, [3, 4, 10, 11, 17])
+        self.assertEqual(ic.stale_issues({"x_bookmarks": last}, date(2026, 12, 20), {"x_bookmarks": 3}),
+                         ["intake x_bookmarks: no new data since 2026-12-17"])
+
+    def test_a_dataset_that_never_landed_is_not_stale(self):
+        self.assertEqual(ic.stale_issues({"x_news": None}, date(2026, 12, 20), {"x_news": 2}), [])
+
+    def test_reads_partition_names_after_the_morning_window_only(self):
+        class Lake:
+            def list(self, prefix):
+                root = prefix.rstrip("/")  # an unpublished part and a future date do not count as new data
+                return [f"{root}/date=2026-11-{d}/part-0001.parquet" for d in (20, 22, 27)] + [
+                    f"{root}/date=2026-11-24/part-0001.parquet.tmp"]
+
+        s = ic.Settings.from_cfg(Config(env={"X_LAKE_INTAKE_STALE_DAYS": "x_bookmarks:3"}))
+        self.assertEqual(ic.check_stale(Lake(), "", at(25, 8, 24), s),
+                         ["intake x_bookmarks: no new data since 2026-11-22"])
+        self.assertEqual(ic.check_stale(Lake(), "", at(25, 22, 22), s), [])
+
+
 class NaiveStampTests(unittest.TestCase):
     def test_zone_less_stamps_are_counted_not_alerted(self):
         rows = (feed("r", 100, "2026-11-25 08:00", at(25, 8, 2))
                 + feed("r", 1, "2026-11-25T07:40:26+07:00", at(25, 8, 2), dataset="x_news"))
-        out = ic.evaluate(rows, at(25, 12, 0))
+        out = ic.evaluate(rows, at(25, 12, 0), NO_FAMILIES)
         self.assertEqual(out["naive"], {"x_feed": 100})
         self.assertEqual(out["issues"], [])
 
@@ -104,6 +166,17 @@ class CronHookTests(unittest.TestCase):
         scheduled._EVENTS.clear()
         scheduled._intake_checks(Config(env={"X_LAKE_INTAKE_CHECKS": "off"}), Boom(), at(25, 8, 23))
         self.assertEqual(scheduled._EVENTS, [])
+
+    def test_a_storage_error_keeps_the_inbox_issues(self):
+        class Lake:
+            def list(self, prefix):
+                raise OSError("no storage")
+
+        scheduled._EVENTS.clear()
+        with mock.patch.object(ic, "check", return_value={"issues": ["intake w: no x_feed run"]}):
+            scheduled._intake_checks(Config(env={}), None, at(25, 8, 24), Lake(), "")
+        self.assertEqual(scheduled._issues(scheduled._EVENTS), ["intake w: no x_feed run", "intake_checks: error OSError"])
+        scheduled._EVENTS.clear()
 
 
 if __name__ == "__main__":

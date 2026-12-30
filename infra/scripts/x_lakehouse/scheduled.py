@@ -129,13 +129,17 @@ def _ops_alert(cfg: Config) -> None:
         _log(event="ops_alert", status="error", error=type(exc).__name__, issues=len(issues))  # no URL: it has the token
 
 
-def _intake_checks(cfg: Config, conn: object, now: datetime) -> None:
+def _intake_checks(cfg: Config, conn: object, now: datetime, store: object = None, prefix: str = "") -> None:
     """Warn-only sanity checks on what the bots sent (intake_checks.py); X_LAKE_INTAKE_CHECKS=off skips them.
     A failure is one logged error, never fatal to the run."""
     if cfg.get("X_LAKE_INTAKE_CHECKS", "on").lower() == "off":
         return
     try:
-        _log(event="intake_checks", **intake_checks.check(conn, now, intake_checks.Settings.from_cfg(cfg)))
+        settings = intake_checks.Settings.from_cfg(cfg)
+        _log(event="intake_checks", **intake_checks.check(conn, now, settings))
+        if store is not None:  # its own line, after the first: a storage error must not lose the inbox issues
+            stale = intake_checks.check_stale(store, prefix, now, settings)
+            _log(event="intake_checks", part="stale", issues=stale)
     except Exception as exc:  # noqa: BLE001 - reported, the lake run's result stands
         _log(event="intake_checks", status="error", error=f"{type(exc).__name__}: {str(exc)[:200]}")
 
@@ -444,7 +448,7 @@ def _run_inbox(cfg: Config) -> int:
             ok = ok and pdrained.get("unmarked", 0) == 0
         else:
             _log(event="drain_private", status="schema_missing", note="x_intel_private not created yet; skipped")
-        _intake_checks(cfg, lock, started)
+        _intake_checks(cfg, lock, started, store, prefix)
         since = (started.astimezone(TZ) - timedelta(days=1)).date()
         if source == "both":
             catchup_at = datetime.now(timezone.utc) - timedelta(minutes=1)  # before the Sheet read
