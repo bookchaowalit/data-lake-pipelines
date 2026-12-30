@@ -1,0 +1,2125 @@
+{
+ "bad_coercion": {
+  "conn_closed": false,
+  "out": {
+   "datasets": {
+    "x_feed": {
+     "coerce_error_rows": 2,
+     "duplicate_post_ids_sheet": 0,
+     "missing_sample_sheet_rows": [
+      3
+     ],
+     "null_rate": {
+      "author_handle": 1.0,
+      "collected_at": 0.5,
+      "likes": 0.5,
+      "post_id": 0.5,
+      "post_url": 1.0,
+      "posted_at": 1.0,
+      "query_id": 0.0,
+      "replies": 1.0,
+      "reposts": 1.0,
+      "requesting_chief": 0.0,
+      "score": 1.0,
+      "tag": 1.0,
+      "text": 1.0,
+      "top": 1.0,
+      "views": 1.0,
+      "watch_type": 0.0,
+      "watch_value": 0.0
+     },
+     "ok": false,
+     "raw_distinct_keys": 1,
+     "raw_duplicate_keys": 0,
+     "raw_duplicate_post_ids": 0,
+     "raw_rows": 1,
+     "raw_rows_with_coerce_errors": 0,
+     "reasons": [
+      "2 Sheet rows with coercion errors {'likes': 1}",
+      "1 Sheet rows missing from raw"
+     ],
+     "sheet_rows": 2,
+     "sheet_rows_missing_from_raw": 1
+    },
+    "x_query_plan": {
+     "coerce_error_rows": 1,
+     "duplicate_post_ids_sheet": null,
+     "null_rate": {
+      "author_caps": 1.0,
+      "avg_yield": 1.0,
+      "calls_last_run": 1.0,
+      "calls_total": 1.0,
+      "endpoint": 1.0,
+      "lang_filter": 1.0,
+      "last_run_at": 1.0,
+      "last_since_id": 1.0,
+      "max_pages": 1.0,
+      "new_posts_last": 1.0,
+      "plan_ref": 1.0,
+      "posts_total": 1.0,
+      "priority": 1.0,
+      "query": 0.0,
+      "query_id": 0.0,
+      "query_type": 1.0,
+      "requesting_chiefs": 1.0,
+      "result_cap": 1.0,
+      "run_slot": 1.0,
+      "runs": 0.5,
+      "status": 1.0,
+      "tags": 1.0,
+      "watchlist_rows": 1.0,
+      "yield_last6": 1.0
+     },
+     "ok": false,
+     "reasons": [
+      "1 Sheet rows with coercion errors {'runs': 1}"
+     ],
+     "sheet_rows": 2
+    }
+   },
+   "missing_tabs": [],
+   "ok": false
+  }
+ },
+ "db_clean": {
+  "conn_closed": true,
+  "out": {
+   "datasets": {
+    "claims": {
+     "coerce_error_rows": 0,
+     "duplicate_post_ids_sheet": null,
+     "missing_sample_sheet_rows": [],
+     "null_rate": {
+      "checked_by": 0.0,
+      "claim": 0.0,
+      "claim_id": 0.0,
+      "contradicting_links": 1.0,
+      "first_post_id": 1.0,
+      "first_seen": 1.0,
+      "first_seen_link": 1.0,
+      "last_checked": 0.0,
+      "next_check": 1.0,
+      "priority": 1.0,
+      "queue_state": 1.0,
+      "spread_count": 1.0,
+      "supporting_links": 1.0,
+      "tags": 1.0,
+      "topic": 1.0,
+      "verification_source": 1.0,
+      "verification_status": 1.0
+     },
+     "ok": false,
+     "postgres_missing_keys": 0,
+     "postgres_missing_sample": [],
+     "postgres_protected_held": 1,
+     "postgres_rows": 2,
+     "postgres_stale_sample": [],
+     "postgres_stale_versions": 0,
+     "raw_distinct_keys": 3,
+     "raw_duplicate_keys": 1,
+     "raw_rows": 4,
+     "raw_rows_with_coerce_errors": 2,
+     "reasons": [
+      "2 raw rows with coercion errors",
+      "1 duplicate _row_key in raw"
+     ],
+     "sheet_rows": 3,
+     "sheet_rows_missing_from_raw": 0
+    },
+    "x_query_plan": {
+     "coerce_error_rows": 1,
+     "duplicate_post_ids_sheet": null,
+     "null_rate": {
+      "author_caps": 1.0,
+      "avg_yield": 1.0,
+      "calls_last_run": 1.0,
+      "calls_total": 1.0,
+      "endpoint": 1.0,
+      "lang_filter": 1.0,
+      "last_run_at": 1.0,
+      "last_since_id": 1.0,
+      "max_pages": 1.0,
+      "new_posts_last": 1.0,
+      "plan_ref": 1.0,
+      "posts_total": 1.0,
+      "priority": 1.0,
+      "query": 0.0,
+      "query_id": 0.0,
+      "query_type": 1.0,
+      "requesting_chiefs": 1.0,
+      "result_cap": 1.0,
+      "run_slot": 1.0,
+      "runs": 0.5,
+      "status": 1.0,
+      "tags": 1.0,
+      "watchlist_rows": 1.0,
+      "yield_last6": 1.0
+     },
+     "ok": false,
+     "postgres_missing_keys": 0,
+     "postgres_missing_sample": [],
+     "postgres_rows": 2,
+     "reasons": [
+      "1 Sheet rows with coercion errors {'runs': 1}"
+     ],
+     "sheet_rows": 2
+    },
+    "x_signals": {
+     "coerce_error_rows": 0,
+     "duplicate_post_ids_sheet": 1,
+     "missing_sample_sheet_rows": [
+      4
+     ],
+     "null_rate": {
+      "alert_tier": 1.0,
+      "author_class": 1.0,
+      "category": 1.0,
+      "collected_at": 0.0,
+      "content_label": 1.0,
+      "cred_tier": 1.0,
+      "domain": 0.0,
+      "expanded_link": 1.0,
+      "life_cat": 1.0,
+      "manip_flags": 1.0,
+      "novelty": 1.0,
+      "opportunity_score": 1.0,
+      "post_id": 0.0,
+      "query_id": 1.0,
+      "route": 1.0,
+      "signal_type": 1.0,
+      "subcategory": 1.0,
+      "suggested_action": 1.0,
+      "tags": 1.0,
+      "tax_version": 1.0,
+      "topic": 1.0,
+      "triage_version": 1.0,
+      "verification_status": 1.0
+     },
+     "ok": false,
+     "postgres_duplicate_post_ids": 0,
+     "postgres_missing_keys": 0,
+     "postgres_missing_sample": [],
+     "postgres_protected_held": 0,
+     "postgres_rows": 2,
+     "postgres_stale_sample": [
+      [
+       "p1"
+      ]
+     ],
+     "postgres_stale_versions": 1,
+     "raw_distinct_keys": 2,
+     "raw_duplicate_keys": 0,
+     "raw_duplicate_post_ids": 0,
+     "raw_rows": 2,
+     "raw_rows_with_coerce_errors": 0,
+     "reasons": [
+      "1 duplicate post_id in the Sheet",
+      "1 Sheet rows missing from raw",
+      "1 Postgres rows older than raw/Sheet (collected_at)"
+     ],
+     "sheet_rows": 3,
+     "sheet_rows_missing_from_raw": 1
+    }
+   },
+   "missing_tabs": [],
+   "ok": false
+  }
+ },
+ "db_dirty": {
+  "conn_closed": true,
+  "out": {
+   "datasets": {
+    "claims": {
+     "coerce_error_rows": 0,
+     "duplicate_post_ids_sheet": null,
+     "missing_sample_sheet_rows": [],
+     "null_rate": {
+      "checked_by": 0.0,
+      "claim": 0.0,
+      "claim_id": 0.0,
+      "contradicting_links": 1.0,
+      "first_post_id": 1.0,
+      "first_seen": 1.0,
+      "first_seen_link": 1.0,
+      "last_checked": 0.0,
+      "next_check": 1.0,
+      "priority": 1.0,
+      "queue_state": 1.0,
+      "spread_count": 1.0,
+      "supporting_links": 1.0,
+      "tags": 1.0,
+      "topic": 1.0,
+      "verification_source": 1.0,
+      "verification_status": 1.0
+     },
+     "ok": false,
+     "postgres_missing_keys": 1,
+     "postgres_missing_sample": [
+      [
+       "c2"
+      ]
+     ],
+     "postgres_protected_held": 1,
+     "postgres_rows": 1,
+     "postgres_stale_sample": [],
+     "postgres_stale_versions": 0,
+     "raw_distinct_keys": 3,
+     "raw_duplicate_keys": 1,
+     "raw_rows": 4,
+     "raw_rows_with_coerce_errors": 2,
+     "reasons": [
+      "2 raw rows with coercion errors",
+      "1 duplicate _row_key in raw",
+      "1 keys missing from Postgres"
+     ],
+     "sheet_rows": 3,
+     "sheet_rows_missing_from_raw": 0
+    },
+    "x_query_plan": {
+     "coerce_error_rows": 1,
+     "duplicate_post_ids_sheet": null,
+     "null_rate": {
+      "author_caps": 1.0,
+      "avg_yield": 1.0,
+      "calls_last_run": 1.0,
+      "calls_total": 1.0,
+      "endpoint": 1.0,
+      "lang_filter": 1.0,
+      "last_run_at": 1.0,
+      "last_since_id": 1.0,
+      "max_pages": 1.0,
+      "new_posts_last": 1.0,
+      "plan_ref": 1.0,
+      "posts_total": 1.0,
+      "priority": 1.0,
+      "query": 0.0,
+      "query_id": 0.0,
+      "query_type": 1.0,
+      "requesting_chiefs": 1.0,
+      "result_cap": 1.0,
+      "run_slot": 1.0,
+      "runs": 0.5,
+      "status": 1.0,
+      "tags": 1.0,
+      "watchlist_rows": 1.0,
+      "yield_last6": 1.0
+     },
+     "ok": false,
+     "postgres_missing_keys": 1,
+     "postgres_missing_sample": [
+      [
+       "Q2"
+      ]
+     ],
+     "postgres_rows": 1,
+     "reasons": [
+      "1 Sheet rows with coercion errors {'runs': 1}",
+      "1 keys missing from Postgres"
+     ],
+     "sheet_rows": 2
+    },
+    "x_signals": {
+     "coerce_error_rows": 0,
+     "duplicate_post_ids_sheet": 1,
+     "missing_sample_sheet_rows": [
+      4
+     ],
+     "null_rate": {
+      "alert_tier": 1.0,
+      "author_class": 1.0,
+      "category": 1.0,
+      "collected_at": 0.0,
+      "content_label": 1.0,
+      "cred_tier": 1.0,
+      "domain": 0.0,
+      "expanded_link": 1.0,
+      "life_cat": 1.0,
+      "manip_flags": 1.0,
+      "novelty": 1.0,
+      "opportunity_score": 1.0,
+      "post_id": 0.0,
+      "query_id": 1.0,
+      "route": 1.0,
+      "signal_type": 1.0,
+      "subcategory": 1.0,
+      "suggested_action": 1.0,
+      "tags": 1.0,
+      "tax_version": 1.0,
+      "topic": 1.0,
+      "triage_version": 1.0,
+      "verification_status": 1.0
+     },
+     "ok": false,
+     "postgres_duplicate_post_ids": 2,
+     "postgres_missing_keys": 1,
+     "postgres_missing_sample": [
+      [
+       "p2"
+      ]
+     ],
+     "postgres_protected_held": 0,
+     "postgres_rows": 1,
+     "postgres_stale_sample": [],
+     "postgres_stale_versions": 0,
+     "raw_distinct_keys": 2,
+     "raw_duplicate_keys": 0,
+     "raw_duplicate_post_ids": 0,
+     "raw_rows": 2,
+     "raw_rows_with_coerce_errors": 0,
+     "reasons": [
+      "1 duplicate post_id in the Sheet",
+      "1 Sheet rows missing from raw",
+      "1 keys missing from Postgres",
+      "2 duplicate post_id in Postgres"
+     ],
+     "sheet_rows": 3,
+     "sheet_rows_missing_from_raw": 1
+    }
+   },
+   "missing_tabs": [],
+   "ok": false
+  }
+ },
+ "db_dirty_since": {
+  "conn_closed": true,
+  "out": {
+   "datasets": {
+    "claims": {
+     "coerce_error_rows": 0,
+     "duplicate_post_ids_sheet": null,
+     "missing_sample_sheet_rows": [],
+     "null_rate": {},
+     "ok": false,
+     "postgres_missing_keys": 1,
+     "postgres_missing_sample": [
+      [
+       "c2"
+      ]
+     ],
+     "postgres_protected_held": 1,
+     "postgres_rows": 1,
+     "postgres_stale_sample": [],
+     "postgres_stale_versions": 0,
+     "raw_distinct_keys": 3,
+     "raw_duplicate_keys": 1,
+     "raw_rows": 4,
+     "raw_rows_with_coerce_errors": 2,
+     "reasons": [
+      "2 raw rows with coercion errors",
+      "1 duplicate _row_key in raw",
+      "1 keys missing from Postgres"
+     ],
+     "sheet_rows": 0,
+     "sheet_rows_missing_from_raw": 0
+    },
+    "x_query_plan": {
+     "coerce_error_rows": 1,
+     "duplicate_post_ids_sheet": null,
+     "null_rate": {
+      "author_caps": 1.0,
+      "avg_yield": 1.0,
+      "calls_last_run": 1.0,
+      "calls_total": 1.0,
+      "endpoint": 1.0,
+      "lang_filter": 1.0,
+      "last_run_at": 1.0,
+      "last_since_id": 1.0,
+      "max_pages": 1.0,
+      "new_posts_last": 1.0,
+      "plan_ref": 1.0,
+      "posts_total": 1.0,
+      "priority": 1.0,
+      "query": 0.0,
+      "query_id": 0.0,
+      "query_type": 1.0,
+      "requesting_chiefs": 1.0,
+      "result_cap": 1.0,
+      "run_slot": 1.0,
+      "runs": 0.5,
+      "status": 1.0,
+      "tags": 1.0,
+      "watchlist_rows": 1.0,
+      "yield_last6": 1.0
+     },
+     "ok": false,
+     "postgres_missing_keys": 1,
+     "postgres_missing_sample": [
+      [
+       "Q2"
+      ]
+     ],
+     "postgres_rows": 1,
+     "reasons": [
+      "1 Sheet rows with coercion errors {'runs': 1}",
+      "1 keys missing from Postgres"
+     ],
+     "sheet_rows": 2
+    },
+    "x_signals": {
+     "coerce_error_rows": 0,
+     "duplicate_post_ids_sheet": 0,
+     "missing_sample_sheet_rows": [
+      4
+     ],
+     "null_rate": {
+      "alert_tier": 1.0,
+      "author_class": 1.0,
+      "category": 1.0,
+      "collected_at": 0.0,
+      "content_label": 1.0,
+      "cred_tier": 1.0,
+      "domain": 0.0,
+      "expanded_link": 1.0,
+      "life_cat": 1.0,
+      "manip_flags": 1.0,
+      "novelty": 1.0,
+      "opportunity_score": 1.0,
+      "post_id": 0.0,
+      "query_id": 1.0,
+      "route": 1.0,
+      "signal_type": 1.0,
+      "subcategory": 1.0,
+      "suggested_action": 1.0,
+      "tags": 1.0,
+      "tax_version": 1.0,
+      "topic": 1.0,
+      "triage_version": 1.0,
+      "verification_status": 1.0
+     },
+     "ok": false,
+     "postgres_duplicate_post_ids": 2,
+     "postgres_missing_keys": 1,
+     "postgres_missing_sample": [
+      [
+       "p2"
+      ]
+     ],
+     "postgres_protected_held": 0,
+     "postgres_rows": 1,
+     "postgres_stale_sample": [],
+     "postgres_stale_versions": 0,
+     "raw_distinct_keys": 2,
+     "raw_duplicate_keys": 0,
+     "raw_duplicate_post_ids": 0,
+     "raw_rows": 2,
+     "raw_rows_with_coerce_errors": 0,
+     "reasons": [
+      "1 Sheet rows missing from raw",
+      "1 keys missing from Postgres",
+      "2 duplicate post_id in Postgres"
+     ],
+     "sheet_rows": 1,
+     "sheet_rows_missing_from_raw": 1
+    }
+   },
+   "missing_tabs": [],
+   "ok": false
+  }
+ },
+ "db_error_closes": {
+  "conn_closed": true,
+  "raised": "KeyError: 'x_signals'"
+ },
+ "db_no_raw": {
+  "conn_closed": true,
+  "out": {
+   "datasets": {
+    "claims": {
+     "coerce_error_rows": 0,
+     "duplicate_post_ids_sheet": null,
+     "missing_sample_sheet_rows": [
+      2,
+      3,
+      4
+     ],
+     "null_rate": {
+      "checked_by": 0.0,
+      "claim": 0.0,
+      "claim_id": 0.0,
+      "contradicting_links": 1.0,
+      "first_post_id": 1.0,
+      "first_seen": 1.0,
+      "first_seen_link": 1.0,
+      "last_checked": 0.0,
+      "next_check": 1.0,
+      "priority": 1.0,
+      "queue_state": 1.0,
+      "spread_count": 1.0,
+      "supporting_links": 1.0,
+      "tags": 1.0,
+      "topic": 1.0,
+      "verification_source": 1.0,
+      "verification_status": 1.0
+     },
+     "ok": false,
+     "postgres_missing_keys": 1,
+     "postgres_missing_sample": [
+      [
+       "c2"
+      ]
+     ],
+     "postgres_protected_held": 1,
+     "postgres_rows": 1,
+     "postgres_stale_sample": [],
+     "postgres_stale_versions": 0,
+     "raw_distinct_keys": 0,
+     "raw_duplicate_keys": 0,
+     "raw_rows": 0,
+     "reasons": [
+      "3 Sheet rows missing from raw",
+      "1 keys missing from Postgres"
+     ],
+     "sheet_rows": 3,
+     "sheet_rows_missing_from_raw": 3
+    },
+    "x_signals": {
+     "coerce_error_rows": 0,
+     "duplicate_post_ids_sheet": 1,
+     "missing_sample_sheet_rows": [
+      2,
+      3,
+      4
+     ],
+     "null_rate": {
+      "alert_tier": 1.0,
+      "author_class": 1.0,
+      "category": 1.0,
+      "collected_at": 0.0,
+      "content_label": 1.0,
+      "cred_tier": 1.0,
+      "domain": 0.0,
+      "expanded_link": 1.0,
+      "life_cat": 1.0,
+      "manip_flags": 1.0,
+      "novelty": 1.0,
+      "opportunity_score": 1.0,
+      "post_id": 0.0,
+      "query_id": 1.0,
+      "route": 1.0,
+      "signal_type": 1.0,
+      "subcategory": 1.0,
+      "suggested_action": 1.0,
+      "tags": 1.0,
+      "tax_version": 1.0,
+      "topic": 1.0,
+      "triage_version": 1.0,
+      "verification_status": 1.0
+     },
+     "ok": false,
+     "postgres_duplicate_post_ids": 2,
+     "postgres_missing_keys": 1,
+     "postgres_missing_sample": [
+      [
+       "p2"
+      ]
+     ],
+     "postgres_protected_held": 0,
+     "postgres_rows": 1,
+     "postgres_stale_sample": [],
+     "postgres_stale_versions": 0,
+     "raw_distinct_keys": 0,
+     "raw_duplicate_keys": 0,
+     "raw_rows": 0,
+     "reasons": [
+      "1 duplicate post_id in the Sheet",
+      "3 Sheet rows missing from raw",
+      "1 keys missing from Postgres",
+      "2 duplicate post_id in Postgres"
+     ],
+     "sheet_rows": 3,
+     "sheet_rows_missing_from_raw": 3
+    }
+   },
+   "missing_tabs": [],
+   "ok": false
+  }
+ },
+ "db_sheet_false": {
+  "conn_closed": true,
+  "out": {
+   "datasets": {
+    "claims": {
+     "coerce_error_rows": 0,
+     "duplicate_post_ids_sheet": null,
+     "missing_sample_sheet_rows": [],
+     "null_rate": {},
+     "ok": false,
+     "postgres_missing_keys": 1,
+     "postgres_missing_sample": [
+      [
+       "c2"
+      ]
+     ],
+     "postgres_protected_held": 1,
+     "postgres_rows": 1,
+     "postgres_stale_sample": [],
+     "postgres_stale_versions": 0,
+     "raw_distinct_keys": 3,
+     "raw_duplicate_keys": 1,
+     "raw_rows": 4,
+     "raw_rows_with_coerce_errors": 2,
+     "reasons": [
+      "2 raw rows with coercion errors",
+      "1 duplicate _row_key in raw",
+      "1 keys missing from Postgres"
+     ],
+     "sheet_rows": 0,
+     "sheet_rows_missing_from_raw": 0
+    },
+    "x_signals": {
+     "coerce_error_rows": 0,
+     "duplicate_post_ids_sheet": 0,
+     "missing_sample_sheet_rows": [],
+     "null_rate": {},
+     "ok": false,
+     "postgres_duplicate_post_ids": 2,
+     "postgres_missing_keys": 1,
+     "postgres_missing_sample": [
+      [
+       "p2"
+      ]
+     ],
+     "postgres_protected_held": 0,
+     "postgres_rows": 1,
+     "postgres_stale_sample": [],
+     "postgres_stale_versions": 0,
+     "raw_distinct_keys": 2,
+     "raw_duplicate_keys": 0,
+     "raw_duplicate_post_ids": 0,
+     "raw_rows": 2,
+     "raw_rows_with_coerce_errors": 0,
+     "reasons": [
+      "1 keys missing from Postgres",
+      "2 duplicate post_id in Postgres"
+     ],
+     "sheet_rows": 0,
+     "sheet_rows_missing_from_raw": 0
+    }
+   },
+   "missing_tabs": [],
+   "ok": false
+  }
+ },
+ "missing_columns": {
+  "conn_closed": false,
+  "out": {
+   "datasets": {
+    "claims": {
+     "coerce_error_rows": 0,
+     "duplicate_post_ids_sheet": null,
+     "missing_sample_sheet_rows": [],
+     "null_rate": {
+      "checked_by": 0.0,
+      "claim": 0.0,
+      "claim_id": 0.0,
+      "contradicting_links": 1.0,
+      "first_post_id": 1.0,
+      "first_seen": 1.0,
+      "first_seen_link": 1.0,
+      "last_checked": 0.0,
+      "next_check": 1.0,
+      "priority": 1.0,
+      "queue_state": 1.0,
+      "spread_count": 1.0,
+      "supporting_links": 1.0,
+      "tags": 1.0,
+      "topic": 1.0,
+      "verification_source": 1.0,
+      "verification_status": 1.0
+     },
+     "ok": false,
+     "raw_distinct_keys": 3,
+     "raw_duplicate_keys": 1,
+     "raw_rows": 4,
+     "raw_rows_with_coerce_errors": 2,
+     "reasons": [
+      "2 raw rows with coercion errors",
+      "1 duplicate _row_key in raw"
+     ],
+     "sheet_rows": 3,
+     "sheet_rows_missing_from_raw": 0
+    },
+    "x_feed": {
+     "coerce_error_rows": 0,
+     "duplicate_post_ids_sheet": 1,
+     "missing_sample_sheet_rows": [],
+     "null_rate": {
+      "author_handle": 1.0,
+      "collected_at": 0.0,
+      "likes": 0.0,
+      "post_id": 0.0,
+      "post_url": 1.0,
+      "posted_at": 1.0,
+      "query_id": 0.0,
+      "replies": 1.0,
+      "reposts": 1.0,
+      "requesting_chief": 0.0,
+      "score": 1.0,
+      "tag": 1.0,
+      "text": 1.0,
+      "top": 1.0,
+      "views": 1.0,
+      "watch_type": 0.0,
+      "watch_value": 0.0
+     },
+     "ok": true,
+     "raw_distinct_keys": 3,
+     "raw_duplicate_keys": 0,
+     "raw_duplicate_post_ids": 1,
+     "raw_rows": 3,
+     "raw_rows_with_coerce_errors": 0,
+     "reasons": [],
+     "sheet_rows": 3,
+     "sheet_rows_missing_from_raw": 0
+    },
+    "x_post_context": {
+     "coerce_error_rows": 0,
+     "duplicate_post_ids_sheet": null,
+     "missing_sample_sheet_rows": [
+      3
+     ],
+     "null_rate": {
+      "media_alt_text": 1.0,
+      "media_count": 1.0,
+      "media_types": 1.0,
+      "media_urls": 1.0,
+      "post_id": 0.0,
+      "ref_author_handle": 1.0,
+      "ref_author_type": 1.0,
+      "ref_likes": 1.0,
+      "ref_post_id": 0.0,
+      "ref_post_url": 1.0,
+      "ref_posted_at": 1.0,
+      "ref_text": 1.0,
+      "ref_type": 0.0,
+      "video_duration_s": 1.0,
+      "video_views": 1.0
+     },
+     "ok": false,
+     "raw_distinct_keys": 1,
+     "raw_duplicate_keys": 0,
+     "raw_rows": 1,
+     "raw_rows_with_coerce_errors": 0,
+     "reasons": [
+      "1 Sheet rows missing from raw"
+     ],
+     "sheet_rows": 2,
+     "sheet_rows_missing_from_raw": 1
+    },
+    "x_query_plan": {
+     "coerce_error_rows": 1,
+     "duplicate_post_ids_sheet": null,
+     "null_rate": {
+      "author_caps": 1.0,
+      "avg_yield": 1.0,
+      "calls_last_run": 1.0,
+      "calls_total": 1.0,
+      "endpoint": 1.0,
+      "lang_filter": 1.0,
+      "last_run_at": 1.0,
+      "last_since_id": 1.0,
+      "max_pages": 1.0,
+      "new_posts_last": 1.0,
+      "plan_ref": 1.0,
+      "posts_total": 1.0,
+      "priority": 1.0,
+      "query": 0.0,
+      "query_id": 0.0,
+      "query_type": 1.0,
+      "requesting_chiefs": 1.0,
+      "result_cap": 1.0,
+      "run_slot": 1.0,
+      "runs": 0.5,
+      "status": 1.0,
+      "tags": 1.0,
+      "watchlist_rows": 1.0,
+      "yield_last6": 1.0
+     },
+     "ok": false,
+     "reasons": [
+      "1 Sheet rows with coercion errors {'runs': 1}"
+     ],
+     "sheet_rows": 2
+    },
+    "x_signals": {
+     "coerce_error_rows": 0,
+     "duplicate_post_ids_sheet": 1,
+     "missing_sample_sheet_rows": [
+      4
+     ],
+     "null_rate": {
+      "alert_tier": 1.0,
+      "author_class": 1.0,
+      "category": 1.0,
+      "collected_at": 0.0,
+      "content_label": 1.0,
+      "cred_tier": 1.0,
+      "domain": 0.0,
+      "expanded_link": 1.0,
+      "life_cat": 1.0,
+      "manip_flags": 1.0,
+      "novelty": 1.0,
+      "opportunity_score": 1.0,
+      "post_id": 0.0,
+      "query_id": 1.0,
+      "route": 1.0,
+      "signal_type": 1.0,
+      "subcategory": 1.0,
+      "suggested_action": 1.0,
+      "tags": 1.0,
+      "tax_version": 1.0,
+      "topic": 1.0,
+      "triage_version": 1.0,
+      "verification_status": 1.0
+     },
+     "ok": false,
+     "raw_distinct_keys": 2,
+     "raw_duplicate_keys": 0,
+     "raw_duplicate_post_ids": 0,
+     "raw_rows": 2,
+     "raw_rows_with_coerce_errors": 0,
+     "reasons": [
+      "missing columns ['opportunity_score']",
+      "1 duplicate post_id in the Sheet",
+      "1 Sheet rows missing from raw"
+     ],
+     "sheet_rows": 3,
+     "sheet_rows_missing_from_raw": 1
+    }
+   },
+   "missing_tabs": [],
+   "ok": false
+  }
+ },
+ "missing_tabs": {
+  "conn_closed": false,
+  "out": {
+   "datasets": {
+    "claims": {
+     "coerce_error_rows": 0,
+     "duplicate_post_ids_sheet": null,
+     "missing_sample_sheet_rows": [],
+     "null_rate": {
+      "checked_by": 0.0,
+      "claim": 0.0,
+      "claim_id": 0.0,
+      "contradicting_links": 1.0,
+      "first_post_id": 1.0,
+      "first_seen": 1.0,
+      "first_seen_link": 1.0,
+      "last_checked": 0.0,
+      "next_check": 1.0,
+      "priority": 1.0,
+      "queue_state": 1.0,
+      "spread_count": 1.0,
+      "supporting_links": 1.0,
+      "tags": 1.0,
+      "topic": 1.0,
+      "verification_source": 1.0,
+      "verification_status": 1.0
+     },
+     "ok": false,
+     "raw_distinct_keys": 3,
+     "raw_duplicate_keys": 1,
+     "raw_rows": 4,
+     "raw_rows_with_coerce_errors": 2,
+     "reasons": [
+      "2 raw rows with coercion errors",
+      "1 duplicate _row_key in raw"
+     ],
+     "sheet_rows": 3,
+     "sheet_rows_missing_from_raw": 0
+    },
+    "x_feed": {
+     "coerce_error_rows": 0,
+     "duplicate_post_ids_sheet": 1,
+     "missing_sample_sheet_rows": [],
+     "null_rate": {
+      "author_handle": 1.0,
+      "collected_at": 0.0,
+      "likes": 0.0,
+      "post_id": 0.0,
+      "post_url": 1.0,
+      "posted_at": 1.0,
+      "query_id": 0.0,
+      "replies": 1.0,
+      "reposts": 1.0,
+      "requesting_chief": 0.0,
+      "score": 1.0,
+      "tag": 1.0,
+      "text": 1.0,
+      "top": 1.0,
+      "views": 1.0,
+      "watch_type": 0.0,
+      "watch_value": 0.0
+     },
+     "ok": false,
+     "raw_distinct_keys": 3,
+     "raw_duplicate_keys": 0,
+     "raw_duplicate_post_ids": 1,
+     "raw_rows": 3,
+     "raw_rows_with_coerce_errors": 0,
+     "reasons": [
+      "tab not found"
+     ],
+     "sheet_rows": 3,
+     "sheet_rows_missing_from_raw": 0
+    },
+    "x_post_context": {
+     "coerce_error_rows": 0,
+     "duplicate_post_ids_sheet": null,
+     "missing_sample_sheet_rows": [
+      3
+     ],
+     "null_rate": {
+      "media_alt_text": 1.0,
+      "media_count": 1.0,
+      "media_types": 1.0,
+      "media_urls": 1.0,
+      "post_id": 0.0,
+      "ref_author_handle": 1.0,
+      "ref_author_type": 1.0,
+      "ref_likes": 1.0,
+      "ref_post_id": 0.0,
+      "ref_post_url": 1.0,
+      "ref_posted_at": 1.0,
+      "ref_text": 1.0,
+      "ref_type": 0.0,
+      "video_duration_s": 1.0,
+      "video_views": 1.0
+     },
+     "ok": false,
+     "raw_distinct_keys": 1,
+     "raw_duplicate_keys": 0,
+     "raw_rows": 1,
+     "raw_rows_with_coerce_errors": 0,
+     "reasons": [
+      "1 Sheet rows missing from raw"
+     ],
+     "sheet_rows": 2,
+     "sheet_rows_missing_from_raw": 1
+    },
+    "x_query_plan": {
+     "coerce_error_rows": 1,
+     "duplicate_post_ids_sheet": null,
+     "null_rate": {
+      "author_caps": 1.0,
+      "avg_yield": 1.0,
+      "calls_last_run": 1.0,
+      "calls_total": 1.0,
+      "endpoint": 1.0,
+      "lang_filter": 1.0,
+      "last_run_at": 1.0,
+      "last_since_id": 1.0,
+      "max_pages": 1.0,
+      "new_posts_last": 1.0,
+      "plan_ref": 1.0,
+      "posts_total": 1.0,
+      "priority": 1.0,
+      "query": 0.0,
+      "query_id": 0.0,
+      "query_type": 1.0,
+      "requesting_chiefs": 1.0,
+      "result_cap": 1.0,
+      "run_slot": 1.0,
+      "runs": 0.5,
+      "status": 1.0,
+      "tags": 1.0,
+      "watchlist_rows": 1.0,
+      "yield_last6": 1.0
+     },
+     "ok": false,
+     "reasons": [
+      "1 Sheet rows with coercion errors {'runs': 1}"
+     ],
+     "sheet_rows": 2
+    },
+    "x_signals": {
+     "coerce_error_rows": 0,
+     "duplicate_post_ids_sheet": 1,
+     "missing_sample_sheet_rows": [
+      4
+     ],
+     "null_rate": {
+      "alert_tier": 1.0,
+      "author_class": 1.0,
+      "category": 1.0,
+      "collected_at": 0.0,
+      "content_label": 1.0,
+      "cred_tier": 1.0,
+      "domain": 0.0,
+      "expanded_link": 1.0,
+      "life_cat": 1.0,
+      "manip_flags": 1.0,
+      "novelty": 1.0,
+      "opportunity_score": 1.0,
+      "post_id": 0.0,
+      "query_id": 1.0,
+      "route": 1.0,
+      "signal_type": 1.0,
+      "subcategory": 1.0,
+      "suggested_action": 1.0,
+      "tags": 1.0,
+      "tax_version": 1.0,
+      "topic": 1.0,
+      "triage_version": 1.0,
+      "verification_status": 1.0
+     },
+     "ok": false,
+     "raw_distinct_keys": 2,
+     "raw_duplicate_keys": 0,
+     "raw_duplicate_post_ids": 0,
+     "raw_rows": 2,
+     "raw_rows_with_coerce_errors": 0,
+     "reasons": [
+      "1 duplicate post_id in the Sheet",
+      "1 Sheet rows missing from raw"
+     ],
+     "sheet_rows": 3,
+     "sheet_rows_missing_from_raw": 1
+    }
+   },
+   "missing_tabs": [
+    "X Feed"
+   ],
+   "ok": false
+  }
+ },
+ "private_botonly": {
+  "conn_closed": false,
+  "out": {
+   "datasets": {
+    "x_bookmarks": {
+     "coerce_error_rows": 0,
+     "duplicate_post_ids_sheet": null,
+     "missing_sample_sheet_rows": [],
+     "null_rate": {},
+     "ok": true,
+     "raw_distinct_keys": 0,
+     "raw_duplicate_keys": 0,
+     "raw_rows": 0,
+     "reasons": [],
+     "sheet_rows": 0,
+     "sheet_rows_missing_from_raw": 0
+    }
+   },
+   "missing_tabs": [],
+   "ok": true
+  }
+ },
+ "raw_none": {
+  "conn_closed": false,
+  "out": {
+   "datasets": {
+    "claims": {
+     "coerce_error_rows": 0,
+     "duplicate_post_ids_sheet": null,
+     "missing_sample_sheet_rows": [
+      2,
+      3,
+      4
+     ],
+     "null_rate": {
+      "checked_by": 0.0,
+      "claim": 0.0,
+      "claim_id": 0.0,
+      "contradicting_links": 1.0,
+      "first_post_id": 1.0,
+      "first_seen": 1.0,
+      "first_seen_link": 1.0,
+      "last_checked": 0.0,
+      "next_check": 1.0,
+      "priority": 1.0,
+      "queue_state": 1.0,
+      "spread_count": 1.0,
+      "supporting_links": 1.0,
+      "tags": 1.0,
+      "topic": 1.0,
+      "verification_source": 1.0,
+      "verification_status": 1.0
+     },
+     "ok": false,
+     "raw_distinct_keys": 0,
+     "raw_duplicate_keys": 0,
+     "raw_rows": 0,
+     "reasons": [
+      "3 Sheet rows missing from raw"
+     ],
+     "sheet_rows": 3,
+     "sheet_rows_missing_from_raw": 3
+    },
+    "x_feed": {
+     "coerce_error_rows": 0,
+     "duplicate_post_ids_sheet": 1,
+     "missing_sample_sheet_rows": [
+      2,
+      3,
+      4
+     ],
+     "null_rate": {
+      "author_handle": 1.0,
+      "collected_at": 0.0,
+      "likes": 0.0,
+      "post_id": 0.0,
+      "post_url": 1.0,
+      "posted_at": 1.0,
+      "query_id": 0.0,
+      "replies": 1.0,
+      "reposts": 1.0,
+      "requesting_chief": 0.0,
+      "score": 1.0,
+      "tag": 1.0,
+      "text": 1.0,
+      "top": 1.0,
+      "views": 1.0,
+      "watch_type": 0.0,
+      "watch_value": 0.0
+     },
+     "ok": false,
+     "raw_distinct_keys": 0,
+     "raw_duplicate_keys": 0,
+     "raw_rows": 0,
+     "reasons": [
+      "3 Sheet rows missing from raw"
+     ],
+     "sheet_rows": 3,
+     "sheet_rows_missing_from_raw": 3
+    },
+    "x_post_context": {
+     "coerce_error_rows": 0,
+     "duplicate_post_ids_sheet": null,
+     "missing_sample_sheet_rows": [
+      2,
+      3
+     ],
+     "null_rate": {
+      "media_alt_text": 1.0,
+      "media_count": 1.0,
+      "media_types": 1.0,
+      "media_urls": 1.0,
+      "post_id": 0.0,
+      "ref_author_handle": 1.0,
+      "ref_author_type": 1.0,
+      "ref_likes": 1.0,
+      "ref_post_id": 0.0,
+      "ref_post_url": 1.0,
+      "ref_posted_at": 1.0,
+      "ref_text": 1.0,
+      "ref_type": 0.0,
+      "video_duration_s": 1.0,
+      "video_views": 1.0
+     },
+     "ok": false,
+     "raw_distinct_keys": 0,
+     "raw_duplicate_keys": 0,
+     "raw_rows": 0,
+     "reasons": [
+      "2 Sheet rows missing from raw"
+     ],
+     "sheet_rows": 2,
+     "sheet_rows_missing_from_raw": 2
+    },
+    "x_query_plan": {
+     "coerce_error_rows": 1,
+     "duplicate_post_ids_sheet": null,
+     "null_rate": {
+      "author_caps": 1.0,
+      "avg_yield": 1.0,
+      "calls_last_run": 1.0,
+      "calls_total": 1.0,
+      "endpoint": 1.0,
+      "lang_filter": 1.0,
+      "last_run_at": 1.0,
+      "last_since_id": 1.0,
+      "max_pages": 1.0,
+      "new_posts_last": 1.0,
+      "plan_ref": 1.0,
+      "posts_total": 1.0,
+      "priority": 1.0,
+      "query": 0.0,
+      "query_id": 0.0,
+      "query_type": 1.0,
+      "requesting_chiefs": 1.0,
+      "result_cap": 1.0,
+      "run_slot": 1.0,
+      "runs": 0.5,
+      "status": 1.0,
+      "tags": 1.0,
+      "watchlist_rows": 1.0,
+      "yield_last6": 1.0
+     },
+     "ok": false,
+     "reasons": [
+      "1 Sheet rows with coercion errors {'runs': 1}"
+     ],
+     "sheet_rows": 2
+    },
+    "x_signals": {
+     "coerce_error_rows": 0,
+     "duplicate_post_ids_sheet": 1,
+     "missing_sample_sheet_rows": [
+      2,
+      3,
+      4
+     ],
+     "null_rate": {
+      "alert_tier": 1.0,
+      "author_class": 1.0,
+      "category": 1.0,
+      "collected_at": 0.0,
+      "content_label": 1.0,
+      "cred_tier": 1.0,
+      "domain": 0.0,
+      "expanded_link": 1.0,
+      "life_cat": 1.0,
+      "manip_flags": 1.0,
+      "novelty": 1.0,
+      "opportunity_score": 1.0,
+      "post_id": 0.0,
+      "query_id": 1.0,
+      "route": 1.0,
+      "signal_type": 1.0,
+      "subcategory": 1.0,
+      "suggested_action": 1.0,
+      "tags": 1.0,
+      "tax_version": 1.0,
+      "topic": 1.0,
+      "triage_version": 1.0,
+      "verification_status": 1.0
+     },
+     "ok": false,
+     "raw_distinct_keys": 0,
+     "raw_duplicate_keys": 0,
+     "raw_rows": 0,
+     "reasons": [
+      "1 duplicate post_id in the Sheet",
+      "3 Sheet rows missing from raw"
+     ],
+     "sheet_rows": 3,
+     "sheet_rows_missing_from_raw": 3
+    }
+   },
+   "missing_tabs": [],
+   "ok": false
+  }
+ },
+ "raw_only_no_db": {
+  "conn_closed": false,
+  "out": {
+   "datasets": {
+    "claims": {
+     "coerce_error_rows": 0,
+     "duplicate_post_ids_sheet": null,
+     "missing_sample_sheet_rows": [],
+     "null_rate": {
+      "checked_by": 0.0,
+      "claim": 0.0,
+      "claim_id": 0.0,
+      "contradicting_links": 1.0,
+      "first_post_id": 1.0,
+      "first_seen": 1.0,
+      "first_seen_link": 1.0,
+      "last_checked": 0.0,
+      "next_check": 1.0,
+      "priority": 1.0,
+      "queue_state": 1.0,
+      "spread_count": 1.0,
+      "supporting_links": 1.0,
+      "tags": 1.0,
+      "topic": 1.0,
+      "verification_source": 1.0,
+      "verification_status": 1.0
+     },
+     "ok": false,
+     "raw_distinct_keys": 3,
+     "raw_duplicate_keys": 1,
+     "raw_rows": 4,
+     "raw_rows_with_coerce_errors": 2,
+     "reasons": [
+      "2 raw rows with coercion errors",
+      "1 duplicate _row_key in raw"
+     ],
+     "sheet_rows": 3,
+     "sheet_rows_missing_from_raw": 0
+    },
+    "x_feed": {
+     "coerce_error_rows": 0,
+     "duplicate_post_ids_sheet": 1,
+     "missing_sample_sheet_rows": [],
+     "null_rate": {
+      "author_handle": 1.0,
+      "collected_at": 0.0,
+      "likes": 0.0,
+      "post_id": 0.0,
+      "post_url": 1.0,
+      "posted_at": 1.0,
+      "query_id": 0.0,
+      "replies": 1.0,
+      "reposts": 1.0,
+      "requesting_chief": 0.0,
+      "score": 1.0,
+      "tag": 1.0,
+      "text": 1.0,
+      "top": 1.0,
+      "views": 1.0,
+      "watch_type": 0.0,
+      "watch_value": 0.0
+     },
+     "ok": true,
+     "raw_distinct_keys": 3,
+     "raw_duplicate_keys": 0,
+     "raw_duplicate_post_ids": 1,
+     "raw_rows": 3,
+     "raw_rows_with_coerce_errors": 0,
+     "reasons": [],
+     "sheet_rows": 3,
+     "sheet_rows_missing_from_raw": 0
+    },
+    "x_post_context": {
+     "coerce_error_rows": 0,
+     "duplicate_post_ids_sheet": null,
+     "missing_sample_sheet_rows": [
+      3
+     ],
+     "null_rate": {
+      "media_alt_text": 1.0,
+      "media_count": 1.0,
+      "media_types": 1.0,
+      "media_urls": 1.0,
+      "post_id": 0.0,
+      "ref_author_handle": 1.0,
+      "ref_author_type": 1.0,
+      "ref_likes": 1.0,
+      "ref_post_id": 0.0,
+      "ref_post_url": 1.0,
+      "ref_posted_at": 1.0,
+      "ref_text": 1.0,
+      "ref_type": 0.0,
+      "video_duration_s": 1.0,
+      "video_views": 1.0
+     },
+     "ok": false,
+     "raw_distinct_keys": 1,
+     "raw_duplicate_keys": 0,
+     "raw_rows": 1,
+     "raw_rows_with_coerce_errors": 0,
+     "reasons": [
+      "1 Sheet rows missing from raw"
+     ],
+     "sheet_rows": 2,
+     "sheet_rows_missing_from_raw": 1
+    },
+    "x_query_plan": {
+     "coerce_error_rows": 1,
+     "duplicate_post_ids_sheet": null,
+     "null_rate": {
+      "author_caps": 1.0,
+      "avg_yield": 1.0,
+      "calls_last_run": 1.0,
+      "calls_total": 1.0,
+      "endpoint": 1.0,
+      "lang_filter": 1.0,
+      "last_run_at": 1.0,
+      "last_since_id": 1.0,
+      "max_pages": 1.0,
+      "new_posts_last": 1.0,
+      "plan_ref": 1.0,
+      "posts_total": 1.0,
+      "priority": 1.0,
+      "query": 0.0,
+      "query_id": 0.0,
+      "query_type": 1.0,
+      "requesting_chiefs": 1.0,
+      "result_cap": 1.0,
+      "run_slot": 1.0,
+      "runs": 0.5,
+      "status": 1.0,
+      "tags": 1.0,
+      "watchlist_rows": 1.0,
+      "yield_last6": 1.0
+     },
+     "ok": false,
+     "reasons": [
+      "1 Sheet rows with coercion errors {'runs': 1}"
+     ],
+     "sheet_rows": 2
+    },
+    "x_signals": {
+     "coerce_error_rows": 0,
+     "duplicate_post_ids_sheet": 1,
+     "missing_sample_sheet_rows": [
+      4
+     ],
+     "null_rate": {
+      "alert_tier": 1.0,
+      "author_class": 1.0,
+      "category": 1.0,
+      "collected_at": 0.0,
+      "content_label": 1.0,
+      "cred_tier": 1.0,
+      "domain": 0.0,
+      "expanded_link": 1.0,
+      "life_cat": 1.0,
+      "manip_flags": 1.0,
+      "novelty": 1.0,
+      "opportunity_score": 1.0,
+      "post_id": 0.0,
+      "query_id": 1.0,
+      "route": 1.0,
+      "signal_type": 1.0,
+      "subcategory": 1.0,
+      "suggested_action": 1.0,
+      "tags": 1.0,
+      "tax_version": 1.0,
+      "topic": 1.0,
+      "triage_version": 1.0,
+      "verification_status": 1.0
+     },
+     "ok": false,
+     "raw_distinct_keys": 2,
+     "raw_duplicate_keys": 0,
+     "raw_duplicate_post_ids": 0,
+     "raw_rows": 2,
+     "raw_rows_with_coerce_errors": 0,
+     "reasons": [
+      "1 duplicate post_id in the Sheet",
+      "1 Sheet rows missing from raw"
+     ],
+     "sheet_rows": 3,
+     "sheet_rows_missing_from_raw": 1
+    }
+   },
+   "missing_tabs": [],
+   "ok": false
+  }
+ },
+ "sheet_false": {
+  "conn_closed": false,
+  "out": {
+   "datasets": {
+    "claims": {
+     "coerce_error_rows": 0,
+     "duplicate_post_ids_sheet": null,
+     "missing_sample_sheet_rows": [],
+     "null_rate": {},
+     "ok": false,
+     "raw_distinct_keys": 3,
+     "raw_duplicate_keys": 1,
+     "raw_rows": 4,
+     "raw_rows_with_coerce_errors": 2,
+     "reasons": [
+      "2 raw rows with coercion errors",
+      "1 duplicate _row_key in raw"
+     ],
+     "sheet_rows": 0,
+     "sheet_rows_missing_from_raw": 0
+    },
+    "x_feed": {
+     "coerce_error_rows": 0,
+     "duplicate_post_ids_sheet": 0,
+     "missing_sample_sheet_rows": [],
+     "null_rate": {},
+     "ok": true,
+     "raw_distinct_keys": 3,
+     "raw_duplicate_keys": 0,
+     "raw_duplicate_post_ids": 1,
+     "raw_rows": 3,
+     "raw_rows_with_coerce_errors": 0,
+     "reasons": [],
+     "sheet_rows": 0,
+     "sheet_rows_missing_from_raw": 0
+    },
+    "x_post_context": {
+     "coerce_error_rows": 0,
+     "duplicate_post_ids_sheet": null,
+     "missing_sample_sheet_rows": [],
+     "null_rate": {},
+     "ok": true,
+     "raw_distinct_keys": 1,
+     "raw_duplicate_keys": 0,
+     "raw_rows": 1,
+     "raw_rows_with_coerce_errors": 0,
+     "reasons": [],
+     "sheet_rows": 0,
+     "sheet_rows_missing_from_raw": 0
+    },
+    "x_query_plan": {
+     "coerce_error_rows": 0,
+     "duplicate_post_ids_sheet": null,
+     "null_rate": {},
+     "ok": true,
+     "reasons": [],
+     "sheet_rows": 0
+    },
+    "x_signals": {
+     "coerce_error_rows": 0,
+     "duplicate_post_ids_sheet": 0,
+     "missing_sample_sheet_rows": [],
+     "null_rate": {},
+     "ok": true,
+     "raw_distinct_keys": 2,
+     "raw_duplicate_keys": 0,
+     "raw_duplicate_post_ids": 0,
+     "raw_rows": 2,
+     "raw_rows_with_coerce_errors": 0,
+     "reasons": [],
+     "sheet_rows": 0,
+     "sheet_rows_missing_from_raw": 0
+    }
+   },
+   "missing_tabs": [],
+   "ok": false
+  }
+ },
+ "since_old": {
+  "conn_closed": false,
+  "out": {
+   "datasets": {
+    "claims": {
+     "coerce_error_rows": 0,
+     "duplicate_post_ids_sheet": null,
+     "missing_sample_sheet_rows": [],
+     "null_rate": {
+      "checked_by": 0.0,
+      "claim": 0.0,
+      "claim_id": 0.0,
+      "contradicting_links": 1.0,
+      "first_post_id": 1.0,
+      "first_seen": 1.0,
+      "first_seen_link": 1.0,
+      "last_checked": 0.0,
+      "next_check": 1.0,
+      "priority": 1.0,
+      "queue_state": 1.0,
+      "spread_count": 1.0,
+      "supporting_links": 1.0,
+      "tags": 1.0,
+      "topic": 1.0,
+      "verification_source": 1.0,
+      "verification_status": 1.0
+     },
+     "ok": false,
+     "raw_distinct_keys": 3,
+     "raw_duplicate_keys": 1,
+     "raw_rows": 4,
+     "raw_rows_with_coerce_errors": 2,
+     "reasons": [
+      "2 raw rows with coercion errors",
+      "1 duplicate _row_key in raw"
+     ],
+     "sheet_rows": 3,
+     "sheet_rows_missing_from_raw": 0
+    },
+    "x_feed": {
+     "coerce_error_rows": 0,
+     "duplicate_post_ids_sheet": 1,
+     "missing_sample_sheet_rows": [],
+     "null_rate": {
+      "author_handle": 1.0,
+      "collected_at": 0.0,
+      "likes": 0.0,
+      "post_id": 0.0,
+      "post_url": 1.0,
+      "posted_at": 1.0,
+      "query_id": 0.0,
+      "replies": 1.0,
+      "reposts": 1.0,
+      "requesting_chief": 0.0,
+      "score": 1.0,
+      "tag": 1.0,
+      "text": 1.0,
+      "top": 1.0,
+      "views": 1.0,
+      "watch_type": 0.0,
+      "watch_value": 0.0
+     },
+     "ok": true,
+     "raw_distinct_keys": 3,
+     "raw_duplicate_keys": 0,
+     "raw_duplicate_post_ids": 1,
+     "raw_rows": 3,
+     "raw_rows_with_coerce_errors": 0,
+     "reasons": [],
+     "sheet_rows": 3,
+     "sheet_rows_missing_from_raw": 0
+    },
+    "x_post_context": {
+     "coerce_error_rows": 0,
+     "duplicate_post_ids_sheet": null,
+     "missing_sample_sheet_rows": [
+      3
+     ],
+     "null_rate": {
+      "media_alt_text": 1.0,
+      "media_count": 1.0,
+      "media_types": 1.0,
+      "media_urls": 1.0,
+      "post_id": 0.0,
+      "ref_author_handle": 1.0,
+      "ref_author_type": 1.0,
+      "ref_likes": 1.0,
+      "ref_post_id": 0.0,
+      "ref_post_url": 1.0,
+      "ref_posted_at": 1.0,
+      "ref_text": 1.0,
+      "ref_type": 0.0,
+      "video_duration_s": 1.0,
+      "video_views": 1.0
+     },
+     "ok": false,
+     "raw_distinct_keys": 1,
+     "raw_duplicate_keys": 0,
+     "raw_rows": 1,
+     "raw_rows_with_coerce_errors": 0,
+     "reasons": [
+      "1 Sheet rows missing from raw"
+     ],
+     "sheet_rows": 2,
+     "sheet_rows_missing_from_raw": 1
+    },
+    "x_query_plan": {
+     "coerce_error_rows": 1,
+     "duplicate_post_ids_sheet": null,
+     "null_rate": {
+      "author_caps": 1.0,
+      "avg_yield": 1.0,
+      "calls_last_run": 1.0,
+      "calls_total": 1.0,
+      "endpoint": 1.0,
+      "lang_filter": 1.0,
+      "last_run_at": 1.0,
+      "last_since_id": 1.0,
+      "max_pages": 1.0,
+      "new_posts_last": 1.0,
+      "plan_ref": 1.0,
+      "posts_total": 1.0,
+      "priority": 1.0,
+      "query": 0.0,
+      "query_id": 0.0,
+      "query_type": 1.0,
+      "requesting_chiefs": 1.0,
+      "result_cap": 1.0,
+      "run_slot": 1.0,
+      "runs": 0.5,
+      "status": 1.0,
+      "tags": 1.0,
+      "watchlist_rows": 1.0,
+      "yield_last6": 1.0
+     },
+     "ok": false,
+     "reasons": [
+      "1 Sheet rows with coercion errors {'runs': 1}"
+     ],
+     "sheet_rows": 2
+    },
+    "x_signals": {
+     "coerce_error_rows": 0,
+     "duplicate_post_ids_sheet": 1,
+     "missing_sample_sheet_rows": [
+      4
+     ],
+     "null_rate": {
+      "alert_tier": 1.0,
+      "author_class": 1.0,
+      "category": 1.0,
+      "collected_at": 0.0,
+      "content_label": 1.0,
+      "cred_tier": 1.0,
+      "domain": 0.0,
+      "expanded_link": 1.0,
+      "life_cat": 1.0,
+      "manip_flags": 1.0,
+      "novelty": 1.0,
+      "opportunity_score": 1.0,
+      "post_id": 0.0,
+      "query_id": 1.0,
+      "route": 1.0,
+      "signal_type": 1.0,
+      "subcategory": 1.0,
+      "suggested_action": 1.0,
+      "tags": 1.0,
+      "tax_version": 1.0,
+      "topic": 1.0,
+      "triage_version": 1.0,
+      "verification_status": 1.0
+     },
+     "ok": false,
+     "raw_distinct_keys": 2,
+     "raw_duplicate_keys": 0,
+     "raw_duplicate_post_ids": 0,
+     "raw_rows": 2,
+     "raw_rows_with_coerce_errors": 0,
+     "reasons": [
+      "1 duplicate post_id in the Sheet",
+      "1 Sheet rows missing from raw"
+     ],
+     "sheet_rows": 3,
+     "sheet_rows_missing_from_raw": 1
+    }
+   },
+   "missing_tabs": [],
+   "ok": false
+  }
+ },
+ "since_scoped": {
+  "conn_closed": false,
+  "out": {
+   "datasets": {
+    "claims": {
+     "coerce_error_rows": 0,
+     "duplicate_post_ids_sheet": null,
+     "missing_sample_sheet_rows": [],
+     "null_rate": {},
+     "ok": false,
+     "raw_distinct_keys": 3,
+     "raw_duplicate_keys": 1,
+     "raw_rows": 4,
+     "raw_rows_with_coerce_errors": 2,
+     "reasons": [
+      "2 raw rows with coercion errors",
+      "1 duplicate _row_key in raw"
+     ],
+     "sheet_rows": 0,
+     "sheet_rows_missing_from_raw": 0
+    },
+    "x_feed": {
+     "coerce_error_rows": 0,
+     "duplicate_post_ids_sheet": 0,
+     "missing_sample_sheet_rows": [],
+     "null_rate": {
+      "author_handle": 1.0,
+      "collected_at": 0.0,
+      "likes": 0.0,
+      "post_id": 0.0,
+      "post_url": 1.0,
+      "posted_at": 1.0,
+      "query_id": 0.0,
+      "replies": 1.0,
+      "reposts": 1.0,
+      "requesting_chief": 0.0,
+      "score": 1.0,
+      "tag": 1.0,
+      "text": 1.0,
+      "top": 1.0,
+      "views": 1.0,
+      "watch_type": 0.0,
+      "watch_value": 0.0
+     },
+     "ok": true,
+     "raw_distinct_keys": 3,
+     "raw_duplicate_keys": 0,
+     "raw_duplicate_post_ids": 1,
+     "raw_rows": 3,
+     "raw_rows_with_coerce_errors": 0,
+     "reasons": [],
+     "sheet_rows": 1,
+     "sheet_rows_missing_from_raw": 0
+    },
+    "x_post_context": {
+     "coerce_error_rows": 0,
+     "duplicate_post_ids_sheet": null,
+     "missing_sample_sheet_rows": [
+      3
+     ],
+     "null_rate": {
+      "media_alt_text": 1.0,
+      "media_count": 1.0,
+      "media_types": 1.0,
+      "media_urls": 1.0,
+      "post_id": 0.0,
+      "ref_author_handle": 1.0,
+      "ref_author_type": 1.0,
+      "ref_likes": 1.0,
+      "ref_post_id": 0.0,
+      "ref_post_url": 1.0,
+      "ref_posted_at": 1.0,
+      "ref_text": 1.0,
+      "ref_type": 0.0,
+      "video_duration_s": 1.0,
+      "video_views": 1.0
+     },
+     "ok": false,
+     "raw_distinct_keys": 1,
+     "raw_duplicate_keys": 0,
+     "raw_rows": 1,
+     "raw_rows_with_coerce_errors": 0,
+     "reasons": [
+      "1 Sheet rows missing from raw"
+     ],
+     "sheet_rows": 1,
+     "sheet_rows_missing_from_raw": 1
+    },
+    "x_query_plan": {
+     "coerce_error_rows": 1,
+     "duplicate_post_ids_sheet": null,
+     "null_rate": {
+      "author_caps": 1.0,
+      "avg_yield": 1.0,
+      "calls_last_run": 1.0,
+      "calls_total": 1.0,
+      "endpoint": 1.0,
+      "lang_filter": 1.0,
+      "last_run_at": 1.0,
+      "last_since_id": 1.0,
+      "max_pages": 1.0,
+      "new_posts_last": 1.0,
+      "plan_ref": 1.0,
+      "posts_total": 1.0,
+      "priority": 1.0,
+      "query": 0.0,
+      "query_id": 0.0,
+      "query_type": 1.0,
+      "requesting_chiefs": 1.0,
+      "result_cap": 1.0,
+      "run_slot": 1.0,
+      "runs": 0.5,
+      "status": 1.0,
+      "tags": 1.0,
+      "watchlist_rows": 1.0,
+      "yield_last6": 1.0
+     },
+     "ok": false,
+     "reasons": [
+      "1 Sheet rows with coercion errors {'runs': 1}"
+     ],
+     "sheet_rows": 2
+    },
+    "x_signals": {
+     "coerce_error_rows": 0,
+     "duplicate_post_ids_sheet": 0,
+     "missing_sample_sheet_rows": [
+      4
+     ],
+     "null_rate": {
+      "alert_tier": 1.0,
+      "author_class": 1.0,
+      "category": 1.0,
+      "collected_at": 0.0,
+      "content_label": 1.0,
+      "cred_tier": 1.0,
+      "domain": 0.0,
+      "expanded_link": 1.0,
+      "life_cat": 1.0,
+      "manip_flags": 1.0,
+      "novelty": 1.0,
+      "opportunity_score": 1.0,
+      "post_id": 0.0,
+      "query_id": 1.0,
+      "route": 1.0,
+      "signal_type": 1.0,
+      "subcategory": 1.0,
+      "suggested_action": 1.0,
+      "tags": 1.0,
+      "tax_version": 1.0,
+      "topic": 1.0,
+      "triage_version": 1.0,
+      "verification_status": 1.0
+     },
+     "ok": false,
+     "raw_distinct_keys": 2,
+     "raw_duplicate_keys": 0,
+     "raw_duplicate_post_ids": 0,
+     "raw_rows": 2,
+     "raw_rows_with_coerce_errors": 0,
+     "reasons": [
+      "1 Sheet rows missing from raw"
+     ],
+     "sheet_rows": 1,
+     "sheet_rows_missing_from_raw": 1
+    }
+   },
+   "missing_tabs": [],
+   "ok": false
+  }
+ },
+ "use_load": {
+  "conn_closed": false,
+  "out": {
+   "datasets": {
+    "claims": {
+     "coerce_error_rows": 0,
+     "duplicate_post_ids_sheet": null,
+     "missing_sample_sheet_rows": [],
+     "null_rate": {
+      "checked_by": 0.0,
+      "claim": 0.0,
+      "claim_id": 0.0,
+      "contradicting_links": 1.0,
+      "first_post_id": 1.0,
+      "first_seen": 1.0,
+      "first_seen_link": 1.0,
+      "last_checked": 0.0,
+      "next_check": 1.0,
+      "priority": 1.0,
+      "queue_state": 1.0,
+      "spread_count": 1.0,
+      "supporting_links": 1.0,
+      "tags": 1.0,
+      "topic": 1.0,
+      "verification_source": 1.0,
+      "verification_status": 1.0
+     },
+     "ok": false,
+     "raw_distinct_keys": 3,
+     "raw_duplicate_keys": 1,
+     "raw_rows": 4,
+     "raw_rows_with_coerce_errors": 2,
+     "reasons": [
+      "2 raw rows with coercion errors",
+      "1 duplicate _row_key in raw"
+     ],
+     "sheet_rows": 3,
+     "sheet_rows_missing_from_raw": 0
+    },
+    "x_feed": {
+     "coerce_error_rows": 0,
+     "duplicate_post_ids_sheet": 1,
+     "missing_sample_sheet_rows": [],
+     "null_rate": {
+      "author_handle": 1.0,
+      "collected_at": 0.0,
+      "likes": 0.0,
+      "post_id": 0.0,
+      "post_url": 1.0,
+      "posted_at": 1.0,
+      "query_id": 0.0,
+      "replies": 1.0,
+      "reposts": 1.0,
+      "requesting_chief": 0.0,
+      "score": 1.0,
+      "tag": 1.0,
+      "text": 1.0,
+      "top": 1.0,
+      "views": 1.0,
+      "watch_type": 0.0,
+      "watch_value": 0.0
+     },
+     "ok": true,
+     "raw_distinct_keys": 3,
+     "raw_duplicate_keys": 0,
+     "raw_duplicate_post_ids": 1,
+     "raw_rows": 3,
+     "raw_rows_with_coerce_errors": 0,
+     "reasons": [],
+     "sheet_rows": 3,
+     "sheet_rows_missing_from_raw": 0
+    },
+    "x_post_context": {
+     "coerce_error_rows": 0,
+     "duplicate_post_ids_sheet": null,
+     "missing_sample_sheet_rows": [
+      3
+     ],
+     "null_rate": {
+      "media_alt_text": 1.0,
+      "media_count": 1.0,
+      "media_types": 1.0,
+      "media_urls": 1.0,
+      "post_id": 0.0,
+      "ref_author_handle": 1.0,
+      "ref_author_type": 1.0,
+      "ref_likes": 1.0,
+      "ref_post_id": 0.0,
+      "ref_post_url": 1.0,
+      "ref_posted_at": 1.0,
+      "ref_text": 1.0,
+      "ref_type": 0.0,
+      "video_duration_s": 1.0,
+      "video_views": 1.0
+     },
+     "ok": false,
+     "raw_distinct_keys": 1,
+     "raw_duplicate_keys": 0,
+     "raw_rows": 1,
+     "raw_rows_with_coerce_errors": 0,
+     "reasons": [
+      "1 Sheet rows missing from raw"
+     ],
+     "sheet_rows": 2,
+     "sheet_rows_missing_from_raw": 1
+    },
+    "x_query_plan": {
+     "coerce_error_rows": 1,
+     "duplicate_post_ids_sheet": null,
+     "null_rate": {
+      "author_caps": 1.0,
+      "avg_yield": 1.0,
+      "calls_last_run": 1.0,
+      "calls_total": 1.0,
+      "endpoint": 1.0,
+      "lang_filter": 1.0,
+      "last_run_at": 1.0,
+      "last_since_id": 1.0,
+      "max_pages": 1.0,
+      "new_posts_last": 1.0,
+      "plan_ref": 1.0,
+      "posts_total": 1.0,
+      "priority": 1.0,
+      "query": 0.0,
+      "query_id": 0.0,
+      "query_type": 1.0,
+      "requesting_chiefs": 1.0,
+      "result_cap": 1.0,
+      "run_slot": 1.0,
+      "runs": 0.5,
+      "status": 1.0,
+      "tags": 1.0,
+      "watchlist_rows": 1.0,
+      "yield_last6": 1.0
+     },
+     "ok": false,
+     "reasons": [
+      "1 Sheet rows with coercion errors {'runs': 1}"
+     ],
+     "sheet_rows": 2
+    },
+    "x_signals": {
+     "coerce_error_rows": 0,
+     "duplicate_post_ids_sheet": 1,
+     "missing_sample_sheet_rows": [
+      4
+     ],
+     "null_rate": {
+      "alert_tier": 1.0,
+      "author_class": 1.0,
+      "category": 1.0,
+      "collected_at": 0.0,
+      "content_label": 1.0,
+      "cred_tier": 1.0,
+      "domain": 0.0,
+      "expanded_link": 1.0,
+      "life_cat": 1.0,
+      "manip_flags": 1.0,
+      "novelty": 1.0,
+      "opportunity_score": 1.0,
+      "post_id": 0.0,
+      "query_id": 1.0,
+      "route": 1.0,
+      "signal_type": 1.0,
+      "subcategory": 1.0,
+      "suggested_action": 1.0,
+      "tags": 1.0,
+      "tax_version": 1.0,
+      "topic": 1.0,
+      "triage_version": 1.0,
+      "verification_status": 1.0
+     },
+     "ok": false,
+     "raw_distinct_keys": 2,
+     "raw_duplicate_keys": 0,
+     "raw_duplicate_post_ids": 0,
+     "raw_rows": 2,
+     "raw_rows_with_coerce_errors": 0,
+     "reasons": [
+      "1 duplicate post_id in the Sheet",
+      "1 Sheet rows missing from raw"
+     ],
+     "sheet_rows": 3,
+     "sheet_rows_missing_from_raw": 1
+    }
+   },
+   "missing_tabs": [],
+   "ok": false
+  }
+ }
+}

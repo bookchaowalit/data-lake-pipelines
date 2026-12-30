@@ -31,7 +31,8 @@ import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
-from typing import Any, Iterable
+from typing import Any
+from collections.abc import Iterable
 
 from .coerce import TZ, coerce
 

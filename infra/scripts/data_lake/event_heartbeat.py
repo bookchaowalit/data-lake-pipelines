@@ -16,7 +16,8 @@ import sys
 import time
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Mapping
+from typing import Any
+from collections.abc import Mapping
 
 TOPIC = "ops.events.v1"
 PRODUCER = "data-lake-pipelines/event-sink"

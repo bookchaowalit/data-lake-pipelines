@@ -8,7 +8,8 @@ import statistics
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Optional, Sequence
+from typing import Any, Optional
+from collections.abc import Sequence
 
 from data_lake.storage import StorageError
 
@@ -17,7 +18,6 @@ from .base import (
     QueryName,
     QueryResult,
     available_engines,
-    canonicalize_row,
     get_engine,
 )
 
@@ -116,29 +116,6 @@ def discover_bronze_parquet(
                 raise StorageError(f"Committed Bronze part is missing: {label}")
             parts.add(part)
     return sorted(parts)
-
-
-def compare_results(
-    results: dict[str, QueryResult],
-    *,
-    reference: str = "duckdb",
-) -> list[EquivalenceReport]:
-    if reference not in results:
-        reference = next(iter(results))
-    reports: list[EquivalenceReport] = []
-    ref = results[reference]  # noqa: F841 - unfinished grouping stub, left for its owner
-    queries = sorted({item.query for item in results.values()})
-    for query_name in queries:
-        by_engine = {  # noqa: F841 - unfinished grouping stub, left for its owner
-            engine: result
-            for engine, result in results.items()
-            if result.query == query_name
-        }
-        # When run_all is used, each engine maps to one result per call site.
-        # Caller should pass flat map engine->result for one query, or we group.
-    # Prefer caller passes engine -> QueryResult for a single query; also support
-    # engine -> dict[query -> QueryResult]
-    return reports
 
 
 def compare_query_map(
@@ -310,7 +287,3 @@ def run_benchmark(
         "parquet_parts": [str(p) for p in parquet_paths],
         "results": reports,
     }
-
-
-def results_equal(left: list[dict[str, Any]], right: list[dict[str, Any]]) -> bool:
-    return [canonicalize_row(r) for r in left] == [canonicalize_row(r) for r in right]

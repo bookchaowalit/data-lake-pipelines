@@ -154,8 +154,3 @@ def ledger_token(environ: Any = None) -> str:
 
 def open_crm_ledger() -> CrmLedger:
     return CrmLedger(ledger_url(), ledger_token())
-
-
-def total_thb(totals: dict[str, float]) -> float:
-    """The THB total of a totals map (other currencies are reported separately, never converted here)."""
-    return float(totals.get("THB", 0.0))

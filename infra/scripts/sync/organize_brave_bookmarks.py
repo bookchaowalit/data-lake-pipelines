@@ -121,11 +121,6 @@ def classify_bookmark_path(node: dict[str, Any]) -> tuple[str, str]:
     return GROUP_ORDER[2], "Unsorted & Review"
 
 
-def classify_bookmark(node: dict[str, Any]) -> str:
-    """Backward-compatible top-level classification helper."""
-    return classify_bookmark_path(node)[0]
-
-
 def _brave_running() -> bool:
     for process_name in ("brave", "brave-browser", "brave-browser-stable"):
         result = subprocess.run(

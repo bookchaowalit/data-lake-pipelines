@@ -10,7 +10,8 @@ import json
 from pathlib import Path
 import re
 from stat import S_ISDIR, S_ISREG
-from typing import Any, Iterator
+from typing import Any
+from collections.abc import Iterator
 
 ROOT = Path(__file__).resolve().parents[3]
 CONTRACT = "solo-empire.telegram-bronze.v1"

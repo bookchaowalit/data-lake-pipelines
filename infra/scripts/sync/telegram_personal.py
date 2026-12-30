@@ -22,7 +22,8 @@ import re
 import secrets
 import sys
 import tempfile
-from typing import Any, AsyncIterator, Iterable
+from typing import Any
+from collections.abc import AsyncIterator, Iterable
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "infra/scripts"))

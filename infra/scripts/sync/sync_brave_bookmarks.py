@@ -149,10 +149,6 @@ def read_profiles(bookmarks_root: Path) -> list[ProfileSnapshot]:
     return snapshots
 
 
-def _event_id(bookmark_id: str) -> str:
-    return hashlib.sha256(f"{LAKE_SOURCE}\0{bookmark_id}".encode("utf-8")).hexdigest()
-
-
 def _safe_lake_result(result: dict[str, Any], profile_name: str) -> dict[str, Any]:
     return {
         "profile": profile_name,
