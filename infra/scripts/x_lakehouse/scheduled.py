@@ -136,10 +136,10 @@ def _intake_checks(cfg: Config, conn: object, now: datetime, store: object = Non
         return
     try:
         settings = intake_checks.Settings.from_cfg(cfg)
-        found = intake_checks.check(conn, now, settings)
-        if store is not None:
-            found["issues"] += intake_checks.check_stale(store, prefix, now, settings)
-        _log(event="intake_checks", **found)
+        _log(event="intake_checks", **intake_checks.check(conn, now, settings))
+        if store is not None:  # its own line, after the first: a storage error must not lose the inbox issues
+            stale = intake_checks.check_stale(store, prefix, now, settings)
+            _log(event="intake_checks", part="stale", issues=stale)
     except Exception as exc:  # noqa: BLE001 - reported, the lake run's result stands
         _log(event="intake_checks", status="error", error=f"{type(exc).__name__}: {str(exc)[:200]}")
 

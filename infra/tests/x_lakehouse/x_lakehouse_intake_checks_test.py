@@ -10,6 +10,7 @@ import sys
 import unittest
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "infra" / "scripts"))
@@ -110,13 +111,13 @@ class FamilyTests(unittest.TestCase):
 
 
 class StaleDatasetTests(unittest.TestCase):
-    def test_reported_when_the_limit_passes_then_weekly(self):
+    def test_reported_on_two_mornings_when_the_limit_passes_then_weekly(self):
         last, hits = date(2026, 12, 17), []
         for n in range(18):
             day = last + timedelta(days=n)
             if ic.stale_issues({"x_bookmarks": last}, day, {"x_bookmarks": 3}):
                 hits.append(n)
-        self.assertEqual(hits, [3, 10, 17])
+        self.assertEqual(hits, [3, 4, 10, 11, 17])
         self.assertEqual(ic.stale_issues({"x_bookmarks": last}, date(2026, 12, 20), {"x_bookmarks": 3}),
                          ["intake x_bookmarks: no new data since 2026-12-17"])
 
@@ -163,6 +164,17 @@ class CronHookTests(unittest.TestCase):
         scheduled._EVENTS.clear()
         scheduled._intake_checks(Config(env={"X_LAKE_INTAKE_CHECKS": "off"}), Boom(), at(25, 8, 23))
         self.assertEqual(scheduled._EVENTS, [])
+
+    def test_a_storage_error_keeps_the_inbox_issues(self):
+        class Lake:
+            def list(self, prefix):
+                raise OSError("no storage")
+
+        scheduled._EVENTS.clear()
+        with mock.patch.object(ic, "check", return_value={"issues": ["intake w: no x_feed run"]}):
+            scheduled._intake_checks(Config(env={}), None, at(25, 8, 24), Lake(), "")
+        self.assertEqual(scheduled._issues(scheduled._EVENTS), ["intake w: no x_feed run", "intake_checks: error OSError"])
+        scheduled._EVENTS.clear()
 
 
 if __name__ == "__main__":

@@ -15,7 +15,7 @@ Telegram ops alert:
              brought fewer rows than its floor. In December 2026 the whole K set was absent on 8 mornings and
              no check saw it, because the other searches kept the run above the row floor.
 * stale    - a raw dataset has had no new day in the lake for longer than its limit (bookmarks stopped on
-             2026-12-17 unseen). Looked at once a day, after the morning window; repeated weekly.
+             2026-12-17 unseen). Looked at once a day, after the morning window; two mornings, then weekly.
 * naive    - ``collected_at`` written without a zone, read as ICT. Logged as counts only (every x_feed row
              is naive today; an alert each run would be noise), so a change shows in the log.
 
@@ -170,13 +170,14 @@ def check(conn: Any, now: datetime, s: Settings = Settings(), inbox: str | None 
 
 
 def stale_issues(newest: dict[str, date | None], today: date, limits: dict[str, int]) -> list[str]:
-    """One line per dataset on the day it passes its limit, then every STALE_REPEAT days while it stays stopped."""
+    """One line per dataset when it passes its limit, then every STALE_REPEAT days while it stays stopped. Each
+    time on two mornings: there is no memory between runs, so one missed cron run must not hide it for a week."""
     out = []
     for name, last in sorted(newest.items()):
         if last is None or name not in limits:  # never landed: not a dataset that stopped
             continue
         late = (today - last).days - limits[name]
-        if late >= 0 and late % STALE_REPEAT == 0:
+        if late >= 0 and late % STALE_REPEAT in (0, 1):
             out.append(f"intake {name}: no new data since {last:%Y-%m-%d}")
     return out
 

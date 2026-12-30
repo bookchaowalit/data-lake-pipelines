@@ -22,7 +22,7 @@ and a check failure is one `intake_checks: error <type>` line; the run's result 
 | Sender clock | a row of `x_feed`, `x_news`, `x_post_engagers` or `x_spaces` received in the look-back whose `collected_at` (zone-less read as ICT) is later than its inbox `received_at` + 5 min | one line per (run_id, dataset): rows and the largest lead |
 | Missing or thin run | an expected-run window (ICT inbox arrival, default `06:00-08:15` and `18:00-20:30`) that closed in the look-back (6 h) brought fewer than 100 `x_feed` rows | one line per window: `no x_feed run` or the count |
 | Missing kind of search | in a window that did bring a run, `x_feed` rows per first letter of `query_id` fall below a floor: morning K 800, A 100, X 40, T 15; evening K 120, A 60, T 10 | one line per window naming each thin kind and its count |
-| Stopped dataset | the newest raw partition of a scheduled dataset is older than its limit (2 to 5 days, `STALE_DAYS`); looked at once a day after the morning window | one line on the day the limit passes, then weekly |
+| Stopped dataset | the newest raw partition of a scheduled dataset is older than its limit (2 to 5 days, `STALE_DAYS`); looked at once a day after the morning window | one line when the limit passes, then weekly, each on two mornings in a row so one missed cron run does not hide it |
 | Zone-less stamps | `collected_at` without `Z`/`±hh:mm` | none; counts per dataset in the log (`naive`) |
 
 The look-back matches the gap between cron runs (08:2x, 16:2x, 22:2x ICT), so each window and each run is
