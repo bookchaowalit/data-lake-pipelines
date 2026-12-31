@@ -235,8 +235,8 @@ ASSETS: dict[str, tuple[str, dict[str, str], str, str]] = {
     "oil": ("น้ำมัน", {"กองทุนน้ำมันสหรัฐ": "fund-flow-oil"}, "cftc-oil", "price-oil"),
     "copper": ("ทองแดง", {}, "cftc-copper", "price-copper"),
     "property": (
-        "บ้านในสหรัฐ",
-        {"ผู้ให้กู้ (สินเชื่อที่มีบ้านค้ำ)": "us-borrow-homes"},
+        "หนี้บ้านในสหรัฐ",
+        {"ผู้ให้กู้ (หนี้ที่มีบ้านค้ำ ไม่ใช่เงินซื้อบ้านทั้งหมด)": "us-borrow-homes"},
         "",
         "home-price-usa",
     ),

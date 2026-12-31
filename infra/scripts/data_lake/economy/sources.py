@@ -1224,8 +1224,9 @@ TRUST_OUT = (
     "StockRepurchasedAndRetiredDuringPeriodValue",
     "StockRedeemedOrCalledDuringPeriodValue",
     "PartnersCapitalAccountRedemptions",
-    "PaymentsForRepurchaseOfCommonStock",
 )
+# The dollar fund files redemptions as cash paid. Other funds do not mix this way of counting in.
+TRUST_OUT_CASH = {"usd": ("PaymentsForRepurchaseOfCommonStock",)}
 
 
 def quarters(facts: list[dict[str, Any]]) -> dict[str, float]:
@@ -1353,7 +1354,7 @@ def sec(fetch: Fetch) -> Batch:
             money_out: dict[str, float] = {}
             for tag in TRUST_IN:
                 money_in = {**quarters(facts.get(tag, [])), **money_in}
-            for tag in TRUST_OUT:
+            for tag in (*TRUST_OUT, *TRUST_OUT_CASH.get(asset, ())):
                 money_out = {**quarters(facts.get(tag, [])), **money_out}
             net = {
                 p: money_in[p] - money_out[p]
@@ -1366,8 +1367,9 @@ def sec(fetch: Fetch) -> Batch:
         "bitcoin": "บิตคอยน์",
         "ether": "อีเธอร์",
         "oil": "น้ำมัน",
-        "usd": "ที่ถือดอลลาร์",
+        "usd": "ที่เก็งดอลลาร์แข็ง",
     }
+    futures = {"oil", "usd"}
     for asset, funds in totals.items():
         shared = set.intersection(*(set(f) for f in funds))
         line = clean({p: sum(f[p] for f in funds) for p in shared})
@@ -1385,7 +1387,8 @@ def sec(fetch: Fetch) -> Batch:
                     "Q",
                     "flow",
                     line,
-                    note=f"หน่วยลงทุนที่ออกใหม่หักที่ไถ่ถอน ของ {members} ไม่ใช่ทั้งตลาด",
+                    note=f"หน่วยลงทุนที่ออกใหม่หักที่ไถ่ถอน ของ {members} ไม่ใช่ทั้งตลาด"
+                    + (" กองทุนถือสัญญาล่วงหน้า ไม่ได้ถือของจริง" if asset in futures else ""),
                     tags=[asset, "fund"],
                 )
             )

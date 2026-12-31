@@ -56,7 +56,8 @@ it is not a second warehouse.
 - **Confidence of a series**: publisher (0.6-0.95) × age (1, 0.8 or 0.5) × 0.8 when estimated.
 - **Asset rotation**: what each measured buyer bought net. No publisher counts every buyer, so each direction names its
   buyer; when buyers disagree the asset is `mixed`. Building homes is not counted as money into property;
-  loans secured by homes are, under the lender's name. Thai figures are consumer prices (TPSO): they say what things cost, not how
+  loans secured by homes are shown as home debt, not as
+  money that bought homes. Thai figures are consumer prices (TPSO): they say what things cost, not how
   much people bought.
 - **Industry momentum**: the mean of `unusual` (cut at ±3) over jobs, job adverts, new businesses, demand and spending.
 - **Hypothesis**: each signal supports, contradicts, is flat, too old (ended more than 150 days before the change) or

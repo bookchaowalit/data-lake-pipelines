@@ -538,7 +538,10 @@ class Readers(unittest.TestCase):
         self.assertEqual(len(found), len(sources.TPSO_GROUPS))
         self.assertTrue(all(s.entity == "THA" and s.source == "tpso" for s in found))
         self.assertEqual({p[-2:] for p, _ in found[0].points}, {"01", "02"})
-        self.assertLessEqual(found[0].points[-1][0][:4], str(date.today().year))
+        year = date.today().year
+        self.assertEqual(found[0].points[0][0], f"{year - sources.TPSO_YEARS}-01")
+        self.assertTrue(found[0].points[-1][0] <= f"{year}-02")
+        self.assertIn((f"{year - 1}-02", 102.0), found[0].points)
 
     def test_thai_prices_need_every_group(self):
         def short(url, body=None):
@@ -551,6 +554,54 @@ class Readers(unittest.TestCase):
             sources.thai_prices(short)
         with self.assertRaises(SourceError):
             sources.thai_prices(lambda url, body=None: b'{"message": "x"}')
+
+    def fund(self, **tags: float) -> list[sources.Series]:
+        """The oil fund with these figures in every quarter; every other company files revenue only."""
+        ends = [("01-01", "03-31"), ("04-01", "06-30"), ("07-01", "09-30")]
+
+        def facts(fetch, cik):
+            wanted = tags if cik == 1327068 else {sources.REVENUE_TAGS[0]: 1e9}
+            return {
+                tag: [
+                    {
+                        "start": f"{y}-{a}",
+                        "end": f"{y}-{b}",
+                        "val": v,
+                        "filed": f"{y}-12-01",
+                    }
+                    for y in (2023, 2024, 2025)
+                    for a, b in ends
+                ]
+                for tag, v in wanted.items()
+            }
+
+        with mock.patch.object(sources, "_facts", facts):
+            found = sources.sec(lambda url, body=None: b"").series
+        return [s for s in found if s.id == "fund-flow-oil"]
+
+    def test_partnership_fund_is_money_in_less_money_out(self):
+        (oil,) = self.fund(
+            PartnersCapitalAccountContributions=5e9,
+            PartnersCapitalAccountRedemptions=7e9,
+        )
+        self.assertEqual({v for _, v in oil.points}, {-2.0})
+        self.assertIn("สัญญาล่วงหน้า", oil.note)
+
+    def test_the_earlier_tag_wins(self):
+        (oil,) = self.fund(
+            StockIssuedDuringPeriodValueNewIssues=4e9,
+            PartnersCapitalAccountContributions=9e9,
+            StockRepurchasedAndRetiredDuringPeriodValue=1e9,
+            PaymentsForRepurchaseOfCommonStock=8e9,
+        )
+        self.assertEqual({v for _, v in oil.points}, {3.0})
+
+    def test_money_in_alone_is_no_flow(self):
+        self.assertEqual(self.fund(PartnersCapitalAccountContributions=5e9), [])
+        cash = {
+            "PaymentsForRepurchaseOfCommonStock": 1e9
+        }  # only the dollar fund files so
+        self.assertEqual(self.fund(PartnersCapitalAccountContributions=5e9, **cash), [])
 
     def test_net_position(self):
         row = {"l": "30", "s": "10", "open_interest_all": "200"}
