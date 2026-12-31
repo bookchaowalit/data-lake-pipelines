@@ -246,6 +246,15 @@ REAL_TODAY = dt.datetime.now(dt.timezone.utc).date()  # ingest_date comes from t
 class RetentionTest(unittest.TestCase):
     """C6: stored YouTube history is re-checked every run and deleted when gone or not authorized."""
 
+    def setUp(self):
+        # These runs use the real date, so the fixed upload dates would leave the 90-day window one by one.
+        recent = {"v3": 10, "v2": 60}
+        items = [{"contentDetails": {"videoId": vid, "videoPublishedAt": f"{REAL_TODAY - dt.timedelta(days=age)}T00:00:00Z"}}
+                 for vid, age in recent.items()]
+        patch = mock.patch.dict(PLAYLIST_P1, {"items": items})
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def seed(self, lake):
         capture(FakeHttp(), ["youtube"], ENV, lake, REAL_TODAY)
         return youtube_sources(lake)
