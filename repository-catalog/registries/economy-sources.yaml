@@ -4,7 +4,7 @@
 #   id            the reader in economy/sources.py and the Bronze source name
 #   confidence    how good the publisher is as a source, 0-1: 0.95 official statistics and filings that carry legal
 #                 responsibility, 0.85 an open index of a private publisher, 0.6 a count that only hints at money
-#   rights        open (reuse and resale allowed) | attribution (allowed when the publisher is named)
+#   rights        open (reuse and resale allowed) | attribution (allowed when the publisher is named; some only for non-commercial use, see licence and resale)
 #                 | facts-only (we keep counts and dates, never the content; ask before selling)
 #   resale        true when a public or paid product may show the figures; false also while the terms are not read in full
 #                 (tpso: the catalog names the licence but gives no full text; bis: the general terms allow only non-commercial use without written permission, read 2026-12-31; world-bank-prices: its own licence label was not found)
