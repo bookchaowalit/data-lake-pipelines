@@ -39,7 +39,7 @@ from data_lake.product_adapter import (  # noqa: E402
     select_latest_bronze_rows,
 )
 from data_lake.query import query_parquet  # noqa: E402
-from data_lake.storage import ObjectStore  # noqa: E402
+from data_lake.storage import ObjectStore, PutResult, StorageConflict  # noqa: E402
 
 
 SILVER_SCHEMA_VERSION = "1"
@@ -743,6 +743,16 @@ def _write_silver_parquet(
     pq.write_table(table, destination, compression="zstd", version="2.6")
 
 
+def _same_rows(stored: bytes, built: bytes) -> bool:
+    """True when two Parquet files hold the same columns and the same rows in the same order."""
+    pa, pq = _pyarrow()
+    try:
+        old, new = (pq.read_table(pa.BufferReader(data)) for data in (stored, built))
+    except pa.ArrowInvalid:
+        return False
+    return bool(old.schema.equals(new.schema) and old.equals(new))
+
+
 def _contract_as_bronze(contract: SilverProductContract) -> LakeProductContract:
     return LakeProductContract(
         source=contract.source,
@@ -963,7 +973,15 @@ def transform_bronze_to_silver(
             parquet_path = Path(temp_dir) / "part.parquet"
             _write_silver_parquet(rows, parquet_path, columns=columns)
             parquet_bytes = parquet_path.read_bytes()
-        result = store.put_bytes(key, parquet_bytes, content_type="application/vnd.apache.parquet")
+        try:
+            result = store.put_bytes(key, parquet_bytes, content_type="application/vnd.apache.parquet")
+        except StorageConflict:
+            # PyArrow writes its own version into every file, so after an upgrade the same rows give
+            # other bytes. The part that is there stays, and the manifest names it as it is.
+            stored = store.get_bytes(key)
+            if not _same_rows(stored, parquet_bytes):
+                raise
+            return PutResult(key=key, existed=True, sha256=hashlib.sha256(stored).hexdigest()), len(stored)
         return result, len(parquet_bytes)
 
     rejects_result = None
