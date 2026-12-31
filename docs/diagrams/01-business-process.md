@@ -8,7 +8,7 @@ Last reviewed: 2026-11-27 · commit `28bd985`
 
 ```mermaid
 flowchart LR
-  JQ["platform-jobs-worker queue, workflow_dispatch"] --> CAP["collect workflows: open-feeds :25, github-activity, hf-trending, wiki-pageviews"]
+  JQ["platform-jobs-worker queue, workflow_dispatch"] --> CAP["collect workflows: open-feeds :25, github-activity, hf-trending, wiki-pageviews; economy (own schedule)"]
   KAFKA["Kafka topics from service outboxes (commerce, platform, data.ingest, ops, finance)"] --> SINK["event-sink hourly :05: Avro landing, commit after write, convert"]
   JQ --> SINK
   TRB["career-job-scraper Track B every 6 h"] --> BRONZE
@@ -29,7 +29,7 @@ flowchart LR
   OWNER["owner machine: local crons and CLIs, cloud write needs explicit approval env"] -.-> BRONZE
 ```
 
-Sources: `README.md`, `.github/workflows/{event-sink,jobs-marts,news-marts,sales-marts,open-feeds,github-activity,hf-trending,wiki-pageviews}.yml`, `infra/scripts/data_lake/{stream_sink,jobs_marts,news_marts,sales_marts,motherduck_load,open_feeds,scheduled_registry_export}.py`, `infra/scripts/x_lakehouse/scheduled.py`, `deploy/`, `docs/diagrams/06-c4-container.md`, `docs/specs/*.md`
+Sources: `README.md`, `.github/workflows/{event-sink,jobs-marts,news-marts,sales-marts,open-feeds,github-activity,hf-trending,wiki-pageviews,economy}.yml`, `infra/scripts/data_lake/{stream_sink,jobs_marts,news_marts,sales_marts,motherduck_load,open_feeds,scheduled_registry_export}.py`, `infra/scripts/x_lakehouse/scheduled.py`, `deploy/`, `docs/diagrams/06-c4-container.md`, `docs/specs/*.md`
 
 ข้อเท็จจริงสำคัญจากโค้ดและเอกสาร:
 

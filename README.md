@@ -70,6 +70,12 @@ python3 infra/scripts/opportunities/import_job_applications.py \
 
 ถ้ากำหนด `SOLO_OPPORTUNITIES_ROOT` ไว้แล้ว คำสั่งยังอ่าน `docs/applications/JOB-TRACKER.md` จากตำแหน่งนั้นได้ เมื่อระบุ `--tracker` คำสั่งจะใช้ไฟล์นั้น การเขียนใช้ lock ข้างไฟล์และแทนที่ tracker หลังสร้างเนื้อหาเสร็จ
 
+## Economy: เงินในโลกย้ายไปไหน
+
+`infra/scripts/data_lake/economy/` อ่านสถิติทางการ งบบริษัท และดัชนีเปิด 21 แหล่ง (ฟรี ไม่ใช้กุญแจ ตรวจสิทธิ์แล้ว) ทุกวัน เก็บทุกจุดลง Bronze
+แล้วสร้าง snapshot เดียวที่บอกว่าอะไรเปลี่ยน เงินสลับไปทางไหน และข้อมูลไปทางเดียวกับสาเหตุใด โดยแยกข้อเท็จจริง ค่าประมาณ สมมติฐาน
+และส่วนที่บอกไม่ได้ออกจากกัน ห้ามสร้างเส้นเงินไหลที่ไม่มีแหล่งวัดจริง กติกาและสูตรอยู่ใน [`docs/specs/economy.md`](docs/specs/economy.md)
+
 ## Event plane: Kafka → Bronze (ADR-0008 M4)
 
 ```text

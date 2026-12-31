@@ -1,0 +1,182 @@
+# Questions of the flow attribution engine (spec: docs/specs/economy.md).
+#
+# A case asks where money went, or came from. Each hypothesis names signals that should move if it were true.
+# The engine only tests direction: agreement is evidence, never proof, and an unexplained rest always stays in the answer.
+#   subject       the series whose change is to be explained
+#   signals       {series, expect: up|down, weight (default 1), min: smallest change that counts (default 3 % or 1 point)}
+#   receivers     series in the same unit whose growth is the most this hypothesis could explain
+#   parts         published parts that add up to the subject: how much of the change each one carries is a fact
+#   no_data       a cause that cannot be tested, with the reason
+schema_version: data-lake-pipelines.economy-cases.v1
+updated: '2026-12-31'
+cases:
+- id: upwork
+  title: เงินจ้างฟรีแลนซ์บน Upwork หายไปไหน
+  subject: revenue-upwork
+  hypotheses:
+  - id: ai-tools
+    name: ธุรกิจใช้ AI ทำแทนการจ้าง
+    signals:
+    - {series: us-ai-use, expect: up, weight: 2}
+    - {series: job-ads-us-media, expect: down}
+    - {series: us-business-software, expect: up}
+  - id: direct-hire
+    name: จ้างพนักงานตรงแทน
+    signals:
+    - {series: job-ads-us-software, expect: up}
+    - {series: job-ads-us-marketing, expect: up}
+    - {series: job-ads-us-media, expect: up}
+    - {series: job-ads-us-admin, expect: up}
+  - id: agencies
+    name: ย้ายไปจ้างบริษัทรับทำงานทั้งระบบ
+    signals:
+    - {series: revenue-accenture, expect: up}
+    - {series: revenue-epam, expect: up}
+    - {series: us-jobs-it-services, expect: up, min: 1}
+    - {series: us-jobs-consulting, expect: up, min: 1}
+  - id: rivals
+    name: ย้ายไปเว็บคู่แข่ง
+    receivers: [revenue-fiverr]
+    signals:
+    - {series: revenue-fiverr, expect: up, weight: 2}
+  - id: budget-cut
+    name: ธุรกิจลดงบหรือเก็บเงินไว้
+    signals:
+    - {series: us-demand-index, expect: down}
+    - {series: us-jobs-temp-help, expect: down, min: 1}
+    - {series: revenue-robert-half, expect: down}
+    - {series: us-buy-companies-cash, expect: up}
+    - {series: us-business-total, expect: down}
+  - id: local-platforms
+    name: ย้ายไปเว็บที่ไม่อยู่ในตลาดหุ้น หรือจ้างกันเองนอกเว็บ
+    no_data: เว็บเหล่านี้ไม่เปิดตัวเลข จึงตรวจไม่ได้
+- id: software-hiring
+  title: งานเขียนโปรแกรมในสหรัฐเปลี่ยนเพราะอะไร
+  subject: job-ads-us-software
+  hypotheses:
+  - id: ai-work
+    name: งานที่เกี่ยวกับ AI
+    signals:
+    - {series: ai-jobs-usa, expect: same, weight: 2}
+    - {series: us-ai-use-information, expect: same}
+  - id: it-budget
+    name: งบไอทีของธุรกิจ
+    signals:
+    - {series: us-business-software, expect: same, weight: 2}
+    - {series: us-business-computers, expect: same}
+  - id: outsourcing
+    name: สลับกับการจ้างบริษัทข้างนอก
+    signals:
+    - {series: revenue-epam, expect: opposite}
+    - {series: us-jobs-it-services, expect: opposite, min: 1}
+  - id: whole-market
+    name: ทั้งตลาดงานเปลี่ยนไปพร้อมกัน
+    signals:
+    - {series: job-ads-usa, expect: same, weight: 2}
+    - {series: us-jobs-total, expect: same, min: 0.5}
+- id: ads-to-platforms
+  title: เงินจ้างบริษัทโฆษณาไปไหน
+  subject: us-jobs-advertising
+  hypotheses:
+  - id: platforms
+    name: ไปที่แพลตฟอร์มโฆษณาโดยตรง
+    signals:
+    - {series: revenue-meta, expect: up}
+    - {series: revenue-alphabet, expect: up}
+    - {series: revenue-reddit, expect: up, weight: 0.5}
+    - {series: revenue-trade-desk, expect: up, weight: 0.5}
+  - id: ai-tools
+    name: ใช้ AI ทำงานแทน
+    signals:
+    - {series: us-ai-use-professional, expect: up}
+    - {series: job-ads-us-marketing, expect: down}
+  - id: budget-cut
+    name: ธุรกิจลดงบ
+    signals:
+    - {series: us-demand-professional, expect: down}
+    - {series: us-business-total, expect: down}
+    - {series: us-revenue-index, expect: down}
+- id: department-stores
+  title: เงินที่เคยซื้อในห้างไปไหน
+  subject: us-retail-department
+  hypotheses:
+  - id: online
+    name: ย้ายไปซื้อออนไลน์
+    receivers: [us-retail-online]
+    signals:
+    - {series: us-retail-online, expect: up, weight: 2}
+    - {series: revenue-amazon, expect: up}
+    - {series: revenue-shopify, expect: up, weight: 0.5}
+  - id: experiences
+    name: ไปกับการกินและเที่ยวแทน
+    receivers: [us-retail-restaurants]
+    signals:
+    - {series: us-retail-restaurants, expect: up}
+    - {series: us-consumer-recreation, expect: up}
+    - {series: revenue-airbnb, expect: up, weight: 0.5}
+  - id: spending-less
+    name: คนใช้เงินน้อยลงทั้งหมด
+    signals:
+    - {series: us-retail-total, expect: down, weight: 2}
+    - {series: us-consumer-total, expect: down}
+- id: gold
+  title: เงินเข้ากองทุนทองคำเปลี่ยนเพราะอะไร
+  subject: fund-flow-gold
+  hypotheses:
+  - id: bitcoin
+    name: สลับกับบิตคอยน์
+    signals:
+    - {series: fund-flow-bitcoin, expect: opposite, weight: 2, min: 0.5}
+    - {series: cftc-bitcoin, expect: opposite}
+  - id: bonds
+    name: สลับกับพันธบัตรสหรัฐ
+    signals:
+    - {series: tic-net-wld-treas, expect: opposite, weight: 2}
+    - {series: us-buy-households-treasuries, expect: opposite}
+  - id: rates
+    name: ดอกเบี้ยและค่าเงินดอลลาร์
+    signals:
+    - {series: us-rate-10y, expect: opposite, min: 0.2}
+    - {series: fx-usd-eur, expect: opposite}
+  - id: price
+    name: คนซื้อขายตามราคา
+    signals:
+    - {series: price-gold, expect: same}
+- id: foreign-money
+  title: เงินต่างชาติเข้าสหรัฐเปลี่ยนเพราะอะไร
+  subject: tic-net-wld
+  parts: [tic-net-wld-treas, tic-net-wld-agcy, tic-net-wld-corp, tic-net-wld-eqty]
+  hypotheses:
+  - id: rates
+    name: ดอกเบี้ยสหรัฐ
+    signals:
+    - {series: us-rate-10y, expect: same, min: 0.2}
+    - {series: us-rate-3m, expect: same, min: 0.2}
+  - id: dollar
+    name: ค่าเงินดอลลาร์
+    signals:
+    - {series: fx-usd-eur, expect: same}
+    - {series: fx-usd-jpy, expect: same}
+  - id: emerging
+    name: สลับกับประเทศเกิดใหม่
+    signals:
+    - {series: usd-credit-emerging, expect: opposite, min: 1}
+- id: online-learning
+  title: เงินค่าเรียนเสริมที่ Chegg เคยได้ไปไหน
+  subject: revenue-chegg
+  hypotheses:
+  - id: ai-tools
+    name: นักเรียนใช้ AI แทน
+    signals:
+    - {series: us-ai-use-education, expect: up}
+  - id: rivals
+    name: ไปที่ผู้สอนออนไลน์รายอื่น
+    receivers: [revenue-coursera, revenue-duolingo]
+    signals:
+    - {series: revenue-coursera, expect: up}
+    - {series: revenue-duolingo, expect: up}
+  - id: spending-less
+    name: คนจ่ายค่าเรียนน้อยลงทั้งหมด
+    signals:
+    - {series: us-consumer-other-services, expect: down}
+    - {series: us-demand-education, expect: down}
