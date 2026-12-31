@@ -93,7 +93,9 @@ def check_registries(
                 bad.append(f"{s['id']}: {key} is empty")
         if s.get("rights") not in ("open", "attribution", "facts-only"):
             bad.append(f"{s['id']}: rights are not cleared")
-        if s.get("resale") is not (s.get("rights") != "facts-only"):
+        if not isinstance(s.get("resale"), bool) or (
+            s["resale"] and s["rights"] == "facts-only"
+        ):
             bad.append(f"{s['id']}: resale does not follow the rights")
         if not 0 < float(s.get("confidence", 0)) <= 1:
             bad.append(f"{s['id']}: confidence is outside 0-1")
@@ -236,6 +238,9 @@ def make_snapshot(
     flows: list[Flow] = []
     flow_rows: list[dict[str, Any]] = []
     states: dict[str, dict[str, Any]] = {}
+    carried: dict[
+        str, dict[str, Any]
+    ] = {}  # kept points are cut short, so their measures are kept too
     before = {s["id"]: s for s in (previous or {}).get("sources", [])}
     for name in rows:
         if name in good:
@@ -255,6 +260,7 @@ def make_snapshot(
             ]
             for r in kept:
                 series[r["id"]] = from_dict(r)
+                carried[r["id"]] = r["latest"]
             flow_rows += [
                 f for f in (previous or {}).get("flows", []) if f["source"] == name
             ]
@@ -264,7 +270,9 @@ def make_snapshot(
                 "error": failed.get(name, "not asked").split(":")[0],
             }
 
-    measures = {sid: analysis.measure(s) for sid, s in series.items()}
+    measures = {
+        sid: carried.get(sid) or analysis.measure(s) for sid, s in series.items()
+    }
     sure = {
         sid: analysis.confidence(s, float(rows[s.source]["confidence"]), today)
         for sid, s in series.items()
@@ -333,7 +341,7 @@ def make_snapshot(
         "refused": registry["refused"],
         "series": out_series,
         "flows": sorted(flow_rows, key=lambda f: f["id"]),
-        "assets": analysis.asset_rotation(measures),
+        "assets": analysis.asset_rotation(measures, series, today),
         "industries": analysis.industries(measures, series, today),
         "industry_measures": {
             k: name for k, (_, name) in analysis.INDUSTRY_MEASURES.items()

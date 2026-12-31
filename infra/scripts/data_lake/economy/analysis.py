@@ -163,54 +163,126 @@ def significant(
     return rows[:MAX_CHANGES]
 
 
-# asset: (name, money that went in, how funds are positioned, price or yield)
-ASSETS: dict[str, tuple[str, str, str, str]] = {
-    "cash": ("เงินสดและกองทุนตลาดเงิน", "us-buy-households-mmf", "", "us-rate-3m"),
+# asset: (name, who buys and the series of what they bought net, how funds are positioned, price or yield).
+# No publisher counts all buyers of an asset, so every direction names its buyer.
+ASSETS: dict[str, tuple[str, dict[str, str], str, str]] = {
+    "cash": (
+        "เงินสดและกองทุนตลาดเงิน",
+        {
+            "ครัวเรือนสหรัฐ": "us-buy-households-mmf",
+            "บริษัทสหรัฐ": "us-buy-companies-cash",
+            "ต่างชาติ": "us-buy-foreigners-mmf",
+        },
+        "",
+        "us-rate-3m",
+    ),
     "treasuries": (
         "พันธบัตรรัฐบาลสหรัฐ",
-        "tic-net-wld-treas",
+        {
+            "ต่างชาติ": "tic-net-wld-treas",
+            "ครัวเรือนสหรัฐ": "us-buy-households-treasuries",
+            "ธนาคารสหรัฐ": "us-buy-banks-treasuries",
+            "ธนาคารกลางสหรัฐ": "us-buy-central-bank-treasuries",
+        },
         "cftc-treasuries",
         "us-rate-10y",
     ),
-    "bonds": ("หุ้นกู้เอกชน", "tic-net-wld-corp", "", ""),
-    "stocks": ("หุ้นสหรัฐ", "us-buy-households-stocks", "cftc-stocks", ""),
-    "gold": ("ทองคำ", "fund-flow-gold", "cftc-gold", "price-gold"),
-    "silver": ("เงิน (โลหะ)", "fund-flow-silver", "cftc-silver", "price-silver"),
-    "bitcoin": ("บิตคอยน์", "fund-flow-bitcoin", "cftc-bitcoin", ""),
-    "ether": ("อีเธอร์", "fund-flow-ether", "cftc-ether", ""),
-    "usd": ("ดอลลาร์สหรัฐ", "", "cftc-usd", "fx-usd-eur"),
-    "oil": ("น้ำมัน", "", "cftc-oil", "price-oil"),
-    "copper": ("ทองแดง", "", "cftc-copper", "price-copper"),
-    "property": ("บ้านและที่ดินในสหรัฐ", "us-housing-investment", "", "home-price-usa"),
-    "credit": ("เงินกู้ของธุรกิจสหรัฐ", "us-borrow-business", "", ""),
+    "bonds": (
+        "หุ้นกู้เอกชนสหรัฐ",
+        {
+            "ต่างชาติ": "tic-net-wld-corp",
+            "ครัวเรือนสหรัฐ": "us-buy-households-bonds",
+            "กองทุนรวมสหรัฐ": "us-buy-mutual-funds-bonds",
+        },
+        "",
+        "",
+    ),
+    "stocks": (
+        "หุ้นสหรัฐ",
+        {
+            "ต่างชาติ": "tic-net-wld-eqty",
+            "ครัวเรือนสหรัฐ": "us-buy-households-stocks",
+            "กองทุนรวมสหรัฐ": "us-buy-mutual-funds-stocks",
+            "กองทุน ETF สหรัฐ": "us-buy-etfs-stocks",
+        },
+        "cftc-stocks",
+        "",
+    ),
+    "gold": ("ทองคำ", {"กองทุนทองคำสหรัฐ": "fund-flow-gold"}, "cftc-gold", "price-gold"),
+    "silver": (
+        "เงิน (โลหะ)",
+        {"กองทุนเงินสหรัฐ": "fund-flow-silver"},
+        "cftc-silver",
+        "price-silver",
+    ),
+    "bitcoin": (
+        "บิตคอยน์",
+        {"กองทุนบิตคอยน์สหรัฐ": "fund-flow-bitcoin"},
+        "cftc-bitcoin",
+        "",
+    ),
+    "ether": ("อีเธอร์", {"กองทุนอีเธอร์สหรัฐ": "fund-flow-ether"}, "cftc-ether", ""),
+    "usd": ("ดอลลาร์สหรัฐ", {}, "cftc-usd", "fx-usd-eur"),
+    "oil": ("น้ำมัน", {}, "cftc-oil", "price-oil"),
+    "copper": ("ทองแดง", {}, "cftc-copper", "price-copper"),
+    "property": ("บ้านในสหรัฐ", {}, "", "home-price-usa"),
+    "credit": (
+        "เงินกู้ของธุรกิจสหรัฐ",
+        {"ผู้ให้กู้ทั้งหมด": "us-borrow-business"},
+        "",
+        "",
+    ),
 }
 
 
-def asset_rotation(measures: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
-    """One row for each kind of asset: money in or out, positioning and price, each with its series."""
+def _direction(m: dict[str, Any]) -> str:
+    if m["value"] == 0:
+        return "flat"
+    way = "in" if m["value"] > 0 else "out"
+    ago = m["year_ago"]
+    if ago is None:
+        return way
+    if m["value"] * ago < 0:
+        return "turned-" + way
+    return way + ("-more" if abs(m["value"]) > abs(ago) else "-less")
+
+
+def asset_rotation(
+    measures: dict[str, dict[str, Any]], series: dict[str, Series], today: date
+) -> list[dict[str, Any]]:
+    """One row for each kind of asset: what each measured buyer did, positioning and price. Old figures are left out."""
+
+    def usable(sid: str) -> bool:
+        return sid in measures and is_fresh(series[sid], today)
+
     rows = []
-    for asset, (name, flow, position, price) in ASSETS.items():
-        ids = {"flow": flow, "position": position, "price": price}
-        found = {k: sid for k, sid in ids.items() if sid in measures}
-        if not found:
+    for asset, (name, buyers, position, price) in ASSETS.items():
+        flows = [
+            {"who": who, "series": sid, "direction": _direction(measures[sid])}
+            for who, sid in buyers.items()
+            if usable(sid)
+        ]
+        found = {
+            k: sid
+            for k, sid in (("position", position), ("price", price))
+            if usable(sid)
+        }
+        if not flows and not found:
             continue
-        direction = "unknown"
-        if "flow" in found:
-            m = measures[found["flow"]]
-            direction = "in" if m["value"] > 0 else "out" if m["value"] < 0 else "flat"
-            if m["year_ago"] is not None:
-                direction += (
-                    "-more"
-                    if abs(m["value"]) > abs(m["year_ago"])
-                    and m["value"] * m["year_ago"] > 0
-                    else ""
-                )
-                direction = (
-                    "turned-" + direction
-                    if m["value"] * m["year_ago"] < 0
-                    else direction
-                )
-        rows.append({"asset": asset, "name": name, "direction": direction, **found})
+        ways = {f["direction"].removeprefix("turned-").split("-")[0] for f in flows}
+        rows.append(
+            {
+                "asset": asset,
+                "name": name,
+                "direction": "unknown"
+                if not ways
+                else ways.pop()
+                if len(ways) == 1
+                else "mixed",
+                "flows": flows,
+                **found,
+            }
+        )
     return rows
 
 
@@ -358,14 +430,14 @@ def _ceiling(
         )
 
     moved = per_year(subject)
-    gains = [g for r in receivers if (g := per_year(r)) is not None]
-    if moved is None or moved >= 0 or not gains:
+    gained = {r: g for r in receivers if (g := per_year(r)) is not None}
+    if moved is None or moved >= 0 or not gained:
         return None  # only money that left can have gone to a receiver
-    share = sum(max(0.0, g) for g in gains) / -moved
+    share = sum(max(0.0, g) for g in gained.values()) / -moved
     if share <= 0:
         return None
     return {
-        "receivers": receivers,
+        "receivers": sorted(gained),
         "share": round(min(1.0, share) * 100, 1),
         "status": "estimated",
     }
@@ -422,6 +494,7 @@ def attribution(
             continue
         up = m["change"] > 0
         ends = period_end(m["period"])
+        small = m["change_unit"] == "%" and abs(m["change"]) < SMALL_CHANGE
         rows = []
         for h in case["hypotheses"]:
             if h.get("no_data"):
@@ -455,6 +528,8 @@ def attribution(
             verdict = "undecided"
             if covered < 0.5:
                 verdict = "untestable"
+            elif small:
+                verdict = "undecided"  # hardly anything changed, so there is nothing to explain
             elif score >= DECIDED:
                 verdict = "supported"
             elif score <= -DECIDED:
@@ -471,9 +546,9 @@ def attribution(
                     ),
                     "why": "",
                     "signals": signals,
-                    "ceiling": _ceiling(
-                        h.get("receivers", []), subject, measures, series
-                    ),
+                    "ceiling": None
+                    if small
+                    else _ceiling(h.get("receivers", []), subject, measures, series),
                 }
             )
         order = {"supported": 0, "undecided": 1, "contradicted": 2, "untestable": 3}
@@ -484,7 +559,7 @@ def attribution(
                 "title": case["title"],
                 "subject": subject,
                 "state": "up" if up else "down",
-                "small": m["change_unit"] == "%" and abs(m["change"]) < SMALL_CHANGE,
+                "small": small,
                 "parts": _parts(case.get("parts", []), subject, measures),
                 "hypotheses": rows,
                 "unidentified": "ไม่มีแหล่งใดตามเงินรายก้อนได้ จึงบอกสัดส่วนที่แน่นอนไม่ได้ ส่วนที่เหลืออาจเป็นการลดงบ ใช้หนี้ ราคาที่เปลี่ยน หรือกิจกรรมที่หายไปเฉย ๆ",

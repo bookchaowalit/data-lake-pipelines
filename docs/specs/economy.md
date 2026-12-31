@@ -46,15 +46,19 @@ it is not a second warehouse.
 
 ## How the figures are worked out
 
+- **One diagram, one period**: a holder without a figure for the newest period is left out and named in the note; a
+  running month is not averaged.
 - **Change**: the latest value against the same period a year before; per cent for amounts, points for shares and
   indexes, the unit itself for net flows that can be negative.
 - **Unusual**: that change against the last eight years of the same change, in standard deviations. From 2 it is
   reported. A quarter in which a company's revenue jumped far beyond its habit (`break`: a merger, a restated
   account) is shown but is no evidence.
 - **Confidence of a series**: publisher (0.6-0.95) × age (1, 0.8 or 0.5) × 0.8 when estimated.
+- **Asset rotation**: what each measured buyer bought net. No publisher counts every buyer, so each direction names its
+  buyer; when buyers disagree the asset is `mixed`. Building homes is not counted as money into property.
 - **Industry momentum**: the mean of `unusual` (cut at ±3) over jobs, job adverts, new businesses, demand and spending.
 - **Hypothesis**: each signal supports, contradicts, is flat, too old (ended more than 150 days before the change) or
-  missing. Score = weighted support minus contradiction; from ±0.4 there is a verdict, and at least half of the
+  missing. A subject that changed less than 1.5 % has nothing to explain and gets no verdict. Score = weighted support minus contradiction; from ±0.4 there is a verdict, and at least half of the
   weight must have data. Confidence never passes 0.6: things that move together are not yet a cause.
 - **Ceiling**: what the possible receivers gained, against what the subject lost. It is a most, not a share.
 

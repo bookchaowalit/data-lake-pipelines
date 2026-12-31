@@ -57,11 +57,29 @@ def _need(found: Any, what: str) -> None:
 def rolling(
     points: list[tuple[str, float]], size: int, scale: float = 1.0
 ) -> list[tuple[str, float]]:
-    """Sum of the last ``size`` observations at every point that has that many."""
+    """Sum of the last ``size`` months or quarters. A gap inside the window gives no sum, never a wrong one."""
+
+    def place(period: str) -> int:
+        year, part = period.split("-")
+        return (
+            int(year) * 4 + int(part[1])
+            if part.startswith("Q")
+            else int(year) * 12 + int(part)
+        )
+
     return [
         (points[i][0], sum(v for _, v in points[i - size + 1 : i + 1]) * scale)
         for i in range(size - 1, len(points))
+        if place(points[i][0]) - place(points[i - size + 1][0]) == size - 1
     ]
+
+
+def one_period(rows: list[tuple[str, Link]]) -> tuple[str, list[Link], str]:
+    """Only the links of the newest period: a holder that stopped reporting may not lend its old figure to a new diagram."""
+    period = max((p for p, _ in rows), default="")
+    late = sorted({f"{x.source} → {x.target}" for p, x in rows if p != period})
+    note = f" ไม่รวมรายการที่ยังไม่มีงวดนี้: {', '.join(late)}" if late else ""
+    return period, [x for p, x in rows if p == period], note
 
 
 # --- Federal Reserve: money stock -------------------------------------------------------------
@@ -217,8 +235,7 @@ def fed_z1(fetch: Fetch) -> Batch:
 
     out = Batch()
     note = "ซื้อสุทธิเฉลี่ย 4 ไตรมาสล่าสุด คิดเป็นต่อปี ไม่รวมกำไรขาดทุนจากราคา"
-    links: list[Link] = []
-    period = ""
+    found_links: list[tuple[str, Link]] = []
     for holder, (holder_name, assets) in Z1_HOLDERS.items():
         for asset, codes in assets.items():
             parts = [found[c] for c in codes.split()]
@@ -242,12 +259,16 @@ def fed_z1(fetch: Fetch) -> Batch:
                     tags=[asset, holder],
                 )
             )
-            period = max(period, points[-1][0])
-            value = points[-1][1]
+            last, value = points[-1]
             if value > 0:
-                links.append(Link(holder_name, f"ซื้อ {Z1_ASSETS[asset]}", value))
+                found_links.append(
+                    (last, Link(holder_name, f"ซื้อ {Z1_ASSETS[asset]}", value))
+                )
             elif value < 0:
-                links.append(Link(f"ขาย {Z1_ASSETS[asset]}", holder_name, -value))
+                found_links.append(
+                    (last, Link(f"ขาย {Z1_ASSETS[asset]}", holder_name, -value))
+                )
+    period, links, late = one_period(found_links)
     out.flows.append(
         Flow(
             "us-who-buys-what",
@@ -257,7 +278,8 @@ def fed_z1(fetch: Fetch) -> Batch:
             period,
             links,
             note
-            + " ซ้ายคือสิ่งที่ขายสุทธิ ขวาคือสิ่งที่ซื้อสุทธิ เงินเข้าออกของแต่ละกลุ่มไม่เท่ากัน เพราะมีเงินออมและเงินกู้ใหม่ด้วย",
+            + " ซ้ายคือสิ่งที่ขายสุทธิ ขวาคือสิ่งที่ซื้อสุทธิ เงินเข้าออกของแต่ละกลุ่มไม่เท่ากัน เพราะมีเงินออมและเงินกู้ใหม่ด้วย"
+            + late,
         )
     )
     for borrower, (code, borrower_name) in Z1_BORROWERS.items():
@@ -335,8 +357,7 @@ def us_tic(fetch: Fetch) -> Batch:
     _need(data.get(("All", "total")), "Grand Total")
     out = Batch()
     note = "ซื้อสุทธิรวม 12 เดือน แยกตามประเทศที่ฝากหลักทรัพย์ไว้ ซึ่งอาจไม่ใช่ประเทศของเจ้าของเงิน"
-    links = []
-    period = ""
+    found_links: list[tuple[str, Link]] = []
     for country, (iso, name) in {
         "All": ("WLD", "ต่างชาติทั้งหมด"),
         **TIC_COUNTRIES,
@@ -382,13 +403,13 @@ def us_tic(fetch: Fetch) -> Batch:
                     )
                 )
                 continue
-            period = max(period, yearly[-1][0])
-            value = yearly[-1][1]
+            last, value = yearly[-1]
             if value > 0:
-                links.append(Link(name, f"ซื้อ {asset_name}", value))
+                found_links.append((last, Link(name, f"ซื้อ {asset_name}", value)))
             elif value < 0:
-                links.append(Link(f"ขาย {asset_name}", name, -value))
+                found_links.append((last, Link(f"ขาย {asset_name}", name, -value)))
     _need(len(out.series) > 12, "countries")
+    period, links, late = one_period(found_links)
     out.flows.append(
         Flow(
             "foreign-into-us",
@@ -397,7 +418,7 @@ def us_tic(fetch: Fetch) -> Batch:
             "พันล้าน USD ใน 12 เดือน",
             period,
             links,
-            note,
+            note + late,
         )
     )
     return out
@@ -727,8 +748,7 @@ def bea(fetch: Fetch) -> Batch:
         (BEA_BUSINESS, "business-spending", "us-business", "ธุรกิจสหรัฐ"),
         (BEA_CONSUMER, "consumer-spending", "us-consumer", "ผู้บริโภคสหรัฐ"),
     ):
-        links = []
-        period = ""
+        found_links: list[tuple[str, Link]] = []
         for code, (key, name) in groups.items():
             points = clean(lines[code])
             out.series.append(
@@ -746,11 +766,16 @@ def bea(fetch: Fetch) -> Batch:
                     tags=["spending", key],
                 )
             )
-            period = max(period, points[-1][0])
             if (
                 key != "computers" and key != "info-equipment"
             ):  # both are inside equipment
-                links.append(Link(payer, name, points[-1][1]))
+                found_links.append((points[-1][0], Link(payer, name, points[-1][1])))
+        period, links, late = one_period(found_links)
+        whole = lines["A008RC" if groups is BEA_BUSINESS else "DPCERC"].get(period)
+        rest = (whole or 0) - sum(x.value for x in links)
+        if rest > 1:
+            links.append(Link(payer, "อื่น ๆ ที่ไม่ได้แยกไว้", rest))
+            late += " รายการอื่น ๆ คำนวณจากยอดรวมลบรายการที่แยก"
         out.flows.append(
             Flow(
                 f"{prefix}-spending",
@@ -759,7 +784,7 @@ def bea(fetch: Fetch) -> Batch:
                 unit,
                 period,
                 links,
-                "บัญชีรายได้ประชาชาติ ปรับฤดูกาลแล้ว ยังไม่หักเงินเฟ้อ",
+                "บัญชีรายได้ประชาชาติ ปรับฤดูกาลแล้ว ยังไม่หักเงินเฟ้อ" + late,
                 module=module,
             )
         )
@@ -1716,9 +1741,18 @@ INDEED_SECTORS = {
 
 def _by_month(
     rows: dict[str, dict[str, list[float]]],
+    digits: int = 2,
 ) -> dict[str, list[tuple[str, float]]]:
+    """Monthly means. The month that is still running is left out: one day of it is no month."""
+    running = f"{date.today():%Y-%m}"
     return {
-        k: clean({m: round(sum(v) / len(v), 2) for m, v in months.items()})
+        k: clean(
+            {
+                m: round(sum(v) / len(v), digits)
+                for m, v in months.items()
+                if m < running
+            }
+        )
         for k, months in rows.items()
     }
 
@@ -1857,6 +1891,10 @@ MTS_NAMES = {
     "General Government": "งานทั่วไปของรัฐ",
     "Energy": "พลังงาน",
     "Commerce and Housing Credit": "พาณิชย์และสินเชื่อบ้าน",
+    "Employment and General Retirement": "เงินสมทบประกันสังคม",
+    "Unemployment Insurance": "เงินสมทบว่างงาน",
+    "Other Retirement": "เงินสมทบบำนาญอื่น",
+    "Undistributed Offsetting Receipts": "รายรับที่ใช้หักรายจ่าย",
 }
 
 
@@ -1873,9 +1911,7 @@ def us_budget(fetch: Fetch) -> Batch:
             )
     _need(len(months) > 15, "rows")
     out = Batch()
-    links = []
-    period = ""
-    offsets = 0.0
+    found_links: list[tuple[str, Link]] = []
     note = "รวม 12 เดือนล่าสุด"
     for (kind, title), points in months.items():
         yearly = rolling(clean(points), 12)
@@ -1883,8 +1919,7 @@ def us_budget(fetch: Fetch) -> Batch:
             continue
         name = MTS_NAMES.get(title, title)
         key = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
-        period = max(period, yearly[-1][0])
-        value = yearly[-1][1]
+        last, value = yearly[-1]
         if kind == "F":
             out.series.append(
                 Series(
@@ -1903,17 +1938,16 @@ def us_budget(fetch: Fetch) -> Batch:
                 )
             )
             if value > 0:
-                links.append(Link("รัฐบาลสหรัฐ", name, value))
-            else:
-                offsets -= value
+                found_links.append((last, Link("รัฐบาลสหรัฐ", name, value)))
+            elif value < 0:
+                found_links.append((last, Link(f"หักลบ: {name}", "รัฐบาลสหรัฐ", -value)))
         elif value > 0:
-            links.append(Link(name, "รัฐบาลสหรัฐ", value))
-    if offsets > 0:
-        links.append(Link("รายการหักลบของรัฐ", "รัฐบาลสหรัฐ", offsets))
+            found_links.append((last, Link(name, "รัฐบาลสหรัฐ", value)))
+    period, links, late = one_period(found_links)
     received = sum(x.value for x in links if x.target == "รัฐบาลสหรัฐ")
     spent = sum(x.value for x in links if x.source == "รัฐบาลสหรัฐ")
     if spent > received:
-        links.append(Link("กู้เพิ่ม (ขาดดุล)", "รัฐบาลสหรัฐ", spent - received))
+        links.append(Link("ส่วนที่จ่ายเกินรายรับ (ขาดดุล)", "รัฐบาลสหรัฐ", spent - received))
     out.flows.append(
         Flow(
             "us-government-budget",
@@ -1922,7 +1956,7 @@ def us_budget(fetch: Fetch) -> Batch:
             "พันล้าน USD ใน 12 เดือน",
             period,
             links,
-            note + " เงินกู้เพิ่มคำนวณจากรายจ่ายลบรายรับ",
+            note + " ส่วนขาดดุลคำนวณจากรายจ่ายลบรายรับ" + late,
             module="government-spending",
         )
     )
@@ -2026,8 +2060,7 @@ def currencies(fetch: Fetch) -> Batch:
         for code, value in rates.items():
             lines[code][day[:7]].append(float(value))
     out = Batch()
-    for code, months in lines.items():
-        points = clean({m: round(sum(v) / len(v), 5) for m, v in months.items()})
+    for code, points in _by_month(lines, 5).items():
         out.series.append(
             Series(
                 f"fx-usd-{code.lower()}",

@@ -11,7 +11,7 @@ import sys
 import tempfile
 import unittest
 import zipfile
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -143,9 +143,26 @@ class Numbers(unittest.TestCase):
         self.assertEqual(sources.quarters(facts), {"2025-Q1": 10})
 
     def test_rolling(self):
+        points = [("2026-01", 1), ("2026-02", 2), ("2026-03", 3)]
+        self.assertEqual(sources.rolling(points, 2), [("2026-02", 3), ("2026-03", 5)])
+
+    def test_a_gap_gives_no_sum(self):
+        points = [("2026-01", 1), ("2026-02", 1), ("2026-04", 1), ("2026-05", 1)]
+        self.assertEqual(sources.rolling(points, 2), [("2026-02", 2), ("2026-05", 2)])
         self.assertEqual(
-            sources.rolling([("a", 1), ("b", 2), ("c", 3)], 2), [("b", 3), ("c", 5)]
+            sources.rolling([("2025-Q4", 1), ("2026-Q1", 2)], 2), [("2026-Q1", 3)]
         )
+
+    def test_a_late_reporter_stays_out_of_the_diagram(self):
+        rows = [("2026-10", Link("a", "b", 5)), ("2026-08", Link("c", "b", 9))]
+        period, links, note = sources.one_period(rows)
+        self.assertEqual((period, [x.source for x in links]), ("2026-10", ["a"]))
+        self.assertIn("c → b", note)
+
+    def test_the_running_month_is_left_out(self):
+        running = f"{date.today():%Y-%m}"
+        found = sources._by_month({"x": {"2020-01": [1.0, 2.0], running: [9.0]}})
+        self.assertEqual(found, {"x": [("2020-01", 1.5)]})
 
 
 class Change(unittest.TestCase):
@@ -247,6 +264,20 @@ class Attribution(unittest.TestCase):
         large = line("r", [10.0] * 12 + [900.0] * 12)
         self.assertEqual(self.judge(c, large)["hypotheses"][0]["ceiling"]["share"], 100)
 
+    def test_hardly_any_change_has_no_cause(self):
+        self.fell = line("s", [100.0] * 12 + [99.5] * 12)
+        c = case()
+        c["hypotheses"][0]["receivers"] = ["ai"]
+        r = self.judge(c)
+        self.assertTrue(r["small"])
+        h = r["hypotheses"][0]
+        self.assertEqual((h["verdict"], h["ceiling"]), ("undecided", None))
+
+    def test_a_receiver_that_did_not_count_is_not_named(self):
+        c = case()
+        c["hypotheses"][0]["receivers"] = ["ai", "gone"]
+        self.assertEqual(self.judge(c)["hypotheses"][0]["ceiling"]["receivers"], ["ai"])
+
     def test_nothing_left_so_no_ceiling(self):
         self.fell = line("s", [80.0] * 12 + [100.0] * 12)
         c = case()
@@ -260,6 +291,39 @@ class Attribution(unittest.TestCase):
         self.assertEqual((parts["total"], parts["rest"]), (-20, -1))
         self.assertEqual([r["change"] for r in parts["rows"]], [-15, -4])
         self.assertIsNone(self.judge(case(parts=["a", "gone"]), a)["parts"])
+
+
+class Rotation(unittest.TestCase):
+    def rows(self, *series: Series, today: date = TODAY) -> dict:
+        by_id = {s.id: s for s in series}
+        found = {k: analysis.measure(s) for k, s in by_id.items()}
+        rows = analysis.asset_rotation(found, by_id, today)
+        return {r["asset"]: r for r in rows}
+
+    def flow(self, sid: str, before: float, now: float) -> Series:
+        return line(
+            sid, [before] * 12 + [now] * 12, kind="flow", unit="พันล้าน USD ใน 12 เดือน"
+        )
+
+    def test_every_direction_names_its_buyer(self):
+        foreign = self.flow("tic-net-wld-eqty", 900, 400)
+        home = self.flow("us-buy-households-stocks", 100, -50)
+        row = self.rows(foreign, home)["stocks"]
+        self.assertEqual(row["direction"], "mixed")
+        self.assertEqual(
+            [(f["who"], f["direction"]) for f in row["flows"]],
+            [("ต่างชาติ", "in-less"), ("ครัวเรือนสหรัฐ", "turned-out")],
+        )
+
+    def test_building_homes_is_not_money_into_property(self):
+        built = self.flow("us-housing-investment", 900, 1000)
+        price = line("home-price-usa", [100.0] * 24)
+        row = self.rows(built, price)["property"]
+        self.assertEqual((row["direction"], row["flows"]), ("unknown", []))
+
+    def test_an_old_figure_gives_no_direction(self):
+        old = self.flow("fund-flow-gold", 1, 2)
+        self.assertNotIn("gold", self.rows(old, today=date(2028, 1, 1)))
 
 
 class Registries(unittest.TestCase):
@@ -323,6 +387,25 @@ class Snapshot(unittest.TestCase):
         self.assertEqual((state["bls"], state["fed-h6"]), ("stale", "ok"))
         self.assertIn("us-jobs-total", {s["id"] for s in second["series"]})
         self.assertEqual([f["id"] for f in second["flows"]], ["f"])
+
+    def test_a_failed_source_keeps_how_unusual_it_was(self):
+        good = batches()
+        week = date(2022, 1, 3)
+        points = [
+            (str(week + timedelta(days=7 * i)), 50 + (i * 7 % 11) + i / 50)
+            for i in range(260)
+        ]
+        weekly = line("us-weekly", [1, 2], freq="W", kind="level")
+        weekly.points = points
+        good["bls"].series.append(weekly)
+        first = self.make(good)
+        before = {s["id"]: s["latest"] for s in first["series"]}
+        self.assertIsNotNone(before["us-weekly"]["unusual"])
+        del good["bls"]
+        after = {
+            s["id"]: s["latest"] for s in self.make(good, previous=first)["series"]
+        }
+        self.assertEqual(after["us-weekly"], before["us-weekly"])
 
     def test_checks_refuse_invented_flows(self):
         snap = self.make(batches())
