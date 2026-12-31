@@ -351,6 +351,17 @@ class Rotation(unittest.TestCase):
         row = self.rows(built, price)["property"]
         self.assertEqual((row["direction"], row["flows"]), ("unknown", []))
 
+    def test_oil_and_dollar_funds_and_home_loans_have_a_direction(self):
+        rows = self.rows(
+            self.flow("fund-flow-oil", 1, -2),
+            self.flow("fund-flow-usd", 1, 2),
+            self.flow("us-borrow-homes", 300, 200),
+        )
+        self.assertEqual(
+            {k: r["direction"] for k, r in rows.items()},
+            {"oil": "out", "usd": "in", "property": "in"},
+        )
+
     def test_an_old_figure_gives_no_direction(self):
         old = self.flow("fund-flow-gold", 1, 2)
         self.assertNotIn("gold", self.rows(old, today=date(2028, 1, 1)))
@@ -510,6 +521,36 @@ class Readers(unittest.TestCase):
             z.writestr("csv/x.csv", "date,FA153020005.Q\n2026:Q3,5\n")
         with self.assertRaises(SourceError):
             sources.fed_z1(lambda url, body=None: buffer.getvalue())
+
+    def thai(self, url, body=None):
+        self.assertEqual(url, sources.TPSO_URL)
+        return json.dumps(
+            [
+                {"type": kind, "commodityCode": code, "year": body["year"],
+                 "month": m, "yearBase": base, "index": 100 + m}
+                for code in sources.TPSO_GROUPS
+                for kind, base, m in (("TG", 2566, 1), ("TG", 2566, 2), ("SS", 2566, 3), ("TG", 2562, 4))
+            ]
+        ).encode()  # fmt: skip
+
+    def test_thai_prices_use_our_calendar_and_one_base_year(self):
+        found = sources.thai_prices(self.thai).series
+        self.assertEqual(len(found), len(sources.TPSO_GROUPS))
+        self.assertTrue(all(s.entity == "THA" and s.source == "tpso" for s in found))
+        self.assertEqual({p[-2:] for p, _ in found[0].points}, {"01", "02"})
+        self.assertLessEqual(found[0].points[-1][0][:4], str(date.today().year))
+
+    def test_thai_prices_need_every_group(self):
+        def short(url, body=None):
+            rows = json.loads(self.thai(url, body))
+            return json.dumps(
+                [r for r in rows if r["commodityCode"] != "12000"]
+            ).encode()
+
+        with self.assertRaises(SourceError):
+            sources.thai_prices(short)
+        with self.assertRaises(SourceError):
+            sources.thai_prices(lambda url, body=None: b'{"message": "x"}')
 
     def test_net_position(self):
         row = {"l": "30", "s": "10", "open_interest_all": "200"}

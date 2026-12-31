@@ -198,6 +198,7 @@ Z1_BORROWERS = {
     "business": ("FA144104005", "ธุรกิจ"),
     "federal": ("FA314104005", "รัฐบาลกลางสหรัฐ"),
     "states": ("FA214104005", "รัฐและท้องถิ่น"),
+    "homes": ("FA153165105", "ครัวเรือน (สินเชื่อที่มีบ้านค้ำ)"),
 }
 
 
@@ -1210,15 +1211,20 @@ TRUSTS: dict[int, tuple[str, str]] = {
     1588489: ("bitcoin", "Grayscale Bitcoin Trust"),
     1852317: ("bitcoin", "Fidelity Bitcoin Fund"),
     2000638: ("ether", "iShares Ethereum Trust"),
+    1327068: ("oil", "United States Oil Fund"),
+    1383151: ("usd", "Invesco DB US Dollar Index Bullish Fund"),
 }
 TRUST_NET = "TemporaryEquityIssuePeriodIncreaseOrDecrease"
 TRUST_IN = (
     "StockIssuedDuringPeriodValueNewIssues",
     "TemporaryEquityStockIssuedDuringPeriodValueNewIssues",
+    "PartnersCapitalAccountContributions",
 )
 TRUST_OUT = (
     "StockRepurchasedAndRetiredDuringPeriodValue",
     "StockRedeemedOrCalledDuringPeriodValue",
+    "PartnersCapitalAccountRedemptions",
+    "PaymentsForRepurchaseOfCommonStock",
 )
 
 
@@ -1359,6 +1365,8 @@ def sec(fetch: Fetch) -> Batch:
         "silver": "เงิน (โลหะ)",
         "bitcoin": "บิตคอยน์",
         "ether": "อีเธอร์",
+        "oil": "น้ำมัน",
+        "usd": "ที่ถือดอลลาร์",
     }
     for asset, funds in totals.items():
         shared = set.intersection(*(set(f) for f in funds))
@@ -2236,6 +2244,72 @@ def npm(fetch: Fetch) -> Batch:
     return out
 
 
+# --- Thailand: consumer prices of the Ministry of Commerce ----------------------------------------
+
+TPSO_URL = "https://index-api.tpso.go.th/OpenApi/Cpig/Month"
+TPSO_BASE = 2566  # base year of the index, in the Thai calendar (2023)
+TPSO_YEARS = 7
+TPSO_GROUPS = {
+    "00000": ("all", "ทุกรายการ"),
+    "93000": ("core", "ไม่รวมอาหารสดและพลังงาน"),
+    "11000": ("food-home", "อาหารปรุงที่บ้าน"),
+    "12000": ("food-ready", "อาหารสำเร็จรูป"),
+    "20000": ("clothes", "เสื้อผ้าและรองเท้า"),
+    "30000": ("housing", "ที่อยู่อาศัย"),
+    "40000": ("health", "การรักษาและของใช้ส่วนตัว"),
+    "50000": ("transport", "เดินทาง ขนส่ง และสื่อสาร"),
+    "61000": ("entertainment", "บันเทิงและการอ่าน"),
+    "62000": ("education", "การศึกษา"),
+}
+
+
+def thai_prices(fetch: Fetch) -> Batch:
+    """One answer covers one Thai calendar year. Prices only: they do not say how much people bought."""
+    points: dict[str, dict[str, float]] = defaultdict(dict)
+    this_year = date.today().year + 543
+    for year in range(this_year - TPSO_YEARS, this_year + 1):
+        rows = as_json(
+            fetch(
+                TPSO_URL,
+                {
+                    "yearBase": TPSO_BASE,
+                    "year": year,
+                    "type": "TG",
+                    "commodities": list(TPSO_GROUPS),
+                },
+            )
+        )
+        if not isinstance(rows, list):
+            raise SourceError("answer is not a list of prices")
+        for r in rows:
+            code, value = str(r.get("commodityCode")), number(r.get("index"))
+            asked = r.get("type") == "TG" and r.get("yearBase") == TPSO_BASE
+            if asked and r.get("year") == year and code in TPSO_GROUPS and value:
+                points[code][f"{year - 543}-{int(r['month']):02d}"] = value
+    missing = sorted(TPSO_GROUPS.keys() - points.keys())
+    if missing:
+        raise SourceError(f"groups missing: {' '.join(missing[:5])}")
+    return Batch(
+        [
+            Series(
+                f"th-price-{key}",
+                "tpso",
+                f"ราคาที่คนไทยจ่าย: {name}",
+                "consumer-spending",
+                "country",
+                "THA",
+                "ดัชนี (2023 = 100)",
+                "M",
+                "level",
+                clean(points[code]),
+                note="ดัชนีราคาผู้บริโภคทั้งประเทศ บอกว่าราคาเปลี่ยนเท่าไร ไม่ได้บอกว่าคนซื้อมากขึ้นหรือน้อยลง",
+                tags=["prices", "thailand"],
+            )
+            for code, (key, name) in TPSO_GROUPS.items()
+        ]
+    )
+
+
 COLLECTORS: dict[str, Callable[[Fetch], Batch]] = {
     "fed-h6": fed_h6,
     "fed-z1": fed_z1,
@@ -2258,4 +2332,5 @@ COLLECTORS: dict[str, Callable[[Fetch], Batch]] = {
     "hacker-news": hn_hiring,
     "wikimedia": wikipedia,
     "npm": npm,
+    "tpso": thai_prices,
 }

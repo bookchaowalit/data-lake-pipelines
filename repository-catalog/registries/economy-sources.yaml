@@ -7,7 +7,7 @@
 #   rights        open (reuse and resale allowed) | attribution (allowed when the publisher is named)
 #                 | facts-only (we keep counts and dates, never the content; ask before selling)
 #   resale        true when a public or paid product may show the figures; false also while the terms are not read in full
-#                 (bis: the terms page refuses this machine; world-bank-prices: some prices come from other data sellers)
+#                 (tpso: the catalog names the licence but gives no full text; bis: the terms page refuses this machine; world-bank-prices: some prices come from other data sellers)
 #   cadence       how often the publisher changes the data
 # `refused` lists the sources we looked at and do not use, with the reason. `missing` says what no free source gives us.
 schema_version: data-lake-pipelines.economy-sources.v1
@@ -34,6 +34,7 @@ sources:
 - {id: hacker-news, name: 'Monthly hiring threads of Hacker News (counts only)', publisher: Hacker News through Algolia, home: 'https://hn.algolia.com/api', confidence: 0.6, rights: facts-only, licence: 'No open licence: counts and dates only', licence_url: 'https://hn.algolia.com/api', resale: false, attribution: 'Counts from Hacker News threads', cadence: monthly}
 - {id: wikimedia, name: 'Article page views', publisher: Wikimedia Foundation, home: 'https://doc.wikimedia.org/generated-data-platform/aqs/analytics-api/', confidence: 0.6, rights: open, licence: CC0 1.0, licence_url: 'https://doc.wikimedia.org/generated-data-platform/aqs/analytics-api/documentation/access-policy.html', resale: true, attribution: 'Source: Wikimedia Analytics API', cadence: daily}
 - {id: npm, name: 'Package download counts', publisher: npm, home: 'https://github.com/npm/registry/blob/main/docs/download-counts.md', confidence: 0.6, rights: facts-only, licence: 'No open licence: counts only', licence_url: 'https://docs.npmjs.com/policies/open-source-terms', resale: false, attribution: 'Counts from the npm registry', cadence: daily}
+- {id: tpso, name: 'Consumer price index of Thailand (CPIG)', publisher: 'Trade Policy and Strategy Office, Ministry of Commerce, Thailand', home: 'https://tpso.gdcatalog.go.th/dataset/tpso_data_61', confidence: 0.95, rights: open, licence: 'Open Data Common (Thai government data catalog)', licence_url: 'https://tpso.gdcatalog.go.th/dataset/tpso_data_61', resale: false, attribution: 'Source: Trade Policy and Strategy Office, Ministry of Commerce, Thailand', cadence: monthly}
 refused:
 - {name: FRED, why: 'Terms of many series belong to others; every figure we need comes from its first publisher instead'}
 - {name: DefiLlama, why: 'Personal, non-commercial use only; no copying'}
@@ -46,6 +47,8 @@ refused:
 - {name: 'SEC Form D and filing texts', why: 'www.sec.gov answers 403 to our reader; only data.sec.gov is open to it'}
 - {name: 'Upwork, Fiverr and other marketplaces (pages)', why: 'Terms forbid scraping; only the accounts they file are used'}
 - {name: 'Crunchbase, PitchBook, CB Insights', why: 'Paid; not bought without the owner''s yes'}
+- {name: 'Thai Revenue Department, monthly tax receipts', why: 'The file of fiscal year 2568 repeats 2567 almost line by line, so no year-on-year change can be trusted (read 2026-12-31)'}
+- {name: 'TPSO consumer confidence survey', why: 'Its server sends an incomplete certificate chain; we do not switch the check off'}
 missing:
 - {module: startup-vc, what: 'เงินที่กองทุนร่วมลงทุนใส่ในแต่ละธุรกิจ', why: 'ไม่มีแหล่งฟรีที่ใช้ได้ถูกต้อง ใช้จำนวนกิจการเปิดใหม่แทน'}
 - {module: freelance-economy, what: 'ยอดจ้างงานรายหมวดในแต่ละเว็บ และเว็บที่ไม่อยู่ในตลาดหุ้น', why: 'เว็บไม่เปิดข้อมูล และห้ามดึงจากหน้าเว็บ'}
@@ -53,5 +56,5 @@ missing:
 - {module: asset-rotation, what: 'ราคาหุ้นและคริปโตรายวัน', why: 'แหล่งฟรีไม่ให้เก็บหรือแสดงต่อ ใช้เงินเข้าออกกองทุนและการถือสัญญาแทน'}
 - {module: sector-rotation, what: 'เงินเข้าออกกองทุนรายกลุ่มธุรกิจ', why: 'ไม่มีแหล่งฟรีที่ให้ใช้ต่อ ใช้การถือสัญญาของกองทุนและตัวเลขจริงของแต่ละกลุ่มแทน'}
 - {module: global-trade, what: 'การค้ารายสินค้าระหว่างคู่ประเทศ', why: 'สิทธิ์ใช้ข้อมูลของ UN ห้ามส่งต่อ'}
-- {module: consumer-spending, what: 'การใช้จ่ายรายเดือนของไทย', why: 'ยังไม่ได้ต่อแหล่งข้อมูลไทย'}
+- {module: consumer-spending, what: 'การใช้จ่ายรายเดือนของไทย', why: 'มีแต่ราคาที่คนไทยจ่าย ยอดซื้อจริงรอดัชนีค้าปลีกของธนาคารแห่งประเทศไทย เว็บปิดปรับปรุงถึง 4 มกราคม 2027'}
 - {module: government-spending, what: 'งบจัดซื้อของรัฐไทย', why: 'มีอยู่แล้วในชุด gov-procurement ของคลังข้อมูลเดียวกัน ไม่ดึงซ้ำ'}
