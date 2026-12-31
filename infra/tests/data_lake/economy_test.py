@@ -351,6 +351,17 @@ class Rotation(unittest.TestCase):
         row = self.rows(built, price)["property"]
         self.assertEqual((row["direction"], row["flows"]), ("unknown", []))
 
+    def test_oil_and_dollar_funds_and_home_loans_have_a_direction(self):
+        rows = self.rows(
+            self.flow("fund-flow-oil", 1, -2),
+            self.flow("fund-flow-usd", 1, 2),
+            self.flow("us-borrow-homes", 300, 200),
+        )
+        self.assertEqual(
+            {k: r["direction"] for k, r in rows.items()},
+            {"oil": "out", "usd": "in", "property": "in"},
+        )
+
     def test_an_old_figure_gives_no_direction(self):
         old = self.flow("fund-flow-gold", 1, 2)
         self.assertNotIn("gold", self.rows(old, today=date(2028, 1, 1)))
@@ -510,6 +521,98 @@ class Readers(unittest.TestCase):
             z.writestr("csv/x.csv", "date,FA153020005.Q\n2026:Q3,5\n")
         with self.assertRaises(SourceError):
             sources.fed_z1(lambda url, body=None: buffer.getvalue())
+
+    def thai(self, url, body=None):
+        self.assertEqual(url, sources.TPSO_URL)
+        return json.dumps(
+            [
+                {"type": kind, "commodityCode": code, "year": body["year"],
+                 "month": m, "yearBase": base, "index": 100 + m}
+                for code in sources.TPSO_GROUPS
+                for kind, base, m in (("TG", 2566, 1), ("TG", 2566, 2), ("SS", 2566, 3), ("TG", 2562, 4))
+            ]
+        ).encode()  # fmt: skip
+
+    def test_thai_prices_use_our_calendar_and_one_base_year(self):
+        found = sources.thai_prices(self.thai).series
+        self.assertEqual(len(found), len(sources.TPSO_GROUPS))
+        self.assertTrue(all(s.entity == "THA" and s.source == "tpso" for s in found))
+        self.assertEqual({p[-2:] for p, _ in found[0].points}, {"01", "02"})
+        year = date.today().year
+        self.assertEqual(found[0].points[0][0], f"{year - sources.TPSO_YEARS}-01")
+        self.assertTrue(found[0].points[-1][0] <= f"{year}-02")
+        self.assertIn((f"{year - 1}-02", 102.0), found[0].points)
+
+    def test_thai_prices_need_every_group(self):
+        def short(url, body=None):
+            rows = json.loads(self.thai(url, body))
+            return json.dumps(
+                [r for r in rows if r["commodityCode"] != "12000"]
+            ).encode()
+
+        with self.assertRaises(SourceError):
+            sources.thai_prices(short)
+        with self.assertRaises(SourceError):
+            sources.thai_prices(lambda url, body=None: b'{"message": "x"}')
+
+    def fund(
+        self, cik_of: int = 1327068, name: str = "oil", **tags: float
+    ) -> list[sources.Series]:
+        """One fund with these figures in every quarter; every other company files revenue only."""
+        ends = [("01-01", "03-31"), ("04-01", "06-30"), ("07-01", "09-30")]
+
+        def facts(fetch, cik):
+            wanted = tags if cik == cik_of else {sources.REVENUE_TAGS[0]: 1e9}
+            return {
+                tag: [
+                    {
+                        "start": f"{y}-{a}",
+                        "end": f"{y}-{b}",
+                        "val": v,
+                        "filed": f"{y}-12-01",
+                    }
+                    for y in (2023, 2024, 2025)
+                    for a, b in ends
+                ]
+                for tag, v in wanted.items()
+            }
+
+        with mock.patch.object(sources, "_facts", facts):
+            found = sources.sec(lambda url, body=None: b"").series
+        return [s for s in found if s.id == f"fund-flow-{name}"]
+
+    def test_partnership_fund_is_money_in_less_money_out(self):
+        (oil,) = self.fund(
+            PartnersCapitalAccountContributions=5e9,
+            PartnersCapitalAccountRedemptions=7e9,
+        )
+        self.assertEqual({v for _, v in oil.points}, {-2.0})
+        self.assertIn("สัญญาล่วงหน้า", oil.note)
+
+    def test_the_earlier_tag_wins(self):
+        (oil,) = self.fund(
+            StockIssuedDuringPeriodValueNewIssues=4e9,
+            PartnersCapitalAccountContributions=9e9,
+            StockRepurchasedAndRetiredDuringPeriodValue=1e9,
+            PaymentsForRepurchaseOfCommonStock=8e9,
+        )
+        self.assertEqual({v for _, v in oil.points}, {3.0})
+
+    def test_dollar_fund_files_redemptions_as_cash(self):
+        (usd,) = self.fund(
+            1383151,
+            "usd",
+            StockIssuedDuringPeriodValueNewIssues=2e9,
+            PaymentsForRepurchaseOfCommonStock=3e9,
+        )
+        self.assertEqual({v for _, v in usd.points}, {-1.0})
+
+    def test_money_in_alone_is_no_flow(self):
+        self.assertEqual(self.fund(PartnersCapitalAccountContributions=5e9), [])
+        cash = {
+            "PaymentsForRepurchaseOfCommonStock": 1e9
+        }  # only the dollar fund files so
+        self.assertEqual(self.fund(PartnersCapitalAccountContributions=5e9, **cash), [])
 
     def test_net_position(self):
         row = {"l": "30", "s": "10", "open_interest_all": "200"}

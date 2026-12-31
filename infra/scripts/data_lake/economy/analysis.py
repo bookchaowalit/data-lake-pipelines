@@ -226,10 +226,20 @@ ASSETS: dict[str, tuple[str, dict[str, str], str, str]] = {
         "",
     ),
     "ether": ("อีเธอร์", {"กองทุนอีเธอร์สหรัฐ": "fund-flow-ether"}, "cftc-ether", ""),
-    "usd": ("ดอลลาร์สหรัฐ", {}, "cftc-usd", "fx-usd-eur"),
-    "oil": ("น้ำมัน", {}, "cftc-oil", "price-oil"),
+    "usd": (
+        "ดอลลาร์สหรัฐ",
+        {"กองทุนดอลลาร์สหรัฐ": "fund-flow-usd"},
+        "cftc-usd",
+        "fx-usd-eur",
+    ),
+    "oil": ("น้ำมัน", {"กองทุนน้ำมันสหรัฐ": "fund-flow-oil"}, "cftc-oil", "price-oil"),
     "copper": ("ทองแดง", {}, "cftc-copper", "price-copper"),
-    "property": ("บ้านในสหรัฐ", {}, "", "home-price-usa"),
+    "property": (
+        "หนี้บ้านในสหรัฐ",
+        {"ผู้ให้กู้ (หนี้ที่มีบ้านค้ำ ไม่ใช่เงินซื้อบ้านทั้งหมด)": "us-borrow-homes"},
+        "",
+        "home-price-usa",
+    ),
     "credit": (
         "เงินกู้ของธุรกิจสหรัฐ",
         {"ผู้ให้กู้ทั้งหมด": "us-borrow-business"},

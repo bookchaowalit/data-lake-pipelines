@@ -37,6 +37,7 @@ HOSTS = frozenset(
         "hn.algolia.com",
         "wikimedia.org",
         "api.npmjs.org",
+        "index-api.tpso.go.th",
     }
 )
 USER_AGENT = "solo-empire-data-pipeline/1.0"
