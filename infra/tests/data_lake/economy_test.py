@@ -555,12 +555,14 @@ class Readers(unittest.TestCase):
         with self.assertRaises(SourceError):
             sources.thai_prices(lambda url, body=None: b'{"message": "x"}')
 
-    def fund(self, **tags: float) -> list[sources.Series]:
-        """The oil fund with these figures in every quarter; every other company files revenue only."""
+    def fund(
+        self, cik_of: int = 1327068, name: str = "oil", **tags: float
+    ) -> list[sources.Series]:
+        """One fund with these figures in every quarter; every other company files revenue only."""
         ends = [("01-01", "03-31"), ("04-01", "06-30"), ("07-01", "09-30")]
 
         def facts(fetch, cik):
-            wanted = tags if cik == 1327068 else {sources.REVENUE_TAGS[0]: 1e9}
+            wanted = tags if cik == cik_of else {sources.REVENUE_TAGS[0]: 1e9}
             return {
                 tag: [
                     {
@@ -577,7 +579,7 @@ class Readers(unittest.TestCase):
 
         with mock.patch.object(sources, "_facts", facts):
             found = sources.sec(lambda url, body=None: b"").series
-        return [s for s in found if s.id == "fund-flow-oil"]
+        return [s for s in found if s.id == f"fund-flow-{name}"]
 
     def test_partnership_fund_is_money_in_less_money_out(self):
         (oil,) = self.fund(
@@ -595,6 +597,15 @@ class Readers(unittest.TestCase):
             PaymentsForRepurchaseOfCommonStock=8e9,
         )
         self.assertEqual({v for _, v in oil.points}, {3.0})
+
+    def test_dollar_fund_files_redemptions_as_cash(self):
+        (usd,) = self.fund(
+            1383151,
+            "usd",
+            StockIssuedDuringPeriodValueNewIssues=2e9,
+            PaymentsForRepurchaseOfCommonStock=3e9,
+        )
+        self.assertEqual({v for _, v in usd.points}, {-1.0})
 
     def test_money_in_alone_is_no_flow(self):
         self.assertEqual(self.fund(PartnersCapitalAccountContributions=5e9), [])
