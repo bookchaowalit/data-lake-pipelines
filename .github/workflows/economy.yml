@@ -1,0 +1,61 @@
+# Economy warehouse: official statistics, filings and open indexes → Bronze + one snapshot (spec: docs/specs/economy.md).
+#
+# Public repository: GitHub-hosted runner, public log. The run prints counts, source ids and error types only.
+# The snapshot holds public figures with their licence, no private data; the private side fetches the artifact, joins it
+# with its own businesses and raises the alarm when no fresh snapshot arrives for three days.
+name: Economy warehouse (Bronze + snapshot)
+
+on:
+  schedule:
+    - cron: "20 1 * * *" # 08:20 Asia/Bangkok
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: economy
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+
+      - name: Install runtime from uv.lock
+        run: |
+          python -m pip install --disable-pip-version-check uv==0.13.13
+          uv sync --frozen --no-dev
+
+      - name: Read the sources, store the points, build the snapshot
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.JOB_DATA_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.JOB_DATA_R2_SECRET_ACCESS_KEY }}
+          DATA_LAKE_S3_ENDPOINT: ${{ secrets.JOB_DATA_S3_ENDPOINT }}
+          AWS_ENDPOINT_URL: ${{ secrets.JOB_DATA_S3_ENDPOINT }}
+          AWS_DEFAULT_REGION: auto
+          DATA_LAKE_CLOUD_WRITE_ENABLED: "true"
+          SOLO_EMPIRE_DATA_LAKE_URI: ${{ secrets.JOB_DATA_LAKE_URI }}
+        run: |
+          code=0
+          .venv/bin/python infra/scripts/data_lake/economy/build.py --require-cloud --out economy.json \
+            > "$RUNNER_TEMP/report.json" 2> "$RUNNER_TEMP/stderr.log" || code=$?
+          tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/report.json"
+          exit "$code"
+
+      - name: Keep the snapshot for the private side
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: economy
+          path: economy.json
+          retention-days: 30
+          if-no-files-found: error

@@ -27,3 +27,5 @@ deepdiff>=8.6.2
 idna>=3.15
 protobuf>=6.33.5
 sqlparse>=0.6.0
+# Excel files of the World Bank and the Census Bureau (economy warehouse).
+openpyxl>=3.1.5
