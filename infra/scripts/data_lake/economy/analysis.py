@@ -164,14 +164,18 @@ def significant(
 
 
 # asset: (name, who buys and the series of what they bought net, how funds are positioned, price or yield).
-# No publisher counts all buyers of an asset, so every direction names its buyer.
+# No publisher counts all buyers of an asset, so every direction names its buyer. What US holders buy (Fed Z.1)
+# includes foreign shares and bonds; what foreigners buy (TIC) is US paper only.
 ASSETS: dict[str, tuple[str, dict[str, str], str, str]] = {
     "cash": (
         "เงินสดและกองทุนตลาดเงิน",
         {
-            "ครัวเรือนสหรัฐ": "us-buy-households-mmf",
-            "บริษัทสหรัฐ": "us-buy-companies-cash",
-            "ต่างชาติ": "us-buy-foreigners-mmf",
+            "ครัวเรือนสหรัฐ (เงินฝาก)": "us-buy-households-cash",
+            "ครัวเรือนสหรัฐ (กองทุนตลาดเงิน)": "us-buy-households-mmf",
+            "บริษัทสหรัฐ (เงินฝาก)": "us-buy-companies-cash",
+            "บริษัทสหรัฐ (กองทุนตลาดเงิน)": "us-buy-companies-mmf",
+            "ต่างชาติ (เงินฝาก)": "us-buy-foreigners-cash",
+            "ต่างชาติ (กองทุนตลาดเงิน)": "us-buy-foreigners-mmf",
         },
         "",
         "us-rate-3m",
@@ -188,7 +192,7 @@ ASSETS: dict[str, tuple[str, dict[str, str], str, str]] = {
         "us-rate-10y",
     ),
     "bonds": (
-        "หุ้นกู้เอกชนสหรัฐ",
+        "หุ้นกู้เอกชน",
         {
             "ต่างชาติ": "tic-net-wld-corp",
             "ครัวเรือนสหรัฐ": "us-buy-households-bonds",
@@ -198,7 +202,7 @@ ASSETS: dict[str, tuple[str, dict[str, str], str, str]] = {
         "",
     ),
     "stocks": (
-        "หุ้นสหรัฐ",
+        "หุ้น",
         {
             "ต่างชาติ": "tic-net-wld-eqty",
             "ครัวเรือนสหรัฐ": "us-buy-households-stocks",
@@ -437,7 +441,7 @@ def _ceiling(
     if share <= 0:
         return None
     return {
-        "receivers": sorted(gained),
+        "receivers": sorted(r for r, g in gained.items() if g > 0),
         "share": round(min(1.0, share) * 100, 1),
         "status": "estimated",
     }

@@ -165,6 +165,36 @@ class Numbers(unittest.TestCase):
         self.assertEqual(found, {"x": [("2020-01", 1.5)]})
 
 
+class Budget(unittest.TestCase):
+    def flow(self, hole: str = ""):
+        rows = [
+            {
+                "record_date": f"2026-{m:02d}-28",
+                "record_type_cd": kind,
+                "data_type_cd": "D",
+                "classification_desc": f"{kind} {n}",
+                "current_month_rcpt_outly_amt": "null"
+                if hole == f"{kind} {n}" and m == 12
+                else str(amount * 1e9),
+            }
+            for kind, amount in (("RSG", 1), ("F", 2))
+            for n in range(10)
+            for m in range(1, 13)
+        ]
+        answer = json.dumps({"data": rows}).encode()
+        return sources.us_budget(lambda url: answer).flows[0]
+
+    def test_the_deficit_is_spending_less_receipts(self):
+        last = self.flow().links[-1]
+        self.assertIn("ขาดดุล", last.source)
+        self.assertAlmostEqual(last.value, 10 * 12 * 2 - 10 * 12)
+
+    def test_no_deficit_when_a_line_is_missing(self):
+        flow = self.flow(hole="RSG 3")
+        self.assertFalse(any("ขาดดุล" in x.source for x in flow.links))
+        self.assertIn("RSG 3", flow.note)
+
+
 class Change(unittest.TestCase):
     def test_per_cent_and_points(self):
         m = analysis.measure(line("a", [100.0] * 12 + [110.0] * 12))

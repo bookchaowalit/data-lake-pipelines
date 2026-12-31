@@ -94,7 +94,7 @@ def check_registries(
         if s.get("rights") not in ("open", "attribution", "facts-only"):
             bad.append(f"{s['id']}: rights are not cleared")
         if not isinstance(s.get("resale"), bool) or (
-            s["resale"] and s["rights"] == "facts-only"
+            s["resale"] and s.get("rights") not in ("open", "attribution")
         ):
             bad.append(f"{s['id']}: resale does not follow the rights")
         if not 0 < float(s.get("confidence", 0)) <= 1:
@@ -392,11 +392,9 @@ def check_snapshot(snapshot: dict[str, Any]) -> list[str]:
             ):
                 bad.append(f"{c['id']}/{h['id']}: a verdict without evidence")
     used = {r["series"] for r in snapshot["changes"]} | {
-        a[k]
-        for a in snapshot["assets"]
-        for k in ("flow", "position", "price")
-        if k in a
+        a[k] for a in snapshot["assets"] for k in ("position", "price") if k in a
     }
+    used |= {f["series"] for a in snapshot["assets"] for f in a["flows"]}
     used |= {sid for r in snapshot["industries"] for sid in r["cells"].values()}
     if used - ids:
         bad.append("an analysis names a series that is not in the snapshot")

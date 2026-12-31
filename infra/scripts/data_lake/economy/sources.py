@@ -1912,10 +1912,12 @@ def us_budget(fetch: Fetch) -> Batch:
     _need(len(months) > 15, "rows")
     out = Batch()
     found_links: list[tuple[str, Link]] = []
+    absent: list[str] = []
     note = "รวม 12 เดือนล่าสุด"
     for (kind, title), points in months.items():
         yearly = rolling(clean(points), 12)
         if not yearly:
+            absent.append(MTS_NAMES.get(title, title))
             continue
         name = MTS_NAMES.get(title, title)
         key = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
@@ -1946,7 +1948,9 @@ def us_budget(fetch: Fetch) -> Batch:
     period, links, late = one_period(found_links)
     received = sum(x.value for x in links if x.target == "รัฐบาลสหรัฐ")
     spent = sum(x.value for x in links if x.source == "รัฐบาลสหรัฐ")
-    if spent > received:
+    # With a line missing the difference would be that line, not the deficit.
+    whole = not absent and not late
+    if whole and spent > received:
         links.append(Link("ส่วนที่จ่ายเกินรายรับ (ขาดดุล)", "รัฐบาลสหรัฐ", spent - received))
     out.flows.append(
         Flow(
@@ -1956,7 +1960,14 @@ def us_budget(fetch: Fetch) -> Batch:
             "พันล้าน USD ใน 12 เดือน",
             period,
             links,
-            note + " ส่วนขาดดุลคำนวณจากรายจ่ายลบรายรับ" + late,
+            note
+            + (
+                " ส่วนขาดดุลคำนวณจากรายจ่ายลบรายรับ"
+                if whole
+                else " ไม่แสดงส่วนขาดดุล เพราะบางรายการยังไม่ครบ 12 เดือน"
+            )
+            + (f": {', '.join(sorted(absent))}" if absent else "")
+            + late,
             module="government-spending",
         )
     )
@@ -2087,15 +2098,16 @@ def currencies(fetch: Fetch) -> Batch:
 def hn_hiring(fetch: Fetch) -> Batch:
     url = "https://hn.algolia.com/api/v1/search_by_date?tags=story,author_whoishiring&hitsPerPage=200"
     lines: dict[str, dict[str, float]] = defaultdict(dict)
+    running = f"{date.today():%Y-%m}"  # its thread is still filling up
     for hit in as_json(fetch(url)).get("hits", []):
         m = re.fullmatch(
             r"Ask HN: (Who is hiring|Who wants to be hired)\? \((\w{3})\w* (\d{4})\)",
             hit.get("title") or "",
         )
         if m and hit.get("num_comments") is not None:
-            lines[m[1]][f"{m[3]}-{MONTHS.index(m[2].lower()) + 1:02d}"] = float(
-                hit["num_comments"]
-            )
+            month = f"{m[3]}-{MONTHS.index(m[2].lower()) + 1:02d}"
+            if month < running:
+                lines[m[1]][month] = float(hit["num_comments"])
     note = "จำนวนข้อความในกระทู้ประจำเดือนของ Hacker News นับเฉพาะจำนวน ไม่เก็บข้อความหรือชื่อคน"
     out = Batch()
     for title, sid, name in (
