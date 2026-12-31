@@ -35,7 +35,7 @@ from data_lake.silver import (
     _canonical_json,
     transform_bronze_to_silver,
 )  # noqa: E402
-from data_lake.storage import ObjectStore  # noqa: E402
+from data_lake.storage import ObjectStore, StorageConflict  # noqa: E402
 
 DBT_PROJECT_DIR = ROOT / "infra" / "dbt"
 GOLD_SCHEMA_VERSION = "1"
@@ -330,7 +330,10 @@ def main(argv: list[str] | None = None) -> int:
             data_lake_uri=args.data_lake_uri, max_invalid_ratio=args.max_invalid_ratio
         )
     except Exception as exc:  # noqa: BLE001 — the exception type only (logs may be shared)
-        print(json.dumps({"status": "failed", "error": type(exc).__name__}))
+        failure = {"status": "failed", "error": type(exc).__name__}
+        if isinstance(exc, StorageConflict):
+            failure["detail"] = str(exc)  # names the object key, nothing else
+        print(json.dumps(failure))
         return 2
     print(
         json.dumps(

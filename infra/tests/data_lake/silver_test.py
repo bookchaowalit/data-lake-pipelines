@@ -40,6 +40,54 @@ class SilverTests(unittest.TestCase):
         except ImportError:
             self.skipTest("duckdb/pyarrow not installed")
 
+    def test_an_upgraded_parquet_writer_keeps_the_stored_part_and_other_rows_still_conflict(self):
+        from data_lake import silver
+        from data_lake.storage import StorageConflict
+
+        write = silver._write_silver_parquet
+
+        def upgraded(rows, destination, *, columns):
+            """The same rows in other bytes, as after a PyArrow upgrade."""
+            import pyarrow.parquet as pq
+
+            write(rows, destination, columns=columns)
+            table = pq.read_table(destination)
+            pq.write_table(table, destination, compression="gzip", version="2.6")
+
+        def changed(rows, destination, *, columns):
+            write([{**row, "title": "Another title"} for row in rows], destination, columns=columns)
+
+        with tempfile.TemporaryDirectory() as root:
+            ingest_payload(
+                b"writer-upgrade",
+                [{"id": "job-1", "title": "A title", "company": "Demo Co", "url": "https://example.com/jobs/1",
+                  "event_time": "2026-08-08T01:00:00Z", "provider": "fixture"}],
+                source="book-job-data", domain="jobs", dataset="job_postings", data_lake_uri=root,
+                input_format="text", event_time_field="event_time", privacy_class="internal",
+            )
+            first = transform_bronze_to_silver(data_lake_uri=root)
+            stored = ObjectStore(root).get_bytes(first["silver_key"])
+            with mock.patch.object(silver, "_write_silver_parquet", upgraded):
+                again = transform_bronze_to_silver(data_lake_uri=root)
+            self.assertEqual(again["silver_key"], first["silver_key"])
+            self.assertTrue(again["silver_existed"] and again["manifest_existed"])
+            with mock.patch.object(silver, "_write_silver_parquet", changed), self.assertRaisesRegex(StorageConflict, "part-silver-"):
+                transform_bronze_to_silver(data_lake_uri=root)
+            self.assertEqual(ObjectStore(root).get_bytes(first["silver_key"]), stored)
+
+    def test_a_damaged_stored_part_is_not_the_same_rows(self):
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+
+        from data_lake.silver import _same_rows
+
+        sink = pa.BufferOutputStream()
+        pq.write_table(pa.table({"id": [str(n) * 9 for n in range(500)]}), sink, compression="zstd", use_dictionary=False)
+        good = sink.getvalue().to_pybytes()
+        self.assertTrue(_same_rows(good, good))
+        for damaged in (good[:200] + bytes(200) + good[400:], good[:-30], b""):
+            self.assertFalse(_same_rows(damaged, good))
+
     def test_job_bronze_to_silver_is_deduplicated_lineaged_and_replayable(self):
         with tempfile.TemporaryDirectory() as root:
             raw = b"fixture-job-capture"

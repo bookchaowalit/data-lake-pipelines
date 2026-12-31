@@ -241,6 +241,11 @@ def youtube_sources(lake):
 
 
 REAL_TODAY = dt.datetime.now(dt.timezone.utc).date()  # ingest_date comes from the clock
+# so the videos' dates do too: fixed ones leave the 90-day window one day (v2 did on 2026-12-31)
+RECENT = {"items": [
+    {"contentDetails": {"videoId": vid, "videoPublishedAt": f"{REAL_TODAY - dt.timedelta(days=age)}T00:00:00Z"}}
+    for vid, age in (("v3", 9), ("v2", 59))
+]}
 
 
 class RetentionTest(unittest.TestCase):
@@ -256,7 +261,7 @@ class RetentionTest(unittest.TestCase):
         self.addCleanup(patch.stop)
 
     def seed(self, lake):
-        capture(FakeHttp(), ["youtube"], ENV, lake, REAL_TODAY)
+        capture(FakeHttp(playlist=RECENT), ["youtube"], ENV, lake, REAL_TODAY)
         return youtube_sources(lake)
 
     def test_each_video_is_its_own_source(self):
@@ -269,7 +274,7 @@ class RetentionTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as lake:
             self.seed(lake)
             # v2 left the 90-day walk but is still public: asked again, kept
-            http = FakeHttp(playlist={"items": [PLAYLIST_P1["items"][0]]})
+            http = FakeHttp(playlist={"items": [RECENT["items"][0]]})
             report = capture(http, ["youtube"], ENV, lake, REAL_TODAY)
             sources = youtube_sources(lake)
         asked = [c[0] for c in http.calls if "/videos?" in c[0]]
@@ -280,7 +285,7 @@ class RetentionTest(unittest.TestCase):
     def test_gone_or_private_video_loses_every_object(self):
         with tempfile.TemporaryDirectory() as lake:
             self.seed(lake)
-            http = FakeHttp(videos=[video("v3", "private")])  # v2 deleted, v3 made private
+            http = FakeHttp(videos=[video("v3", "private")], playlist=RECENT)  # v2 deleted, v3 made private
             report = capture(http, ["youtube"], ENV, lake, REAL_TODAY)
             sources = youtube_sources(lake)
         self.assertEqual(sources, ["youtube"])
@@ -309,7 +314,7 @@ class RetentionTest(unittest.TestCase):
     def test_dry_run_deletes_nothing(self):
         with tempfile.TemporaryDirectory() as lake:
             before = self.seed(lake)
-            capture(FakeHttp(videos=[]), ["youtube"], ENV, lake, REAL_TODAY, dry_run=True)
+            capture(FakeHttp(videos=[], playlist=RECENT), ["youtube"], ENV, lake, REAL_TODAY, dry_run=True)
             capture(FakeHttp(fail_youtube=True), ["youtube"], ENV, lake, REAL_TODAY + dt.timedelta(days=40), dry_run=True)
             after = youtube_sources(lake)
         self.assertEqual(before, after)
