@@ -379,6 +379,10 @@ const handler = {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (request.method === 'GET' && url.pathname === '/health') return Response.json({ ok: true });
+    if (request.method === 'GET' && url.pathname === '/readyz') { // can it reach the lake? yes or no, nothing else
+      const up = await (async () => env.LAKE.head('readyz'))().then(() => true, () => false);
+      return Response.json({ status: up ? 'ready' : 'not_ready' }, { status: up ? 200 : 503, headers: { 'cache-control': 'no-store' } });
+    }
     if (request.method !== 'POST' || url.pathname !== '/telegram') return new Response('not found', { status: 404 });
     // Wrong secret or chat: 200 with nothing written and no reply, so the bot gives nothing away.
     // An unset or short secret refuses everything (never fail open on a missing setting).

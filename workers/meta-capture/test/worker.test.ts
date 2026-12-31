@@ -313,6 +313,18 @@ describe('webhook', () => {
     expect(logs.join('\n')).not.toContain('boom');
   });
 
+  it('readyz says whether the lake can be reached, without a reason', async () => {
+    const ready = async () => {
+      const r = await worker.fetch(new Request('https://w.test/readyz'), env);
+      return [r.status, await r.json()];
+    };
+    expect(await ready()).toEqual([200, { status: 'ready' }]);
+    bucket.head = async () => { throw new Error('boom'); };
+    expect(await ready()).toEqual([503, { status: 'not_ready' }]);
+    const unbound = { ...env, LAKE: undefined } as unknown as typeof env;
+    expect((await worker.fetch(new Request('https://w.test/readyz'), unbound)).status).toBe(503);
+  });
+
   it('health', async () => {
     const r = await worker.fetch(new Request('https://w.test/health'), env);
     expect(await r.json()).toEqual({ ok: true });
