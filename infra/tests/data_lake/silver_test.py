@@ -75,6 +75,19 @@ class SilverTests(unittest.TestCase):
                 transform_bronze_to_silver(data_lake_uri=root)
             self.assertEqual(ObjectStore(root).get_bytes(first["silver_key"]), stored)
 
+    def test_a_damaged_stored_part_is_not_the_same_rows(self):
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+
+        from data_lake.silver import _same_rows
+
+        sink = pa.BufferOutputStream()
+        pq.write_table(pa.table({"id": [str(n) * 9 for n in range(500)]}), sink, compression="zstd", use_dictionary=False)
+        good = sink.getvalue().to_pybytes()
+        self.assertTrue(_same_rows(good, good))
+        for damaged in (good[:200] + bytes(200) + good[400:], good[:-30], b""):
+            self.assertFalse(_same_rows(damaged, good))
+
     def test_job_bronze_to_silver_is_deduplicated_lineaged_and_replayable(self):
         with tempfile.TemporaryDirectory() as root:
             raw = b"fixture-job-capture"

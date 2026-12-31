@@ -748,7 +748,7 @@ def _same_rows(stored: bytes, built: bytes) -> bool:
     pa, pq = _pyarrow()
     try:
         old, new = (pq.read_table(pa.BufferReader(data)) for data in (stored, built))
-    except pa.ArrowInvalid:
+    except (pa.ArrowException, OSError):  # OSError: a damaged compressed block
         return False
     return bool(old.schema.equals(new.schema) and old.equals(new))
 
