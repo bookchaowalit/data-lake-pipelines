@@ -1,6 +1,6 @@
 # data-lake-pipelines
 
-Status as of 2026-10-23. Describes only what is in this repository today.
+Status as of 2027-01-01. Describes only what is in this repository today.
 
 ## Purpose
 
@@ -20,25 +20,45 @@ The owner and the owner's own data products (`book-*-data`, job-radar). No exter
   maintenance/restore drill, capture runners `run_{jobs,market,seo,news}_capture.py`,
   `run_collection_monitor.py`, and `setup_*_cron.sh` to install them in the owner's crontab.
 - `infra/dbt/`: dbt-duckdb projection, built in CI against a synthetic Bronze fixture.
-- Tests: every `infra/tests/data_lake/*_test.py` runs in CI (`SOLO_EMPIRE_CI=1` turns
-  runtime-dependent skips into failures). Tests that need a product repo skip when
-  `SOLO_BOOK_DEV_ROOT` is unset.
-- GitHub workflows: shared CI v1.1.1 (Ruff, mypy, tests, security), and offline contract
-  workflows (`data-lake-cloud-contract`, `free-cloud-e2e`, weekly schedule) that never write to
-  the cloud; `hosted-integrations-preflight`, `silver-parity`.
+- Tests: every `infra/tests/*/*_test.py` and the `workers/meta-capture` tests run in CI
+  (`SOLO_EMPIRE_CI=1` turns runtime-dependent skips into failures). Tests that need a product
+  repo skip when `SOLO_BOOK_DEV_ROOT` is unset.
+- GitHub workflows: CI (Ruff, mypy, tests, design floor, security), the production workflows
+  below, and offline contract workflows (`data-lake-cloud-contract`, `free-cloud-e2e`) that never
+  write to the cloud; `hosted-integrations-preflight`, `silver-parity`.
+
+## What runs in production
+
+Scheduled batch jobs on the owner's R2 lake; no long-running server.
+
+- GitHub Actions, checked in the run history on 2027-01-01: `jobs-marts`, `news-marts`,
+  `sales-marts`, `event-sink`, `open-feeds`, `github-activity`, `hf-trending`, `wiki-pageviews`
+  (started by the platform jobs queue), `economy` and `property-bi` (GitHub `schedule:`).
+  `content-channels` is written but had no run by that date.
+- The four marts/BI workflows publish static sites to Cloudflare Pages behind Cloudflare Access:
+  `jobs-insights`, `news-insights`, `revenue-insights`, `property-insights` (`.pages.dev`).
+- Deploy files for jobs that run elsewhere (their live state is not checked here): Railway crons
+  `registry-export`, `sheet-summaries`, `x-lakehouse` (`deploy/*/Dockerfile`); systemd timers on
+  the homelab and workstation (`deploy/homelab/`, `deploy/workstation/`); the Cloudflare Worker
+  `meta-capture` (`workers/meta-capture/`).
 
 ## How to run
 
+One command from a fresh clone installs the locked runtimes and runs every test. It needs uv,
+Node.js 24 with npm, and Docker (throwaway Postgres; or set `X_LAKE_TEST_DB_URL`):
+
 ```bash
-uv sync --all-extras          # from uv.lock (pyproject mirrors infra/requirements-data-lake.txt)
-uv run mypy                   # scope in [tool.mypy] files=
-for t in infra/tests/data_lake/*_test.py; do uv run python "$t" || echo "FAIL $t"; done
+bash infra/scripts/setup/setup-and-test.sh
 ```
 
-Captures run on the owner's machine via cron (`setup_*_cron.sh plan|install|status|remove`);
+Type check: `uv run mypy` (scope in `[tool.mypy] files=`).
+
+Capture runners can also be installed in the owner's crontab (`setup_*_cron.sh plan|install|status|remove`);
 lanes still marked `bounded` need the explicit approval env var the script names.
 
 ## Observability
+
+The production workflows post a heartbeat to the uptime Worker after each run.
 
 Opt-in Sentry for the cron runners (`infra/scripts/data_lake/observability.py`): install the
 `sentry` extra and set `SENTRY_DSN`. A run that exits 1 sends one static "capture run failed"
@@ -48,14 +68,15 @@ scrubber drops messages, values, request, user, breadcrumbs and extras. Off with
 
 ## AI
 
-No LLM provider is called. `run_jobs_capture.py` clears `OPENROUTER_API_KEY` (and other paid
+`sheet_summaries.py` and the `x_lakehouse` digest, weekly and Meta steps call the owner's AI
+gateway (`AI_GATEWAY_TOKEN`). `run_jobs_capture.py` clears `OPENROUTER_API_KEY` (and other paid
 provider keys) in the child environment so the jobs scraper stays on free paths.
 
 ## Limits
 
-- No hosted runtime or live URL; data lives outside the repo (local lake or owner's bucket).
-- The GitHub `schedule:` workflows are offline contract checks, not production captures.
-- mypy covers `data_lake`, `discovery`, `opportunities`; gap: `infra/scripts/utils` (vendored,
+- No public URL: the BI sites are for the owner. Data lives outside the repo (local lake or
+  owner's bucket).
+- mypy covers `data_lake`, `crawl_gateway`, `discovery`, `opportunities`, `sheet_summaries.py`; gap: `infra/scripts/utils` (vendored,
   15 errors), `infra/scripts/sync` (2 errors), `infra/scripts/cli` and test scripts are not
   type-checked yet.
 - Ruff runs pyflakes + syntax rules only (`ruff.toml`); wider rules are a recorded follow-up.

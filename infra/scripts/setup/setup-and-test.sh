@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# One command from a fresh clone: install the locked runtimes, then run every test in the repository.
+#
+#   bash infra/scripts/setup/setup-and-test.sh
+#
+# Needs uv, Node.js 24 with npm, and Docker. Docker runs a throwaway Postgres for the x_lakehouse
+# tests (they drop schema x_intel); to use another THROWAWAY database, set X_LAKE_TEST_DB_URL.
+# Every test file runs even after a failure; the exit code is 1 when any of them failed.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
+
+# Same image as the x-lakehouse job in .github/workflows/ci.yml.
+POSTGRES_IMAGE="postgres:17-alpine@sha256:266d3c257594e195b309ae9d1805e54c788f1d7b375f56bf6c367aac6c917e7b"
+
+need() {
+  command -v "$1" >/dev/null 2>&1 || { echo "ERROR: $1 is required ($2)" >&2; exit 2; }
+}
+need uv "https://docs.astral.sh/uv/"
+need npm "Node.js 24, for workers/meta-capture"
+[[ -n "${X_LAKE_TEST_DB_URL:-}" ]] || need docker "throwaway Postgres, or set X_LAKE_TEST_DB_URL"
+
+echo "== Install"
+uv sync --frozen --all-extras --python 3.12
+npm --prefix workers/meta-capture ci --no-audit --no-fund
+
+log="$(mktemp)"
+container=""
+cleanup() {
+  rm -f "$log"
+  if [[ -n "$container" ]]; then docker rm -f "$container" >/dev/null; fi
+}
+trap cleanup EXIT
+
+if [[ -z "${X_LAKE_TEST_DB_URL:-}" ]]; then
+  container="$(docker run -d -e POSTGRES_PASSWORD=t -p 127.0.0.1::5432 "$POSTGRES_IMAGE")"
+  # -h: the image's first start listens on the socket only, so TCP means the real server is up.
+  for _ in $(seq 60); do
+    if docker exec "$container" pg_isready -q -h 127.0.0.1 -U postgres; then break; fi
+    sleep 1
+  done
+  docker exec "$container" pg_isready -h 127.0.0.1 -U postgres
+  X_LAKE_TEST_DB_URL="postgresql://postgres:t@$(docker port "$container" 5432/tcp)/postgres"
+fi
+export X_LAKE_TEST_DB_URL
+# Runtime-dependent tests fail instead of skip, as in CI.
+export SOLO_EMPIRE_CI=1
+
+failed=()
+count=0
+run() {
+  local name="$1"
+  shift
+  count=$((count + 1))
+  if "$@" >"$log" 2>&1; then
+    echo "ok   $name"
+  else
+    echo "FAIL $name"
+    cat "$log"
+    failed+=("$name")
+  fi
+}
+
+echo "== Test"
+for t in infra/tests/*/*_test.py; do
+  run "$t" .venv/bin/python "$t"
+done
+run "workers/meta-capture typecheck" npm --prefix workers/meta-capture run typecheck
+run "workers/meta-capture test" npm --prefix workers/meta-capture test
+
+if ((${#failed[@]})); then
+  echo "== ${#failed[@]} of $count failed:"
+  printf '  %s\n' "${failed[@]}"
+  exit 1
+fi
+echo "== All $count passed"
