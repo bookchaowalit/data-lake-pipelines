@@ -44,6 +44,7 @@ USER_AGENT = "solo-empire-data-pipeline/1.0"
 TIMEOUT_SECONDS = 120
 MAX_BYTES = 120_000_000
 TRIES = 3
+LONGEST_WAIT = 60.0  # seconds; a source that asks for more is left for the next run
 
 Fetch = Callable[..., bytes]
 
@@ -68,6 +69,12 @@ def _allowed(url: str) -> None:
         raise SourceError("address outside the list of sources")
 
 
+def _asked_wait(headers: Any) -> float:
+    """The seconds a busy source asks us to wait (Retry-After). A date or nothing gives 0: our own pause counts."""
+    text = str((headers or {}).get("Retry-After") or "").strip()
+    return float(text) if text.isascii() and text.isdigit() else 0.0
+
+
 def http_fetch(cache: Path | None = None, pause: float = 0.3) -> Fetch:
     """A reader that asks one thing at a time. ``cache`` keeps answers on disk while developing."""
     opener = urllib.request.build_opener(_SameHosts())
@@ -83,9 +90,10 @@ def http_fetch(cache: Path | None = None, pause: float = 0.3) -> Fetch:
         headers = {"User-Agent": USER_AGENT, "Accept": "*/*"}
         if data is not None:
             headers["Content-Type"] = "application/json"
-        failure = "no answer"
+        failure, asked = "no answer", 0.0
         for attempt in range(TRIES):
-            time.sleep(pause if attempt == 0 else 5.0 * attempt)
+            time.sleep(pause if attempt == 0 else max(5.0 * attempt, asked))
+            asked = 0.0
             request = urllib.request.Request(
                 url, data=data, headers=headers
             )  # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
@@ -94,7 +102,8 @@ def http_fetch(cache: Path | None = None, pause: float = 0.3) -> Fetch:
                     content = response.read(MAX_BYTES + 1)
             except urllib.error.HTTPError as exc:
                 failure = f"HTTP {exc.code}"
-                if exc.code not in (429, 500, 502, 503, 504):
+                asked = _asked_wait(exc.headers)
+                if exc.code not in (429, 500, 502, 503, 504) or asked > LONGEST_WAIT:
                     break
                 continue
             except (urllib.error.URLError, TimeoutError, OSError) as exc:
