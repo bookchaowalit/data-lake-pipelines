@@ -45,7 +45,7 @@ Scheduled batch jobs on the owner's R2 lake; no long-running server.
 ## How to run
 
 One command from a fresh clone installs the locked runtimes and runs every test. It needs uv,
-Node.js 24 with npm, and Docker (throwaway Postgres; or set `X_LAKE_TEST_DB_URL`):
+Node.js 24 with npm, jq, and Docker (throwaway Postgres; or set `X_LAKE_TEST_DB_URL`):
 
 ```bash
 bash infra/scripts/setup/setup-and-test.sh
@@ -58,7 +58,9 @@ lanes still marked `bounded` need the explicit approval env var the script names
 
 ## Observability
 
-The production workflows post a heartbeat to the uptime Worker after each run.
+The production workflows post a heartbeat to the uptime Worker, except `economy`: it uploads a
+snapshot artifact, and the private reader of that artifact alerts when the newest is older than
+three days.
 
 Opt-in Sentry for the cron runners (`infra/scripts/data_lake/observability.py`): install the
 `sentry` extra and set `SENTRY_DSN`. A run that exits 1 sends one static "capture run failed"

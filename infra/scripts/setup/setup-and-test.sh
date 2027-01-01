@@ -3,7 +3,7 @@
 #
 #   bash infra/scripts/setup/setup-and-test.sh
 #
-# Needs uv, Node.js 24 with npm, and Docker. Docker runs a throwaway Postgres for the x_lakehouse
+# Needs uv, Node.js 24 with npm, jq, and Docker. Docker runs a throwaway Postgres for the x_lakehouse
 # tests (they drop schema x_intel); to use another THROWAWAY database, set X_LAKE_TEST_DB_URL.
 # Every test file runs even after a failure; the exit code is 1 when any of them failed.
 set -euo pipefail
@@ -17,6 +17,7 @@ need() {
 }
 need uv "https://docs.astral.sh/uv/"
 need npm "Node.js 24, for workers/meta-capture"
+need jq "the hf-trending workflow tests skip without it"
 [[ -n "${X_LAKE_TEST_DB_URL:-}" ]] || need docker "throwaway Postgres, or set X_LAKE_TEST_DB_URL"
 
 echo "== Install"
@@ -27,7 +28,7 @@ log="$(mktemp)"
 container=""
 cleanup() {
   rm -f "$log"
-  if [[ -n "$container" ]]; then docker rm -f "$container" >/dev/null; fi
+  if [[ -n "$container" ]]; then docker rm -fv "$container" >/dev/null; fi
 }
 trap cleanup EXIT
 
@@ -62,7 +63,7 @@ run() {
 
 echo "== Test"
 for t in infra/tests/*/*_test.py; do
-  run "$t" .venv/bin/python "$t"
+  run "$t" uv run --no-sync --python 3.12 python "$t"
 done
 run "workers/meta-capture typecheck" npm --prefix workers/meta-capture run typecheck
 run "workers/meta-capture test" npm --prefix workers/meta-capture test
