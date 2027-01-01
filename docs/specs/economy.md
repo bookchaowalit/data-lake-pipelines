@@ -41,6 +41,7 @@ it is not a second warehouse.
   change (`id = <series>@<hash>`), so earlier versions of a revised figure stay readable.
 - `control/state/source=economy/dataset=snapshot/run=<time>.json`: the snapshot of each run. The newest one is the
   fallback: when a source is down, its last good series stay, marked `stale` with the time they were read.
+  One series that does not answer inside a good source is kept the same way and named in the report (`series_unread`).
 - Snapshot schema `solo-empire.economy.v1`: `sources`, `refused`, `series`, `flows`, `assets`, `industries`, `cases`,
   `changes`, `coverage`. It is also the contract of a later public API: rows with `resale: false` stay out of it.
 
