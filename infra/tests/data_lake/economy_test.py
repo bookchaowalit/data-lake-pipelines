@@ -429,6 +429,20 @@ class Snapshot(unittest.TestCase):
         self.assertIn("us-jobs-total", {s["id"] for s in second["series"]})
         self.assertEqual([f["id"] for f in second["flows"]], ["f"])
 
+    def test_one_unread_series_keeps_its_last_points(self):
+        first = self.make(batches())
+        good = batches()
+        good["bls"].series = [line("us-jobs-other", [3.0] * 24)]
+        kept = {s["id"] for s in self.make(good, previous=first)["series"]}
+        self.assertNotIn("us-jobs-total", kept)  # a reader that dropped it on purpose
+        good["bls"].unread = ["us-jobs-total"]
+        second = {s["id"]: s for s in self.make(good, previous=first)["series"]}
+        before = {s["id"]: s for s in first["series"]}
+        self.assertEqual(
+            second["us-jobs-total"]["latest"], before["us-jobs-total"]["latest"]
+        )
+        self.assertIn("us-jobs-other", second)
+
     def test_a_failed_source_keeps_how_unusual_it_was(self):
         good = batches()
         week = date(2022, 1, 3)
@@ -509,6 +523,48 @@ class Readers(unittest.TestCase):
         ]
         found = sources._btos_lines(rows, lambda r: "x" if r[3] == "Yes" else None, 4)
         self.assertEqual(found, {"x": [("2026-12-16", 24.7)]})
+
+    def rates(self, today: date, missing: int, why: str = "HTTP 404"):
+        def fetch(url, body=None):
+            year = int(url.split(".csv/")[1][:4])
+            if year == missing:
+                raise SourceError(why)
+            return f"Date,3 Mo,10 Yr\n11/03/{year},4.0,5.0\n12/01/{year},4.0,5.0\n".encode()
+
+        with mock.patch.object(sources, "date", wraps=date) as clock:
+            clock.today.return_value = today
+            return sources.us_rates(fetch).series
+
+    def test_rates_before_the_first_trading_day_of_a_year(self):
+        found = self.rates(date(2027, 1, 1), missing=2027)
+        self.assertEqual({s.id for s in found}, {"us-rate-3m", "us-rate-10y"})
+        self.assertEqual(found[0].points[-1][0], "2026-12")
+
+    def test_rates_still_fail_when_the_file_should_be_there(self):
+        for today, missing, why in (
+            (date(2027, 1, 1), 2026, "HTTP 404"),
+            (date(2027, 1, 1), 2027, "HTTP 503"),
+            (date(2027, 3, 1), 2027, "HTTP 404"),
+        ):
+            with self.subTest(today=today, missing=missing, why=why):
+                with self.assertRaises(SourceError):
+                    self.rates(today, missing, why)
+
+    def test_an_article_that_does_not_answer_is_named(self):
+        year = date.today().year - 2
+        items = [
+            {"timestamp": f"{year + m // 12}{m % 12 + 1:02d}0100", "views": 5 + m}
+            for m in range(14)
+        ]
+
+        def fetch(url, body=None):
+            if "Recession" in url:
+                raise SourceError("HTTP 429")
+            return json.dumps({"items": items}).encode()
+
+        found = sources.wikipedia(fetch)
+        self.assertEqual(found.unread, ["attention-recession"])
+        self.assertNotIn("attention-recession", {s.id for s in found.series})
 
     def test_labour_refusal(self):
         answer = json.dumps({"status": "REQUEST_NOT_PROCESSED"}).encode()

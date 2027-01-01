@@ -249,6 +249,10 @@ def make_snapshot(
                     raise EconomyError(f"two sources give {s.id}")
                 series[s.id] = s
             flows += good[name].flows
+            for r in (previous or {}).get("series", []):
+                if r["source"] == name and r["id"] in good[name].unread:
+                    series[r["id"]] = from_dict(r)
+                    carried[r["id"]] = r["latest"]
             states[name] = {
                 "state": "ok",
                 "checked_at": now.isoformat(timespec="seconds"),
@@ -439,6 +443,7 @@ def run(args: argparse.Namespace, fetch: Fetch, now: datetime) -> dict[str, Any]
         "status": "degraded" if down else "ok",
         "sources_ok": len(snapshot["sources"]) - len(down),
         "sources_down": {name: failed.get(name, "not asked") for name in down},
+        "series_unread": sorted(sid for b in good.values() for sid in b.unread),
         "series": len(snapshot["series"]),
         "flows": len(snapshot["flows"]),
         "cases": len(snapshot["cases"]),

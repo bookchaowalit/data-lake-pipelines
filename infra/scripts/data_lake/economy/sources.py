@@ -37,6 +37,8 @@ MONTHS = (
 class Batch:
     series: list[Series] = field(default_factory=list)
     flows: list[Flow] = field(default_factory=list)
+    # Series that did not answer this time: the snapshot keeps their last good points.
+    unread: list[str] = field(default_factory=list)
 
 
 def number(text: Any) -> float | None:
@@ -2025,12 +2027,19 @@ def us_rates(fetch: Fetch) -> Batch:
     }
     this_year = date.today().year
     for year in range(this_year - 4, this_year + 1):
-        rows = as_csv(
-            fetch(
-                f"https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/{year}/all"
-                f"?type=daily_treasury_yield_curve&field_tdr_date_value={year}&page&_format=csv"
+        try:
+            rows = as_csv(
+                fetch(
+                    f"https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/{year}/all"
+                    f"?type=daily_treasury_yield_curve&field_tdr_date_value={year}&page&_format=csv"
+                )
             )
-        )
+        except SourceError as exc:
+            # The file of a new year comes with its first trading day; until then the address answers 404.
+            new_year = year == this_year and date.today().month == 1
+            if new_year and str(exc) == "HTTP 404":
+                continue
+            raise
         if not rows or not rows[0] or rows[0][0] != "Date":
             if year == this_year:  # the first days of January have no rows yet
                 continue
@@ -2176,6 +2185,7 @@ def wikipedia(fetch: Fetch) -> Batch:
                 )
             )
         except SourceError:
+            out.unread.append(f"attention-{key}")
             continue
         points = {
             f"{i['timestamp'][:4]}-{i['timestamp'][4:6]}": float(i["views"])
