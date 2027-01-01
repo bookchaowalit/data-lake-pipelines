@@ -24,7 +24,8 @@ need jq "the hf-trending workflow tests skip without it"
 need docker "throwaway Postgres for the database tests"
 
 echo "== Install"
-uv sync --frozen --all-extras --python 3.12
+# --project: an inherited UV_PROJECT must not send the install to another project.
+uv sync --project "$PWD" --frozen --all-extras --python 3.12
 npm --prefix workers/meta-capture ci --no-audit --no-fund
 
 log="$(mktemp)"
