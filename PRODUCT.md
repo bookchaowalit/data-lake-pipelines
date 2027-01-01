@@ -45,7 +45,7 @@ Scheduled batch jobs on the owner's R2 lake; no long-running server.
 ## How to run
 
 One command from a fresh clone installs the locked runtimes and runs every test. It needs uv,
-Node.js 24 with npm, jq, and Docker (throwaway Postgres; or set `X_LAKE_TEST_DB_URL`):
+Node.js 24 with npm, jq, and Docker (throwaway Postgres):
 
 ```bash
 bash infra/scripts/setup/setup-and-test.sh

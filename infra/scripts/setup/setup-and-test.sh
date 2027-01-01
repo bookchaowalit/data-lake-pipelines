@@ -3,8 +3,8 @@
 #
 #   bash infra/scripts/setup/setup-and-test.sh
 #
-# Needs uv, Node.js 24 with npm, jq, and Docker. Docker runs a throwaway Postgres for the x_lakehouse
-# tests (they drop schema x_intel); to use another THROWAWAY database, set X_LAKE_TEST_DB_URL.
+# Needs uv, Node.js 24 with npm, jq, and Docker. The database tests always get a throwaway
+# Postgres container, never one from the environment: they drop schemas and change server roles.
 # Every test file runs even after a failure; the exit code is 1 when any of them failed.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
@@ -18,7 +18,7 @@ need() {
 need uv "https://docs.astral.sh/uv/"
 need npm "Node.js 24, for workers/meta-capture"
 need jq "the hf-trending workflow tests skip without it"
-[[ -n "${X_LAKE_TEST_DB_URL:-}" ]] || need docker "throwaway Postgres, or set X_LAKE_TEST_DB_URL"
+need docker "throwaway Postgres for the database tests"
 
 echo "== Install"
 uv sync --frozen --all-extras --python 3.12
@@ -32,17 +32,17 @@ cleanup() {
 }
 trap cleanup EXIT
 
-if [[ -z "${X_LAKE_TEST_DB_URL:-}" ]]; then
-  container="$(docker run -d -e POSTGRES_PASSWORD=t -p 127.0.0.1::5432 "$POSTGRES_IMAGE")"
-  # -h: the image's first start listens on the socket only, so TCP means the real server is up.
-  for _ in $(seq 60); do
-    if docker exec "$container" pg_isready -q -h 127.0.0.1 -U postgres; then break; fi
-    sleep 1
-  done
-  docker exec "$container" pg_isready -h 127.0.0.1 -U postgres
-  X_LAKE_TEST_DB_URL="postgresql://postgres:t@$(docker port "$container" 5432/tcp)/postgres"
-fi
+container="$(docker run -d -e POSTGRES_PASSWORD=t -p 127.0.0.1::5432 "$POSTGRES_IMAGE")"
+# -h: the image's first start listens on the socket only, so TCP means the real server is up.
+for _ in $(seq 60); do
+  if docker exec "$container" pg_isready -q -h 127.0.0.1 -U postgres; then break; fi
+  sleep 1
+done
+docker exec "$container" pg_isready -h 127.0.0.1 -U postgres
+X_LAKE_TEST_DB_URL="postgresql://postgres:t@$(docker port "$container" 5432/tcp)/postgres"
 export X_LAKE_TEST_DB_URL
+# The multi-engine test starts its own container when this is unset.
+unset LAKE_LAB_POSTGRES_DSN
 # Runtime-dependent tests fail instead of skip, as in CI.
 export SOLO_EMPIRE_CI=1
 

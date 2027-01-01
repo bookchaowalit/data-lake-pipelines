@@ -145,12 +145,12 @@ SEO ใช้ checkout `github/bookchaowalit/public/book-products/marketing-seo-
 bash infra/scripts/setup/setup-and-test.sh
 ```
 
-ต้องมี uv, Node.js 24 พร้อม npm, jq และ Docker (เปิด Postgres ชั่วคราวให้เทสต์ x_lakehouse แล้วลบทิ้ง) ถ้าไม่มี Docker ให้ตั้ง
-`X_LAKE_TEST_DB_URL` เป็นฐานข้อมูลที่ทิ้งได้ เพราะเทสต์ลบ schema `x_intel`. เทสต์ที่ไม่ผ่านจะแสดง log และคำสั่งจบด้วย exit code 1
+ต้องมี uv, Node.js 24 พร้อม npm, jq และ Docker (เปิด Postgres ชั่วคราวให้เทสต์ x_lakehouse แล้วลบทิ้ง)
+เทสต์ที่ไม่ผ่านจะแสดง log และคำสั่งจบด้วย exit code 1
 
 ติดตั้งอย่างเดียว: `uv sync --all-extras` จาก `uv.lock` (`pyproject.toml` ตรงกับ `infra/requirements-data-lake.txt`) หรือ `uv venv && uv pip install -r requirements.txt`
 
-ใช้ `.venv` ที่ root ของ repo เพราะ `setup_*_cron.sh` เลือก `.venv/bin/python` ก่อน. ถ้ามี Docker ไม่ต้องตั้งตัวแปร env เพื่อรัน suite
+ใช้ `.venv` ที่ root ของ repo เพราะ `setup_*_cron.sh` เลือก `.venv/bin/python` ก่อน. ไม่มีตัวแปร env ที่ต้องตั้งเพื่อรัน suite
 (ถ้าต้องการ ทดสอบแบบไม่มี product repo: ไม่ตั้ง `SOLO_BOOK_DEV_ROOT`).
 
 ข้อจำกัดที่ทราบ: `news_scheduler_contract_test` สอง test ที่รัน `book-news-scraping/setup_cron.sh` จะ skip เพราะสคริปต์นั้นหา
