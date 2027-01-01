@@ -139,10 +139,17 @@ SEO ใช้ checkout `github/bookchaowalit/public/book-products/marketing-seo-
 
 ## ติดตั้งและทดสอบ
 
+คำสั่งเดียวจาก clone ใหม่ ติดตั้งทุกอย่างจาก lock file แล้วรันเทสต์ทั้งหมด (Python และ `workers/meta-capture`):
+
 ```bash
-uv sync --all-extras    # จาก uv.lock (pyproject.toml ตรงกับ infra/requirements-data-lake.txt); หรือ uv venv && uv pip install -r requirements.txt
-for t in $(find infra/tests -name '*_test.py' | sort); do .venv/bin/python "$t" || echo "FAIL $t"; done
+bash infra/scripts/setup/setup-and-test.sh
 ```
+
+ต้องมี uv, Node.js 24 พร้อม npm, jq และ Docker (เปิด Postgres ชั่วคราวให้เทสต์ x_lakehouse แล้วลบทิ้ง)
+เทสต์ที่ไม่ผ่านจะแสดง log และคำสั่งจบด้วย exit code 1 ส่วนเทสต์ที่ถูกข้าม (เช่น ไม่มี product repo) จะแสดงเป็น `SKIP`
+พร้อมเหตุผลและจำนวนรวมในบรรทัดสุดท้าย โดยไม่ทำให้คำสั่งล้มเหลว
+
+ติดตั้งอย่างเดียว: `uv sync --all-extras` จาก `uv.lock` (`pyproject.toml` ตรงกับ `infra/requirements-data-lake.txt`) หรือ `uv venv && uv pip install -r requirements.txt`
 
 ใช้ `.venv` ที่ root ของ repo เพราะ `setup_*_cron.sh` เลือก `.venv/bin/python` ก่อน. ไม่มีตัวแปร env ที่ต้องตั้งเพื่อรัน suite
 (ถ้าต้องการ ทดสอบแบบไม่มี product repo: ไม่ตั้ง `SOLO_BOOK_DEV_ROOT`).

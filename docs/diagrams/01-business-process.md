@@ -38,7 +38,6 @@ Sources: `README.md`, `.github/workflows/{event-sink,jobs-marts,news-marts,sales
 - news-capture: repo นี้มี runner (`run_news_capture.py`) แต่ไม่พบ Dockerfile/Railway config ของ service; commit ที่ live [ต้องยืนยัน]
 - crontab บนเครื่อง owner (`setup_*_cron.sh` ของ jobs/market/seo) ยังเปิดอยู่หรือไม่ [ต้องยืนยัน]
 - x-lakehouse (Railway `data-schedules`) deploy ด้วย `railway up` โดย owner; สถานะ migration `x-lake-private-datasets` ใน production [ต้องยืนยัน]
-- `README.md`/`PRODUCT.md` ส่วนหนึ่งเขียนไว้ 2026-10-23 (PRODUCT.md ว่า "ไม่มี hosted runtime") ขัดกับ workflows ปัจจุบัน (ดู G6)
 
 ## To-Be (จาก ADR-0016, specs และ plans ใน `docs/`)
 
@@ -67,7 +66,7 @@ Sources: `docs/specs/jobs-motherduck-load.md`, `docs/specs/jobs-preset-dashboard
 | G3 | Collate probe ยังรัน endpoint ไม่ได้ → ได้ `viable` true/false เพื่อปิด P4 | blocked | owner | `docs/specs/jobs-collate-connector-test.md` |
 | G4 | บอท X ยังเขียน X Sheet tabs → ย้ายการเขียนไป lake อย่างเดียว (cutover step 1 และ 3) | decide | owner | `docs/plans/2026-11-10-x-sheet-cutover-runbook.md` (step 1 open; step 3 บันทึก 11-14 ใน runbook [ต้องยืนยัน]) |
 | G5 | email-intake และ meta-intake: spec approved, meta v1 ปิดจนกว่าจะ deploy (`X_LAKE_META`) → deploy และเปิด | decide | owner | `docs/specs/email-intake.md`; `docs/specs/meta-intake.md` |
-| G6 | `PRODUCT.md` (2026-10-23) ระบุไม่มี hosted runtime, schedule เป็นแค่ contract → อัปเดตให้ตรง workflows และ Railway cron ปัจจุบัน | todo | claude | `PRODUCT.md` §Limits; `.github/workflows/*.yml` |
+| G6 | `PRODUCT.md` (2026-10-23) ระบุไม่มี hosted runtime, schedule เป็นแค่ contract → อัปเดตให้ตรง workflows และ Railway cron ปัจจุบัน | done (2027-01-01) | claude | `PRODUCT.md` §What runs in production; `.github/workflows/*.yml` |
 | G7 | news-capture ไม่มี Dockerfile/Railway config ใน repo → config อยู่ใน repo หรือบันทึก commit ที่ live | todo | claude | `docs/diagrams/06-c4-container.md` §Open questions |
 | G8 | mypy ไม่ครอบ `infra/scripts/utils`, `sync`, `cli` และ ruff ใช้ชุดกฎแคบ → ขยายตามที่บันทึกไว้ | todo | claude | `PRODUCT.md` §Limits |
 

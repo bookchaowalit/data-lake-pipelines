@@ -75,7 +75,7 @@ def export_registry_fixture(lake_root: Path) -> None:
     )
 
 
-def check_metadata_outputs(target_dir: Path) -> list[str]:
+def check_metadata_outputs(target_dir: Path, db: Path) -> list[str]:
     """Problems with the metadata models' results and the generated dbt docs."""
     import duckdb
 
@@ -90,7 +90,7 @@ def check_metadata_outputs(target_dir: Path) -> list[str]:
     if not (target_dir / "catalog.json").is_file():
         problems.append("dbt docs generate wrote no catalog.json")
 
-    with duckdb.connect(str(DBT_PROJECT_DIR / "local.duckdb"), read_only=True) as con:
+    with duckdb.connect(str(db), read_only=True) as con:
         rows = con.execute(
             "select source_id, automation, system_registered, catalog_assets, consumers "
             "from meta_source_coverage order by source_id"
@@ -473,7 +473,7 @@ def build_synthetic_commerce_events(lake_root: Path) -> None:
         convert_avro_file(data_lake_uri=str(lake_root), avro_key=landed["avro_key"])
 
 
-def check_sales_outputs() -> list[str]:
+def check_sales_outputs(db: Path) -> list[str]:
     """Problems with the sales marts' results on the synthetic commerce fixture."""
     import duckdb
 
@@ -488,7 +488,7 @@ def check_sales_outputs() -> list[str]:
         if got != expected:
             problems.append(f"{name}: expected {expected}, got {got}")
 
-    with duckdb.connect(str(DBT_PROJECT_DIR / "local.duckdb"), read_only=True) as con:
+    with duckdb.connect(str(db), read_only=True) as con:
         # Same zone as the dbt profile, so timestamps render the same on every machine.
         con.execute("set TimeZone = 'UTC'")
         expect(
@@ -577,8 +577,7 @@ def check_partial_commerce_lakes() -> list[str]:
                 print(result.stdout[-2000:])
                 problems.append(f"sales marts do not build on a {label} lake")
                 continue
-            path = db if db.exists() else DBT_PROJECT_DIR / "local.duckdb"
-            with duckdb.connect(str(path), read_only=True) as con:
+            with duckdb.connect(str(db), read_only=True) as con:
                 n = con.execute("select count(*) from stg_commerce_events").fetchone()[0]
             if (n > 0) != expect_rows:
                 problems.append(f"{label} lake: stg_commerce_events has {n} rows")
@@ -609,6 +608,9 @@ def run() -> bool:
         # dbt-duckdb does not create the target directory itself before
         # opening the database file there.
         target_dir.mkdir(parents=True, exist_ok=True)
+        # Build into a scratch file: never the caller's DBT_DUCKDB_PATH or infra/dbt/local.duckdb.
+        db = Path(tmp) / "lake.duckdb"
+        dbt_env = {**os.environ, "DBT_DUCKDB_PATH": str(db)}
 
         result = subprocess.run(
             [
@@ -640,6 +642,7 @@ def run() -> bool:
             cwd=str(DBT_PROJECT_DIR),
             capture_output=True,
             text=True,
+            env=dbt_env,
         )
         print(result.stdout[-4000:])
         if result.returncode != 0:
@@ -682,13 +685,14 @@ def run() -> bool:
             cwd=str(DBT_PROJECT_DIR),
             capture_output=True,
             text=True,
+            env=dbt_env,
         )
         if docs.returncode != 0:
             print(docs.stdout[-2000:])
             print("FAIL: dbt docs generate failed")
             return False
 
-        problems = check_metadata_outputs(target_dir) + check_sales_outputs()
+        problems = check_metadata_outputs(target_dir, db) + check_sales_outputs(db)
         for problem in problems:
             print(f"FAIL: {problem}")
         if problems:
@@ -723,6 +727,7 @@ def run() -> bool:
             cwd=str(DBT_PROJECT_DIR),
             capture_output=True,
             text=True,
+            env=dbt_env,
         )
         if no_vip.returncode != 0:
             print(no_vip.stdout[-2000:])
@@ -730,7 +735,7 @@ def run() -> bool:
             return False
         import duckdb
 
-        with duckdb.connect(str(DBT_PROJECT_DIR / "local.duckdb"), read_only=True) as con:
+        with duckdb.connect(str(db), read_only=True) as con:
             tiers = con.execute("select distinct tier from dim_customer").fetchall()
         if tiers != [("standard",)]:
             print(f"FAIL: empty sales_vip_threshold_minor should leave only standard tiers, got {tiers}")
