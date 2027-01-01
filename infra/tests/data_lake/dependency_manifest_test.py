@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """pyproject.toml (locked by uv.lock, used by CI) must list exactly the runtime requirements file.
 
-Also: the setup command that installs them must not hand PG* connection settings on to the database tests.
+Also: the setup command that installs them must not hand PG* connection settings on to the database tests,
+and must not report skipped tests as passed.
 """
 
 from __future__ import annotations
@@ -9,6 +10,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import tomllib
 import unittest
@@ -55,6 +57,29 @@ class SetupCommandTests(unittest.TestCase):
             # "sync" is the install; every "run" is a test.
             calls = seen.read_text(encoding="utf-8").splitlines()
             self.assertEqual({line for line in calls if line.startswith("run ")}, {"run unset unset 1"})
+
+    def test_skipped_tests_are_not_reported_as_passed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            sample = Path(tmp) / "sample.py"
+            sample.write_text(
+                "import unittest\n"
+                "class T(unittest.TestCase):\n"
+                "    @unittest.skip('product repository not found')\n"
+                "    def test_a(self): pass\n"
+                "unittest.main()\n", encoding="utf-8")
+            # Stand-ins for the tools. For one test file uv runs the sample, with the flags that follow the file name.
+            uv = f'if [[ "$*" == *job_data_e2e_test.py* ]]; then exec "{sys.executable}" "{sample}" "${{@:7}}"; fi'
+            for tool, body in {"uv": uv, "npm": "", "jq": "", "docker": ""}.items():
+                stub = Path(tmp) / tool
+                stub.write_text(f"#!/usr/bin/env bash\n{body}\n", encoding="utf-8")
+                stub.chmod(0o755)
+            env = dict(os.environ, PATH=f"{tmp}{os.pathsep}{os.environ['PATH']}")
+            script = ROOT / "infra" / "scripts" / "setup" / "setup-and-test.sh"
+            done = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, timeout=120)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            self.assertIn("SKIP infra/tests/data_lake/job_data_e2e_test.py (1 skipped)", done.stdout)
+            self.assertIn("1 skipped 'product repository not found'", done.stdout)
+            self.assertIn("tests were skipped and did not run: 1 ", done.stdout.splitlines()[-1])
 
 
 if __name__ == "__main__":

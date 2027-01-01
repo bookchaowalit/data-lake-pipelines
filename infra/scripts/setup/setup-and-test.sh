@@ -6,6 +6,8 @@
 # Needs uv, Node.js 24 with npm, jq, and Docker. The database tests always get a throwaway
 # Postgres container, never one from the environment: they drop schemas and change server roles.
 # Every test file runs even after a failure; the exit code is 1 when any of them failed.
+# Tests that need something a clone does not have (a product repository, Windows) skip. Skips do not
+# fail the command, but each one is printed with its reason and counted in the last line.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
 
@@ -52,12 +54,21 @@ export SOLO_EMPIRE_CI=1
 
 failed=()
 count=0
+skipped=0
 run() {
-  local name="$1"
+  local name="$1" skips
   shift
   count=$((count + 1))
   if "$@" >"$log" 2>&1; then
-    echo "ok   $name"
+    # unittest ends with a line such as "OK (skipped=2)"; its -v output has the reasons.
+    skips="$(sed -nE 's/^OK \(.*skipped=([0-9]+).*/\1/p' "$log" | tail -n 1)"
+    if [[ -n "$skips" ]]; then
+      skipped=$((skipped + skips))
+      echo "SKIP $name ($skips skipped)"
+      sed -nE "s/^.*(skipped ['\"].*)/\1/p" "$log" | sort | uniq -c
+    else
+      echo "ok   $name"
+    fi
   else
     echo "FAIL $name"
     cat "$log"
@@ -67,7 +78,7 @@ run() {
 
 echo "== Test"
 for t in infra/tests/*/*_test.py; do
-  run "$t" uv run --no-sync --python 3.12 python "$t"
+  run "$t" uv run --no-sync --python 3.12 python "$t" -v
 done
 run "workers/meta-capture typecheck" npm --prefix workers/meta-capture run typecheck
 run "workers/meta-capture test" npm --prefix workers/meta-capture test
@@ -77,4 +88,8 @@ if ((${#failed[@]})); then
   printf '  %s\n' "${failed[@]}"
   exit 1
 fi
-echo "== All $count passed"
+if ((skipped)); then
+  echo "== None of $count failed, but tests were skipped and did not run: $skipped (see SKIP above)"
+else
+  echo "== All $count passed"
+fi

@@ -146,7 +146,8 @@ bash infra/scripts/setup/setup-and-test.sh
 ```
 
 ต้องมี uv, Node.js 24 พร้อม npm, jq และ Docker (เปิด Postgres ชั่วคราวให้เทสต์ x_lakehouse แล้วลบทิ้ง)
-เทสต์ที่ไม่ผ่านจะแสดง log และคำสั่งจบด้วย exit code 1
+เทสต์ที่ไม่ผ่านจะแสดง log และคำสั่งจบด้วย exit code 1 ส่วนเทสต์ที่ถูกข้าม (เช่น ไม่มี product repo) จะแสดงเป็น `SKIP`
+พร้อมเหตุผลและจำนวนรวมในบรรทัดสุดท้าย โดยไม่ทำให้คำสั่งล้มเหลว
 
 ติดตั้งอย่างเดียว: `uv sync --all-extras` จาก `uv.lock` (`pyproject.toml` ตรงกับ `infra/requirements-data-lake.txt`) หรือ `uv venv && uv pip install -r requirements.txt`
 
