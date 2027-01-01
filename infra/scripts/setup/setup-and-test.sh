@@ -41,6 +41,8 @@ done
 docker exec "$container" pg_isready -h 127.0.0.1 -U postgres
 X_LAKE_TEST_DB_URL="postgresql://postgres:t@$(docker port "$container" 5432/tcp)/postgres"
 export X_LAKE_TEST_DB_URL
+# libpq takes what a URL leaves out from PG* variables: PGHOSTADDR alone would send the tests to another server.
+unset "${!PG@}"
 # The multi-engine test starts its own container when this is unset.
 unset LAKE_LAB_POSTGRES_DSN
 # Runtime-dependent tests fail instead of skip, as in CI.

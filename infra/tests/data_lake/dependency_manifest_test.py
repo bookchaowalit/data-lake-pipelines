@@ -1,9 +1,15 @@
 #!/usr/bin/env python3
-"""pyproject.toml (locked by uv.lock, used by CI) must list exactly the runtime requirements file."""
+"""pyproject.toml (locked by uv.lock, used by CI) must list exactly the runtime requirements file.
+
+Also: the setup command that installs them must not hand PG* connection settings on to the database tests.
+"""
 
 from __future__ import annotations
 
+import os
 import re
+import subprocess
+import tempfile
 import tomllib
 import unittest
 from pathlib import Path
@@ -28,6 +34,25 @@ class DependencyManifestTests(unittest.TestCase):
     def test_root_requirements_points_at_the_same_file(self) -> None:
         lines = (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines()
         self.assertIn("-r infra/requirements-data-lake.txt", lines)
+
+class SetupCommandTests(unittest.TestCase):
+    def test_tests_do_not_inherit_postgres_settings(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            seen = Path(tmp) / "seen"
+            # Stand-ins for the tools: nothing is installed or started. uv records what each call inherits.
+            record = f'echo "$1 ${{PGHOSTADDR-unset}} ${{PGSERVICE-unset}}" >>"{seen}"'
+            for tool, body in {"uv": record, "npm": "", "jq": "", "docker": ""}.items():
+                stub = Path(tmp) / tool
+                stub.write_text(f"#!/usr/bin/env bash\n{body}\n", encoding="utf-8")
+                stub.chmod(0o755)
+            env = dict(os.environ, PATH=f"{tmp}{os.pathsep}{os.environ['PATH']}")
+            env.update(PGHOSTADDR="192.0.2.1", PGSERVICE="elsewhere")
+            script = ROOT / "infra" / "scripts" / "setup" / "setup-and-test.sh"
+            done = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, timeout=120)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            # "sync" is the install; every "run" is a test.
+            calls = seen.read_text(encoding="utf-8").splitlines()
+            self.assertEqual({line for line in calls if line.startswith("run ")}, {"run unset unset"})
 
 
 if __name__ == "__main__":
