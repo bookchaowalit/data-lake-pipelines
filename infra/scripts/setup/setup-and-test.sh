@@ -5,6 +5,7 @@
 #
 # Needs uv, Node.js 24 with npm, jq, and Docker. The database tests always get a throwaway
 # Postgres container, never one from the environment: they drop schemas and change server roles.
+# The tests see only the variables listed in `keep` below, so the caller's settings cannot reach them.
 # Every test file runs even after a failure; the exit code is 1 when any of them failed.
 # Tests that need something a clone does not have (a product repository, Windows) skip. Skips do not
 # fail the command, but each one is printed with its reason and counted in the last line.
@@ -42,15 +43,24 @@ for _ in $(seq 60); do
 done
 docker exec "$container" pg_isready -h 127.0.0.1 -U postgres
 X_LAKE_TEST_DB_URL="postgresql://postgres:t@$(docker port "$container" 5432/tcp)/postgres"
-export X_LAKE_TEST_DB_URL
-# libpq takes what a URL leaves out from PG* variables: PGHOSTADDR alone would send the tests to another server.
-unset "${!PG@}"
-# UV_ENV_FILE would make `uv run` load a .env file that can put those settings back.
-export UV_NO_ENV_FILE=1
-# The multi-engine test starts its own container when this is unset.
-unset LAKE_LAB_POSTGRES_DSN
-# Runtime-dependent tests fail instead of skip, as in CI.
-export SOLO_EMPIRE_CI=1
+
+# Tests start from an empty environment plus this list. Many variables can point them at real data (PG*,
+# DBT_DUCKDB_PATH, SOLO_EMPIRE_DATA_LAKE_URI, cloud credentials, UV_ENV_FILE), so add a name here only when
+# a test needs it and it cannot name a database, a lake or an account.
+keep=(
+  PATH HOME USER LOGNAME TMPDIR LANG LC_ALL
+  # the environment and Python that `uv sync` above used
+  UV_PROJECT_ENVIRONMENT UV_PYTHON_INSTALL_DIR UV_CACHE_DIR
+  # the Docker daemon, for tests that start their own containers
+  DOCKER_HOST DOCKER_CONTEXT DOCKER_CONFIG DOCKER_TLS_VERIFY DOCKER_CERT_PATH
+  # product checkouts; tests that need one skip without it
+  SOLO_BOOK_DEV_ROOT BOOK_JOB_DATA_ROOT
+)
+# SOLO_EMPIRE_CI: runtime-dependent tests fail instead of skip, as in CI.
+test_env=("X_LAKE_TEST_DB_URL=$X_LAKE_TEST_DB_URL" SOLO_EMPIRE_CI=1)
+for name in "${keep[@]}"; do
+  if [[ -n "${!name+set}" ]]; then test_env+=("$name=${!name}"); fi
+done
 
 failed=()
 count=0
@@ -59,7 +69,7 @@ run() {
   local name="$1" status=0 skips
   shift
   count=$((count + 1))
-  "$@" >"$log" 2>&1 || status=$?
+  env -i "${test_env[@]}" "$@" >"$log" 2>&1 || status=$?
   # unittest ends with a line such as "OK (skipped=2)" or "FAILED (failures=1, skipped=2)"; its -v output has the reasons.
   skips="$(sed -nE 's/^(OK|FAILED) \(.*skipped=([0-9]+).*/\2/p' "$log" | tail -n 1)"
   skipped=$((skipped + ${skips:-0}))
