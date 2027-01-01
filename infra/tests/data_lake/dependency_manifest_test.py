@@ -40,19 +40,21 @@ class SetupCommandTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             seen = Path(tmp) / "seen"
             # Stand-ins for the tools: nothing is installed or started. uv records what each call inherits.
-            record = f'echo "$1 ${{PGHOSTADDR-unset}} ${{PGSERVICE-unset}}" >>"{seen}"'
+            record = f'echo "$1 ${{PGHOSTADDR-unset}} ${{PGSERVICE-unset}} ${{UV_NO_ENV_FILE-unset}}" >>"{seen}"'
             for tool, body in {"uv": record, "npm": "", "jq": "", "docker": ""}.items():
                 stub = Path(tmp) / tool
                 stub.write_text(f"#!/usr/bin/env bash\n{body}\n", encoding="utf-8")
                 stub.chmod(0o755)
             env = dict(os.environ, PATH=f"{tmp}{os.pathsep}{os.environ['PATH']}")
             env.update(PGHOSTADDR="192.0.2.1", PGSERVICE="elsewhere")
+            # The setup command sets this for its own tests, this one included.
+            env.pop("UV_NO_ENV_FILE", None)
             script = ROOT / "infra" / "scripts" / "setup" / "setup-and-test.sh"
             done = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, timeout=120)
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
             # "sync" is the install; every "run" is a test.
             calls = seen.read_text(encoding="utf-8").splitlines()
-            self.assertEqual({line for line in calls if line.startswith("run ")}, {"run unset unset"})
+            self.assertEqual({line for line in calls if line.startswith("run ")}, {"run unset unset 1"})
 
 
 if __name__ == "__main__":

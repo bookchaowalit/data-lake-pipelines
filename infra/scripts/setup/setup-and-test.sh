@@ -43,6 +43,8 @@ X_LAKE_TEST_DB_URL="postgresql://postgres:t@$(docker port "$container" 5432/tcp)
 export X_LAKE_TEST_DB_URL
 # libpq takes what a URL leaves out from PG* variables: PGHOSTADDR alone would send the tests to another server.
 unset "${!PG@}"
+# UV_ENV_FILE would make `uv run` load a .env file that can put those settings back.
+export UV_NO_ENV_FILE=1
 # The multi-engine test starts its own container when this is unset.
 unset LAKE_LAB_POSTGRES_DSN
 # Runtime-dependent tests fail instead of skip, as in CI.
