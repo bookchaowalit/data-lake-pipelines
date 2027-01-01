@@ -62,10 +62,11 @@ class SetupCommandTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             sample = Path(tmp) / "sample.py"
             sample.write_text(
-                "import unittest\n"
+                "import os, unittest\n"
                 "class T(unittest.TestCase):\n"
                 "    @unittest.skip('product repository not found')\n"
                 "    def test_a(self): pass\n"
+                "    def test_b(self): self.assertNotIn('SAMPLE_FAILS', os.environ)\n"
                 "unittest.main()\n", encoding="utf-8")
             # Stand-ins for the tools. For one test file uv runs the sample, with the flags that follow the file name.
             uv = f'if [[ "$*" == *job_data_e2e_test.py* ]]; then exec "{sys.executable}" "{sample}" "${{@:7}}"; fi'
@@ -79,7 +80,13 @@ class SetupCommandTests(unittest.TestCase):
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
             self.assertIn("SKIP infra/tests/data_lake/job_data_e2e_test.py (1 skipped)", done.stdout)
             self.assertIn("1 skipped 'product repository not found'", done.stdout)
-            self.assertIn("tests were skipped and did not run: 1 ", done.stdout.splitlines()[-1])
+            self.assertIn("skipped and did not run: 1 ", done.stdout.splitlines()[-1])
+            # A suite that fails still has its skips counted.
+            env["SAMPLE_FAILS"] = "1"
+            done = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, timeout=120)
+            self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+            self.assertIn("FAIL infra/tests/data_lake/job_data_e2e_test.py", done.stdout)
+            self.assertIn("skipped and did not run: 1 ", done.stdout.splitlines()[-1])
 
 
 if __name__ == "__main__":

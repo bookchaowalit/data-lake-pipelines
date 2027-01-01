@@ -56,14 +56,15 @@ failed=()
 count=0
 skipped=0
 run() {
-  local name="$1" skips
+  local name="$1" status=0 skips
   shift
   count=$((count + 1))
-  if "$@" >"$log" 2>&1; then
-    # unittest ends with a line such as "OK (skipped=2)"; its -v output has the reasons.
-    skips="$(sed -nE 's/^OK \(.*skipped=([0-9]+).*/\1/p' "$log" | tail -n 1)"
+  "$@" >"$log" 2>&1 || status=$?
+  # unittest ends with a line such as "OK (skipped=2)" or "FAILED (failures=1, skipped=2)"; its -v output has the reasons.
+  skips="$(sed -nE 's/^(OK|FAILED) \(.*skipped=([0-9]+).*/\2/p' "$log" | tail -n 1)"
+  skipped=$((skipped + ${skips:-0}))
+  if ((status == 0)); then
     if [[ -n "$skips" ]]; then
-      skipped=$((skipped + skips))
       echo "SKIP $name ($skips skipped)"
       sed -nE "s/^.*(skipped ['\"].*)/\1/p" "$log" | sort | uniq -c
     else
@@ -86,10 +87,12 @@ run "workers/meta-capture test" npm --prefix workers/meta-capture test
 if ((${#failed[@]})); then
   echo "== ${#failed[@]} of $count failed:"
   printf '  %s\n' "${failed[@]}"
-  exit 1
-fi
-if ((skipped)); then
-  echo "== None of $count failed, but tests were skipped and did not run: $skipped (see SKIP above)"
+elif ((skipped)); then
+  echo "== None of $count failed"
 else
   echo "== All $count passed"
 fi
+if ((skipped)); then
+  echo "== Tests that were skipped and did not run: $skipped (reasons above)"
+fi
+((${#failed[@]} == 0))
