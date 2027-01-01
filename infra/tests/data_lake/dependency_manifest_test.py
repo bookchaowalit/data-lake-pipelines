@@ -50,7 +50,8 @@ class SetupCommandTests(unittest.TestCase):
             env = dict(os.environ, PATH=f"{tmp}{os.pathsep}{os.environ['PATH']}")
             callers = ("PGHOSTADDR", "DBT_DUCKDB_PATH", "SOLO_EMPIRE_DATA_LAKE_URI", "UV_ENV_FILE",
                        "LAKE_LAB_POSTGRES_DSN", "ANY_OTHER_SETTING")
-            env.update(dict.fromkeys(callers, "elsewhere"), SOLO_BOOK_DEV_ROOT=tmp)
+            kept = ("SOLO_BOOK_DEV_ROOT", "XDG_CACHE_HOME", "LD_LIBRARY_PATH", "COLLATE_PROBE_NETWORK")
+            env.update(dict.fromkeys(callers, "elsewhere"), **dict.fromkeys(kept, tmp))
             script = ROOT / "infra" / "scripts" / "setup" / "setup-and-test.sh"
             done = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, timeout=120)
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
@@ -61,7 +62,7 @@ class SetupCommandTests(unittest.TestCase):
             self.assertGreater(len(tests), 2)
             for names in tests:
                 self.assertEqual(set(callers) & set(names), set())
-                self.assertLessEqual({"PATH", "SOLO_EMPIRE_CI", "X_LAKE_TEST_DB_URL", "SOLO_BOOK_DEV_ROOT"}, set(names))
+                self.assertLessEqual({"PATH", "SOLO_EMPIRE_CI", "X_LAKE_TEST_DB_URL", *kept}, set(names))
 
     def test_skipped_tests_are_not_reported_as_passed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

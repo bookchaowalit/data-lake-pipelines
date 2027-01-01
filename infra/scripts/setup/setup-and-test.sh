@@ -51,7 +51,9 @@ X_LAKE_TEST_DB_URL="postgresql://postgres:t@$(docker port "$container" 5432/tcp)
 keep=(
   PATH HOME USER LOGNAME TMPDIR LANG LC_ALL
   # the environment and Python that `uv sync` above used
-  UV_PROJECT_ENVIRONMENT UV_PYTHON_INSTALL_DIR UV_CACHE_DIR
+  UV_PROJECT_ENVIRONMENT UV_PYTHON_INSTALL_DIR UV_CACHE_DIR XDG_CACHE_HOME XDG_DATA_HOME LD_LIBRARY_PATH
+  # opt-in: "1" runs the Collate test that downloads a pinned SQL file
+  COLLATE_PROBE_NETWORK
   # the Docker daemon, for tests that start their own containers
   DOCKER_HOST DOCKER_CONTEXT DOCKER_CONFIG DOCKER_TLS_VERIFY DOCKER_CERT_PATH
   # product checkouts; tests that need one skip without it
