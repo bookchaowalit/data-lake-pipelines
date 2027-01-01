@@ -10,6 +10,7 @@ import json
 import sys
 import tempfile
 import unittest
+import urllib.error
 import zipfile
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -393,6 +394,31 @@ class Registries(unittest.TestCase):
             with self.assertRaises(SourceError):
                 fetch(url)
 
+    def waits(self, retry_after: str | None) -> tuple[list[float], str]:
+        """What the reader waits before each try when the source is busy every time."""
+        slept: list[float] = []
+        headers = {"Retry-After": retry_after} if retry_after else {}
+        busy = urllib.error.HTTPError("https://wikimedia.org/x", 429, "", headers, None)
+        with (
+            mock.patch("data_lake.economy.fetch.time.sleep", slept.append),
+            mock.patch("urllib.request.OpenerDirector.open", side_effect=busy),
+            self.assertRaises(SourceError) as failed,
+        ):
+            http_fetch()("https://wikimedia.org/x")
+        return slept, str(failed.exception)
+
+    def test_a_busy_source_gets_the_time_it_asks_for(self):
+        late = "Fri, 01 Jan 2027 03:00:00 GMT"
+        for asked, expected in (
+            (None, [0.3, 5.0, 10.0]),
+            ("2", [0.3, 5.0, 10.0]),
+            ("30", [0.3, 30.0, 30.0]),
+            (late, [0.3, 5.0, 10.0]),
+            ("3600", [0.3]),
+        ):
+            with self.subTest(asked=asked):
+                self.assertEqual(self.waits(asked), (expected, "HTTP 429"))
+
 
 def batches() -> dict[str, sources.Batch]:
     jobs = line("us-jobs-total", [100.0 + i for i in range(48)])
@@ -435,7 +461,7 @@ class Snapshot(unittest.TestCase):
         good["bls"].series = [line("us-jobs-other", [3.0] * 24)]
         kept = {s["id"] for s in self.make(good, previous=first)["series"]}
         self.assertNotIn("us-jobs-total", kept)  # a reader that dropped it on purpose
-        good["bls"].unread = ["us-jobs-total"]
+        good["bls"].unread = {"us-jobs-total": "HTTP 429"}
         second = {s["id"]: s for s in self.make(good, previous=first)["series"]}
         before = {s["id"]: s for s in first["series"]}
         self.assertEqual(
@@ -563,7 +589,7 @@ class Readers(unittest.TestCase):
             return json.dumps({"items": items}).encode()
 
         found = sources.wikipedia(fetch)
-        self.assertEqual(found.unread, ["attention-recession"])
+        self.assertEqual(found.unread, {"attention-recession": "HTTP 429"})
         self.assertNotIn("attention-recession", {s.id for s in found.series})
 
     def test_labour_refusal(self):

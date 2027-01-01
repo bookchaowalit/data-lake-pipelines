@@ -37,8 +37,8 @@ MONTHS = (
 class Batch:
     series: list[Series] = field(default_factory=list)
     flows: list[Flow] = field(default_factory=list)
-    # Series that did not answer this time: the snapshot keeps their last good points.
-    unread: list[str] = field(default_factory=list)
+    # Series that did not answer this time, and why: the snapshot keeps their last good points.
+    unread: dict[str, str] = field(default_factory=dict)
 
 
 def number(text: Any) -> float | None:
@@ -2184,8 +2184,8 @@ def wikipedia(fetch: Fetch) -> Batch:
                     WIKI.format(urllib.parse.quote(title, safe=""), today.year - 4, end)
                 )
             )
-        except SourceError:
-            out.unread.append(f"attention-{key}")
+        except SourceError as exc:
+            out.unread[f"attention-{key}"] = str(exc)
             continue
         points = {
             f"{i['timestamp'][:4]}-{i['timestamp'][4:6]}": float(i["views"])

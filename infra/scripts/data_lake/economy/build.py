@@ -443,7 +443,9 @@ def run(args: argparse.Namespace, fetch: Fetch, now: datetime) -> dict[str, Any]
         "status": "degraded" if down else "ok",
         "sources_ok": len(snapshot["sources"]) - len(down),
         "sources_down": {name: failed.get(name, "not asked") for name in down},
-        "series_unread": sorted(sid for b in good.values() for sid in b.unread),
+        "series_unread": {
+            sid: why for b in good.values() for sid, why in b.unread.items()
+        },
         "series": len(snapshot["series"]),
         "flows": len(snapshot["flows"]),
         "cases": len(snapshot["cases"]),
