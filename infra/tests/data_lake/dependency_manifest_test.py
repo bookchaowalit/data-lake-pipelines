@@ -66,7 +66,8 @@ class SetupCommandTests(unittest.TestCase):
                 "class T(unittest.TestCase):\n"
                 "    @unittest.skip('product repository not found')\n"
                 "    def test_a(self): pass\n"
-                "    def test_b(self): self.assertNotIn('SAMPLE_FAILS', os.environ)\n"
+                "    def test_b(self):\n"
+                "        if 'SAMPLE_FAILS' in os.environ: self.fail('asked to fail')\n"
                 "unittest.main()\n", encoding="utf-8")
             # Stand-ins for the tools. For one test file uv runs the sample, with the flags that follow the file name.
             uv = f'if [[ "$*" == *job_data_e2e_test.py* ]]; then exec "{sys.executable}" "{sample}" "${{@:7}}"; fi'
@@ -75,6 +76,7 @@ class SetupCommandTests(unittest.TestCase):
                 stub.write_text(f"#!/usr/bin/env bash\n{body}\n", encoding="utf-8")
                 stub.chmod(0o755)
             env = dict(os.environ, PATH=f"{tmp}{os.pathsep}{os.environ['PATH']}")
+            env.pop("SAMPLE_FAILS", None)
             script = ROOT / "infra" / "scripts" / "setup" / "setup-and-test.sh"
             done = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, timeout=120)
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
